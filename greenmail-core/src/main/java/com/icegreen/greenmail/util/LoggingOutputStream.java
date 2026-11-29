@@ -26,20 +26,25 @@ public class LoggingOutputStream extends FilterOutputStream {
     }
 
     @Override
-    public synchronized void write(int b) throws IOException {
-        loggingBuffer.append(b);
+    public void write(int b) throws IOException {
+        loggingBuffer.append(b & 0xFF);
         super.write(b);
     }
 
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
+        loggingBuffer.append(b, off, len);
+        out.write(b, off, len);
+    }
 
     @Override
-    public synchronized void flush() throws IOException {
+    public void flush() throws IOException {
         loggingBuffer.logLine();
         super.flush();
     }
 
     @Override
-    public synchronized void close() throws IOException {
+    public void close() throws IOException {
         loggingBuffer.logLine();
         super.close();
     }
