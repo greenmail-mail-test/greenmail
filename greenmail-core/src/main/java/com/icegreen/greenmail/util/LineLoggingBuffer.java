@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
  * </ul>
  */
 public class LineLoggingBuffer {
+    public static final int MAX_LINE_LENGTH = 128;
     private final ByteArrayOutputStream buf = new ByteArrayOutputStream();
     private final String linePrefix;
     protected final Logger log = LoggerFactory.getLogger(getClass());
@@ -60,6 +61,19 @@ public class LineLoggingBuffer {
     }
 
     /**
+     * Appends and escapes values.
+     *
+     * @param b values
+     * @param off offset
+     * @param len length
+     */
+    public void append(byte[] b, int off, int len) {
+        for (int i = 0; i < len; i++) {
+            append(b[off + i] & 0xFF);
+        }
+    }
+
+    /**
      * Triggers log output of current buffer (if any) and resets back to empty buffer.
      */
     public void logLine() {
@@ -80,6 +94,6 @@ public class LineLoggingBuffer {
     }
 
     protected boolean isLineLengthExceeded() {
-        return buf.size() > 128;
+        return buf.size() > MAX_LINE_LENGTH;
     }
 }

@@ -26,7 +26,7 @@ public class LoggingInputStream extends FilterInputStream {
     }
 
     @Override
-    public synchronized int read() throws IOException {
+    public int read() throws IOException {
         int b = super.read();
         loggingBuffer.append(b);
         return b;
@@ -35,14 +35,16 @@ public class LoggingInputStream extends FilterInputStream {
     @Override
     public int read(byte[] b, int off, int len) throws IOException {
         int bytesRead = super.read(b, off, len);
-        for (int i = off; i < off + bytesRead; i++) {
-            loggingBuffer.append(b[i]);
+        if (bytesRead == -1) {
+            loggingBuffer.append(-1);
+        } else if (bytesRead > 0) {
+            loggingBuffer.append(b, off, bytesRead);
         }
         return bytesRead;
     }
 
     @Override
-    public synchronized void close() throws IOException {
+    public void close() throws IOException {
         loggingBuffer.logLine();
         super.close();
     }
