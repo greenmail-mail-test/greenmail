@@ -1,6 +1,7 @@
-* text eol=lf
+* text eol=auto
 *.eml text eol=crlf
-mvnw.cmd text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
 
 *.gif binary
 *.ico binary
