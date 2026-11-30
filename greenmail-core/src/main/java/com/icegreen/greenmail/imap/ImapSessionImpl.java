@@ -119,6 +119,11 @@ public final class ImapSessionImpl implements ImapSession {
     }
 
     @Override
+    public ImapHandler getHandler() {
+        return handler;
+    }
+
+    @Override
     public String getClientIP() {
         return clientAddress;
     }
@@ -159,5 +164,12 @@ public final class ImapSessionImpl implements ImapSession {
     @Override
     public ImapSessionState getState() {
         return state;
+    }
+
+    @Override
+    public void resetState() {
+        deselect();
+        state = ImapSessionState.NON_AUTHENTICATED;
+        user = null;
     }
 }

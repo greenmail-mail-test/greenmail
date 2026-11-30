@@ -42,7 +42,7 @@ import java.security.cert.CertificateException;
  * @since Feb 2006
  */
 public class DummySSLServerSocketFactory extends SSLServerSocketFactory {
-    protected final Logger log = LoggerFactory.getLogger(DummySSLServerSocketFactory.class);
+    private static final Logger LOG = LoggerFactory.getLogger(DummySSLServerSocketFactory.class);
     public static final String GREENMAIL_KEYSTORE_FILE_PROPERTY = "greenmail.tls.keystore.file";
     public static final String GREENMAIL_KEYSTORE_PASSWORD_PROPERTY = "greenmail.tls.keystore.password";
     public static final String GREENMAIL_KEY_PASSWORD_PROPERTY = "greenmail.tls.key.password";
@@ -71,26 +71,44 @@ public class DummySSLServerSocketFactory extends SSLServerSocketFactory {
     public DummySSLServerSocketFactory() {
         try {
             SSLContext sslcontext = SSLContext.getInstance("TLS");
-            String defaultAlg = KeyManagerFactory.getDefaultAlgorithm();
-            KeyManagerFactory km = KeyManagerFactory.getInstance(defaultAlg);
-            ks = KeyStore.getInstance(KeyStore.getDefaultType());
-
+            KeyStore loadedKs = KeyStore.getInstance(KeyStore.getDefaultType());
             char[] pass = System.getProperty(GREENMAIL_KEYSTORE_PASSWORD_PROPERTY, "changeit").toCharArray();
-            loadKeyStore(pass);
+            loadKeyStore(loadedKs, pass);
+            ks = loadedKs;
 
             String keyPassStr = System.getProperty(GREENMAIL_KEY_PASSWORD_PROPERTY);
             char[] keyPass = keyPassStr != null ? keyPassStr.toCharArray() : pass;
+
+            KeyManagerFactory km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
             km.init(ks, keyPass);
 
-            KeyManager[] kma = km.getKeyManagers();
-            sslcontext.init(kma, new TrustManager[]{new DummyTrustManager()}, null);
+            sslcontext.init(km.getKeyManagers(), new TrustManager[]{new DummyTrustManager()}, null);
             factory = sslcontext.getServerSocketFactory();
         } catch (Exception e) {
             throw new IllegalStateException("Can not create and initialize SSL", e);
         }
     }
 
-    private void loadKeyStore(char[] pass) throws NoSuchAlgorithmException, CertificateException {
+    public static KeyManager[] getKeyManagers() {
+        return ((DummySSLServerSocketFactory) getDefault()).internalGetKeyManagers();
+    }
+
+    private KeyManager[] internalGetKeyManagers() {
+        try {
+            String defaultAlg = KeyManagerFactory.getDefaultAlgorithm();
+            KeyManagerFactory km = KeyManagerFactory.getInstance(defaultAlg);
+            char[] pass = System.getProperty(GREENMAIL_KEYSTORE_PASSWORD_PROPERTY, "changeit").toCharArray();
+            String keyPassStr = System.getProperty(GREENMAIL_KEY_PASSWORD_PROPERTY);
+            char[] keyPass = keyPassStr != null ? keyPassStr.toCharArray() : pass;
+            km.init(ks, keyPass);
+
+            return km.getKeyManagers();
+        } catch (Exception e) {
+            throw new IllegalStateException("Can not load key managers", e);
+        }
+    }
+
+    private static void loadKeyStore(KeyStore ks, char[] pass) throws NoSuchAlgorithmException, CertificateException {
         String keystore = System.getProperty(GREENMAIL_KEYSTORE_FILE_PROPERTY);
         if (null != keystore) {
             loadKeyStore(ks, pass, new File(keystore));
@@ -104,10 +122,13 @@ public class DummySSLServerSocketFactory extends SSLServerSocketFactory {
         }
     }
 
-    private void loadKeyStore(KeyStore keyStore, char[] pass, String keystoreResource)
-        throws NoSuchAlgorithmException, CertificateException {
-        log.debug("Loading keystore from resource {} ...", keystoreResource);
+    private static void loadKeyStore(KeyStore keyStore, char[] pass, String keystoreResource)
+            throws NoSuchAlgorithmException, CertificateException {
+        LOG.debug("Loading keystore from resource {} ...", keystoreResource);
         try (InputStream is = Thread.currentThread().getContextClassLoader().getResourceAsStream(keystoreResource)) {
+            if (is == null) {
+                throw new IllegalStateException("Can not find resource " + keystoreResource);
+            }
             keyStore.load(is, pass);
         } catch (IOException ex) {
             // Try hard coded default keystore
@@ -116,9 +137,9 @@ public class DummySSLServerSocketFactory extends SSLServerSocketFactory {
         }
     }
 
-    private void loadKeyStore(KeyStore keyStore, char[] pass, File keystoreResource)
-        throws NoSuchAlgorithmException, CertificateException {
-        log.debug("Loading keystore from file {} ...", keystoreResource);
+    private static void loadKeyStore(KeyStore keyStore, char[] pass, File keystoreResource)
+            throws NoSuchAlgorithmException, CertificateException {
+        LOG.debug("Loading keystore from file {} ...", keystoreResource);
         try (InputStream is = Files.newInputStream(keystoreResource.toPath())) {
             keyStore.load(is, pass);
         } catch (IOException ex) {

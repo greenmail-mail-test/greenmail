@@ -10,6 +10,7 @@ import com.icegreen.greenmail.server.AbstractSocketProtocolHandler;
 import com.icegreen.greenmail.server.BuildInfo;
 import com.icegreen.greenmail.smtp.commands.SmtpCommand;
 import com.icegreen.greenmail.smtp.commands.SmtpCommandRegistry;
+import com.icegreen.greenmail.util.ServerSetup;
 
 import java.io.IOException;
 import java.net.Socket;
@@ -33,8 +34,8 @@ public class SmtpHandler extends AbstractSocketProtocolHandler {
     protected String currentLine;
 
     public SmtpHandler(SmtpCommandRegistry registry,
-                       SmtpManager manager, Socket socket) {
-        super(socket);
+                       SmtpManager manager, Socket socket, ServerSetup setup) {
+        super(socket, setup);
         this.registry = registry;
         this.manager = manager;
     }
@@ -86,8 +87,15 @@ public class SmtpHandler extends AbstractSocketProtocolHandler {
             return;
         }
 
-        String commandName = currentLine.substring(0, 4).toUpperCase(Locale.ROOT);
-        SmtpCommand command = registry.getCommand(commandName);
+        // Extract command name: everything up to the first space, or the entire line if no space
+        int spaceIndex = currentLine.indexOf(' ');
+        String commandName;
+        if (spaceIndex > 0) {
+            commandName = currentLine.substring(0, spaceIndex);
+        } else {
+            commandName = currentLine;
+        }
+        SmtpCommand command = registry.getCommand(commandName.toUpperCase(Locale.ROOT));
 
         if (command == null) {
             conn.send("500 Command not recognized");
@@ -98,14 +106,8 @@ public class SmtpHandler extends AbstractSocketProtocolHandler {
     }
 
     protected boolean commandLegalSize() {
-        if (currentLine.length() < 4) {
-            conn.send("500 Invalid command. Must be 4 characters");
-            return false;
-        }
-
-        if (currentLine.length() > 4 &&
-            currentLine.charAt(4) != ' ') {
-            conn.send("500 Invalid command. Must be 4 characters");
+        if (currentLine.isEmpty()) {
+            conn.send("500 Invalid command");
             return false;
         }
 

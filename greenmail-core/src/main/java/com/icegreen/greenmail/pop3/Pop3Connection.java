@@ -70,14 +70,25 @@ public class Pop3Connection {
         handler.close();
     }
 
+    public Pop3Handler getHandler() {
+        return handler;
+    }
+
+    public boolean isSecure() {
+        return socket instanceof javax.net.ssl.SSLSocket;
+    }
+
+    public void upgradeToSsl() throws IOException {
+        socket = handler.upgradeToSsl();
+        configureStreams();
+    }
+
     public void println(String line) {
-        out.print(line);
-        println();
+        out.println(line);
     }
 
     public void println() {
-        out.print("\r\n");
-        out.flush();
+        out.println();
     }
 
     public void print(String line) {

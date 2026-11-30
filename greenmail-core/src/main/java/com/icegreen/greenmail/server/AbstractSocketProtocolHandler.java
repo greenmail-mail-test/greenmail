@@ -1,8 +1,11 @@
 package com.icegreen.greenmail.server;
 
+import com.icegreen.greenmail.util.DummySSLSocketFactory;
+import com.icegreen.greenmail.util.ServerSetup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.net.ssl.SSLSocket;
 import java.io.IOException;
 import java.net.Socket;
 import java.net.SocketException;
@@ -12,16 +15,44 @@ import java.net.SocketException;
  */
 public abstract class AbstractSocketProtocolHandler implements ProtocolHandler {
     protected final Logger log = LoggerFactory.getLogger(getClass());
+    protected final ServerSetup setup;
     /**
-     * The TCP/IP socket over which the IMAP interaction
+     * The TCP/IP socket over which the protocol interaction
      * is occurring
      */
-    protected final Socket socket;
+    protected Socket socket;
     protected volatile boolean quitting = false; // Signal that shutdown is initiated
     protected final Object closeMonitor = new Object();
 
-    protected AbstractSocketProtocolHandler(Socket socket) {
+    protected AbstractSocketProtocolHandler(Socket socket, ServerSetup setup) {
         this.socket = socket;
+        this.setup = setup;
+    }
+
+    /**
+     * @return true if the current connection is secure (SSL/TLS).
+     */
+    public boolean isSecure() {
+        return socket instanceof SSLSocket;
+    }
+
+    /**
+     * Upgrades the current socket to SSL.
+     *
+     * @return the new SSL socket.
+     * @throws IOException if the upgrade fails.
+     */
+    public Socket upgradeToSsl() throws IOException {
+        DummySSLSocketFactory factory = DummySSLSocketFactory.getDefault();
+        SSLSocket sslSocket = (SSLSocket) factory.createSocket(
+            socket,
+            socket.getInetAddress().getHostAddress(),
+            socket.getPort(),
+            true
+        );
+        sslSocket.setUseClientMode(false);
+        socket = sslSocket;
+        return socket;
     }
 
     /**
@@ -81,5 +112,9 @@ public abstract class AbstractSocketProtocolHandler implements ProtocolHandler {
             log.warn("Can not get socket timeout", e);
             return -1;
         }
+    }
+
+    public ServerSetup getServerSetup() {
+        return setup;
     }
 }

@@ -683,6 +683,15 @@ java [OPTIONS] -jar greenmail-standalone.jar
                         </td>
                     </tr>
                     <tr>
+                        <td class="text-nowrap">-Dgreenmail.setup.starttlsenabled<br><mark><b>Requires 2.1.16+</b></mark></td>
+                        <td>Enables STARTTLS support for all configured server setups. Allows upgrading a non-TLS/unsecure connection to TLS. Default is true.
+                            <p>
+                            <div class="bs-example">
+                                Example: <code>-Dgreenmail.setup.starttlsenabled</code>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
                         <td class="text-nowrap">-Dgreenmail.PROTOCOL.hostname</td>
                         <td>Configures the hostname (or IP bind address) and activates a server for given protocol.
                             Protocol can be one of

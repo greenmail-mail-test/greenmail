@@ -40,6 +40,7 @@ import java.util.Properties;
  * <li>greenmail.startup.timeout : timeout for server startup (defaults to {@link ServerSetup#SERVER_STARTUP_TIMEOUT}<</li>
  * <li>greenmail.hostname : The default hostname to bind to, eg localhost or 0.0.0.0</li>
  * <li>greenmail.verbose : Enables verbose mode including debug output</li>
+ * <li>greenmail.setup.starttlsenabled : Enables STARTTLS support for all configured setups</li>
  * </ul>
  */
 public class PropertiesBasedServerSetupBuilder {
@@ -50,6 +51,7 @@ public class PropertiesBasedServerSetupBuilder {
     public static final String GREENMAIL_VERBOSE = "greenmail.verbose";
     public static final String GREENMAIL_SETUP_ALL = "greenmail.setup.all";
     public static final String GREENMAIL_SETUP_TEST_ALL = "greenmail.setup.test.all";
+    public static final String GREENMAIL_SETUP_STARTTLS_ENABLED = "greenmail.setup.starttlsenabled";
     public static final String GREENMAIL_HOSTNAME = "greenmail.hostname";
 
     /**
@@ -79,6 +81,9 @@ public class PropertiesBasedServerSetupBuilder {
         for (ServerSetup setup : serverSetups) {
             if (properties.containsKey(GREENMAIL_VERBOSE)) {
                 setup.setVerbose(true);
+            }
+            if (properties.containsKey(GREENMAIL_SETUP_STARTTLS_ENABLED)) {
+                setup.setStartTlsEnabled(true);
             }
             if (serverStartupTimeout >= 0L) {
                 setup.setServerStartupTimeout(serverStartupTimeout);

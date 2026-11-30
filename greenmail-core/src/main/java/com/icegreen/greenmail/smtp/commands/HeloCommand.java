@@ -33,6 +33,9 @@ public class HeloCommand
         boolean isEhlo = commandLine.toUpperCase(Locale.ROOT).startsWith("EHLO");
         if (isEhlo) {
             conn.send("250-" + conn.getServerGreetingsName());
+            if (conn.getHandler().getServerSetup().isStartTlsEnabled() && !conn.isSecure()) {
+                conn.send("250-STARTTLS");
+            }
             conn.send("250-AUTH " + AuthCommand.SUPPORTED_AUTH_MECHANISM);
             conn.send("250 SMTPUTF8");
         } else {

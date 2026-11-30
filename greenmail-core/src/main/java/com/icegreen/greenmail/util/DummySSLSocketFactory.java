@@ -7,7 +7,6 @@ package com.icegreen.greenmail.util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.net.SocketFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -20,35 +19,38 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.util.Random;
 
-import static com.icegreen.greenmail.util.DummySSLServerSocketFactory.addAnonCiphers;
-
 /**
  * DummySSLSocketFactory - NOT SECURE
  */
 public class DummySSLSocketFactory extends SSLSocketFactory {
-    protected static final Logger log = LoggerFactory.getLogger(DummySSLSocketFactory.class);
+    protected static final Logger LOG = LoggerFactory.getLogger(DummySSLSocketFactory.class);
     private final SSLSocketFactory factory;
 
     public DummySSLSocketFactory() {
         try {
             SSLContext sslcontext = SSLContext.getInstance("TLS");
-            sslcontext.init(null,
+            sslcontext.init(DummySSLServerSocketFactory.getKeyManagers(),
                     new TrustManager[]{new DummyTrustManager()},
                     null);
             factory = sslcontext.getSocketFactory();
         } catch (Exception ex) {
-            log.error("Can not create and initialize SSL", ex);
+            LOG.error("Can not create and initialize SSL", ex);
             throw new IllegalStateException("Can not create and initialize SSL", ex);
         }
     }
 
-    public static SocketFactory getDefault() {
-        return new DummySSLSocketFactory();
+    private enum Holder {
+        INSTANCE;
+        final DummySSLSocketFactory value = new DummySSLSocketFactory();
+    }
+
+    public static DummySSLSocketFactory getDefault() {
+        return Holder.INSTANCE.value;
     }
 
     private Socket addAnonCipher(Socket socket) {
         SSLSocket ssl = (SSLSocket) socket;
-        ssl.setEnabledCipherSuites(addAnonCiphers(ssl.getEnabledCipherSuites()));
+        ssl.setEnabledCipherSuites(DummySSLServerSocketFactory.addAnonCiphers(ssl.getEnabledCipherSuites()));
         return ssl;
     }
 
@@ -118,7 +120,7 @@ public class DummySSLSocketFactory extends SSLSocketFactory {
             String fakeHostName = "greenmailHost" + new BigInteger(130, new Random()).toString(32);
             setHostMethod.invoke(socket, fakeHostName);
         } catch (NoSuchMethodException | InvocationTargetException | IllegalAccessException e) {
-            log.debug("Could not set fake remote host. SSL connection setup may be slow.");
+            LOG.debug("Could not set fake remote host. SSL connection setup may be slow.");
         }
     }
 }
