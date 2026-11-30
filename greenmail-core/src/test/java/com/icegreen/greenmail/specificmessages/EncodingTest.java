@@ -89,9 +89,8 @@ public class EncodingTest {
 
         GreenMailUtil.sendMimeMessage(message);
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             Folder inboxFolder = store.getFolder("INBOX");
             inboxFolder.open(Folder.READ_WRITE);
             Message[] messages = inboxFolder.getMessages();
@@ -118,8 +117,6 @@ public class EncodingTest {
             final BodyPart bodyPart3 = multipartReceived.getBodyPart(3);
             assertThat(bodyPart3.getContentType()).isEqualTo("text/plain; charset=utf-8");
             assertThat(bodyPart3.getContent()).isEqualTo(text2QP.getContent());
-        } finally {
-            store.close();
         }
     }
 
@@ -157,9 +154,8 @@ public class EncodingTest {
 
         greenMail.setUser("to@localhost", "pwd");
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("to@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("to@localhost", "pwd");
             Folder inboxFolder = store.getFolder("INBOX");
             inboxFolder.open(Folder.READ_ONLY);
             Message[] messages = new Message[]{null};
@@ -193,8 +189,6 @@ public class EncodingTest {
                 .isEqualTo(new String[]{toAddress.toString()});
 
             inboxFolder.close();
-        } finally {
-            store.close();
         }
     }
 
@@ -225,12 +219,10 @@ public class EncodingTest {
         greenMail.waitForIncomingEmail(1);
 
         // Verify
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("to@localhost", "pwd");
-        try {
-            Folder inboxFolder = store.getFolder("INBOX");
-            inboxFolder.open(Folder.READ_ONLY);
-            try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("to@localhost", "pwd");
+            try (final Folder inboxFolder = store.getFolder("INBOX")) {
+                inboxFolder.open(Folder.READ_ONLY);
                 Message[] messages = inboxFolder.getMessages();
                 assertThat(messages).hasSize(1);
                 final MimeMultipart content = (MimeMultipart) messages[0].getContent();
@@ -244,11 +236,7 @@ public class EncodingTest {
                 }
                 assertThat(receivedFileName).isEqualTo(fileNameEncoded);
                 assertThat(MimeUtility.decodeText(receivedFileName)).isEqualTo(fileName);
-            } finally {
-                inboxFolder.close();
             }
-        } finally {
-            store.close();
         }
     }
 }

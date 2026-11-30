@@ -112,9 +112,8 @@ public class SenderRecipientTest {
 
             assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
-            final IMAPStore store = (IMAPStore) greenMail.getImap().createSession(properties).getStore();
-            store.connect(to, "pwd");
-            try {
+            try (final IMAPStore store = (IMAPStore) greenMail.getImap().createSession(properties).getStore()) {
+                store.connect(to, "pwd");
                 IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
                 folder.open(Folder.READ_ONLY);
                 Message[] msgs = folder.getMessages();
@@ -126,8 +125,6 @@ public class SenderRecipientTest {
                 assertThat(msg.getContent()).hasToString(content);
             } catch (MessagingException e) {
                 throw new IllegalStateException("Can not fetch message for recipient <" + to + ">", e);
-            } finally {
-                store.close();
             }
         }
     }

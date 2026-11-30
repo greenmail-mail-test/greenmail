@@ -49,9 +49,8 @@ public class ImapSearchTest {
 
         greenMail.waitForIncomingEmail(2);
 
-        final Store store = greenMail.getImap().createStore();
-        store.connect("to1@localhost", "pwd");
-        try {
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to1@localhost", "pwd");
             Folder imapFolder = store.getFolder("INBOX");
             imapFolder.open(Folder.READ_WRITE);
 
@@ -176,8 +175,6 @@ public class ImapSearchTest {
             imapMessages = imapFolder.search(new SubjectTerm(pattern));
             assertThat(imapMessages).hasSize(1);
             assertThat(imapMessages[0].getSubject()).contains(pattern);
-        } finally {
-            store.close();
         }
     }
 
@@ -199,9 +196,8 @@ public class ImapSearchTest {
         assertThat(folder.getMessageCount()).isEqualTo(4);
 
         // Run search test
-        final Store store = greenMail.getImap().createStore();
-        store.connect(to, "pwd");
-        try {
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect(to, "pwd");
             Folder inbox = store.getFolder("INBOX");
             inbox.open(Folder.READ_ONLY);
 
@@ -209,12 +205,10 @@ public class ImapSearchTest {
             SearchTerm toTerm = new RecipientStringTerm(Message.RecipientType.TO, from);
 
             AndTerm and = new AndTerm(new SubjectTerm(subject),
-                    new OrTerm(toTerm, fromTerm));
+                new OrTerm(toTerm, fromTerm));
 
             Message[] messages = inbox.search(and);
             assertThat(messages).hasSize(2);
-        } finally {
-            store.close();
         }
     }
 

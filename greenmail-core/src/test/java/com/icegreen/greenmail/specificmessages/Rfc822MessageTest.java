@@ -19,8 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Tests forwarding an email.
  * <p>
- * See https://github.com/greenmail-mail-test/greenmail/issues/142
- * See http://www.oracle.com/technetwork/java/faq-135477.html#forward
+ * See <a href="https://github.com/greenmail-mail-test/greenmail/issues/142">https://github.com/greenmail-mail-test/greenmail/issues/142</a>
+ * See <a href="http://www.oracle.com/technetwork/java/faq-135477.html#forward">http://www.oracle.com/technetwork/java/faq-135477.html#forward</a>
  */
 public class Rfc822MessageTest {
     @Rule
@@ -63,9 +63,8 @@ public class Rfc822MessageTest {
 
         GreenMailUtil.sendMimeMessage(newMessageWithForward);
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             Folder inboxFolder = store.getFolder("INBOX");
             inboxFolder.open(Folder.READ_WRITE);
             Message[] messages = inboxFolder.getMessages();
@@ -82,8 +81,6 @@ public class Rfc822MessageTest {
             assertThat(msgAttached.getFrom()).isEqualTo(msgToBeForwarded.getFrom());
             assertThat(msgAttached.getSubject()).isEqualTo(msgToBeForwarded.getSubject());
             assertThat(msgAttached.getContent()).isEqualTo(msgToBeForwarded.getContent());
-        } finally {
-            store.close();
         }
     }
 }

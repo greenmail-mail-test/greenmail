@@ -38,9 +38,8 @@ public class ImapSortTest {
 
         greenMail.waitForIncomingEmail(2);
 
-        final Store store = greenMail.getImap().createStore();
-        store.connect("to1@localhost", "pwd");
-        try {
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to1@localhost", "pwd");
             IMAPFolder imapFolder = (IMAPFolder) store.getFolder("INBOX");
             imapFolder.open(Folder.READ_WRITE);
 
@@ -64,8 +63,6 @@ public class ImapSortTest {
             assertThat(imapMessages).hasSize(1);
             assertThat(m0).isSameAs(imapMessages[0]);
 
-        } finally {
-            store.close();
         }
     }
 
@@ -102,9 +99,8 @@ public class ImapSortTest {
 
         greenMail.waitForIncomingEmail(5);
 
-        final Store store = greenMail.getImap().createStore();
-        store.connect("to2@localhost", "pwd");
-        try {
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to2@localhost", "pwd");
             IMAPFolder imapFolder = (IMAPFolder) store.getFolder("INBOX");
             imapFolder.open(Folder.READ_WRITE);
 
@@ -116,8 +112,6 @@ public class ImapSortTest {
             assertThat(imapMessages[2].getSubject()).isEqualTo("[fwd: Subject C]");
             assertThat(imapMessages[3].getSubject()).isEqualTo("Subject D (fwd)");
             assertThat(imapMessages[4].getSubject()).isEqualTo("[list] Fwd: Subject E");
-        } finally {
-            store.close();
         }
     }
 
@@ -138,9 +132,8 @@ public class ImapSortTest {
         largerBody.setText("0123456789");
         folder.store(largerBody);
 
-        final Store store = greenMail.getImap().createStore();
-        store.connect("to3@localhost", "pwd");
-        try {
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to3@localhost", "pwd");
             IMAPFolder imapFolder = (IMAPFolder) store.getFolder("INBOX");
             imapFolder.open(Folder.READ_WRITE);
 
@@ -148,8 +141,6 @@ public class ImapSortTest {
             assertThat(sortedMessages).hasSize(2);
             assertThat(sortedMessages[0].getSubject()).isEqualTo("larger body");
             assertThat(sortedMessages[1].getSubject()).isEqualTo("larger headers");
-        } finally {
-            store.close();
         }
     }
 

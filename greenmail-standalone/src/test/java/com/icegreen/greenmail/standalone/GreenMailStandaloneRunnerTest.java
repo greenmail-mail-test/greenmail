@@ -119,7 +119,7 @@ public class GreenMailStandaloneRunnerTest {
                 .request(MediaType.APPLICATION_JSON)
                 .get(Response.class);
             assertThat(userMessagesResponse.getStatus()).isEqualTo(200);
-            GenericType<List<Map<String, String>>> userMessagesResponseType = new GenericType<List<Map<String, String>>>() {
+            GenericType<List<Map<String, String>>> userMessagesResponseType = new GenericType<>() {
             };
             Map<String, String> value = userMessagesResponse.readEntity(userMessagesResponseType).get(0);
             assertThat(value)

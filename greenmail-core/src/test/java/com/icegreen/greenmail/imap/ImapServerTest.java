@@ -153,51 +153,48 @@ public class ImapServerTest {
             "Test message", ServerSetupTest.SMTP);
         greenMail.waitForIncomingEmail(1);
 
-        IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try (IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX")) {
-            folder.open(Folder.READ_ONLY);
-            Message[] msgs = folder.getMessages();
-            assertThat(null != msgs && msgs.length == 1).isTrue();
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
+             try(final IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX")) {
+                 folder.open(Folder.READ_ONLY);
+                 Message[] msgs = folder.getMessages();
+                 assertThat(null != msgs && msgs.length == 1).isTrue();
 
-            Quota[] initialQuota = store.getQuota("INBOX");
-            assertThat(initialQuota).isEmpty();
+                 Quota[] initialQuota = store.getQuota("INBOX");
+                 assertThat(initialQuota).isEmpty();
 
-            Quota testQuota = new Quota("INBOX");
-            testQuota.setResourceLimit("STORAGE", 1024L * 42L);
-            testQuota.setResourceLimit("MESSAGES", 5L);
-            store.setQuota(testQuota);
+                 Quota testQuota = new Quota("INBOX");
+                 testQuota.setResourceLimit("STORAGE", 1024L * 42L);
+                 testQuota.setResourceLimit("MESSAGES", 5L);
+                 store.setQuota(testQuota);
 
-            Quota[] quotas = store.getQuota("INBOX");
-            assertThat(quotas).isNotNull();
-            assertThat(quotas).hasSize(1);
-            assertThat(quotas[0].resources).isNotNull();
-            assertThat(quotas[0].resources).hasSize(2);
-            assertThat(quotas[0].quotaRoot).isEqualTo(testQuota.quotaRoot);
-            assertThat(testQuota.resources[0].name).isEqualTo("STORAGE");
-            assertThat(testQuota.resources[0].limit).isEqualTo(quotas[0].resources[0].limit);
-            assertThat(quotas[0].resources[0].usage).isEqualTo(12L);
-            assertThat(testQuota.resources[1].name).isEqualTo("MESSAGES");
-            assertThat(testQuota.resources[1].limit).isEqualTo(quotas[0].resources[1].limit);
-            assertThat(quotas[0].resources[1].usage).isEqualTo(1L);
+                 Quota[] quotas = store.getQuota("INBOX");
+                 assertThat(quotas).isNotNull();
+                 assertThat(quotas).hasSize(1);
+                 assertThat(quotas[0].resources).isNotNull();
+                 assertThat(quotas[0].resources).hasSize(2);
+                 assertThat(quotas[0].quotaRoot).isEqualTo(testQuota.quotaRoot);
+                 assertThat(testQuota.resources[0].name).isEqualTo("STORAGE");
+                 assertThat(testQuota.resources[0].limit).isEqualTo(quotas[0].resources[0].limit);
+                 assertThat(quotas[0].resources[0].usage).isEqualTo(12L);
+                 assertThat(testQuota.resources[1].name).isEqualTo("MESSAGES");
+                 assertThat(testQuota.resources[1].limit).isEqualTo(quotas[0].resources[1].limit);
+                 assertThat(quotas[0].resources[1].usage).isEqualTo(1L);
 
-            quotas = store.getQuota("");
-            assertThat(quotas).isNotNull();
-            assertThat(quotas).isEmpty();
-        } finally {
-            store.close();
+                 quotas = store.getQuota("");
+                 assertThat(quotas).isNotNull();
+                 assertThat(quotas).isEmpty();
+             }
         }
 
         // Deleting/recreating a user should delete the quota
         final UserManager userManager = greenMail.getUserManager();
         userManager.deleteUser(user);
         userManager.createUser(user.getEmail(), user.getLogin(), user.getPassword());
-        store.connect("foo@localhost", "pwd");
-        try {
+        try(final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             assertThat(store.getQuota("INBOX")).isEmpty();
             assertThat(store.getQuota("")).isEmpty();
-        } finally {
-            store.close();
         }
     }
 
@@ -240,9 +237,8 @@ public class ImapServerTest {
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject", "Test message", ServerSetupTest.SMTP);
         greenMail.waitForIncomingEmail(1);
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
 
             // Set some flags
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
@@ -279,17 +275,14 @@ public class ImapServerTest {
             } finally {
                 folder.close(true);
             }
-        } finally {
-            store.close();
         }
     }
 
     @Test
     public void testNestedFolders() throws MessagingException {
         greenMail.setUser("foo@localhost", "pwd");
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             // Create some folders
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
             IMAPFolder newFolder = (IMAPFolder) folder.getFolder("foo-folder");
@@ -302,8 +295,6 @@ public class ImapServerTest {
             folder = (IMAPFolder) store.getFolder("INBOX");
             newFolder = (IMAPFolder) folder.getFolder("foo-folder");
             assertThat(newFolder.exists()).isTrue();
-        } finally {
-            store.close();
         }
     }
 
@@ -323,9 +314,8 @@ public class ImapServerTest {
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject",
             "Test message", greenMail.getSmtp().getServerSetup());
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
 
             // Create some folders
             Folder inboxFolder = store.getFolder("INBOX");
@@ -346,8 +336,6 @@ public class ImapServerTest {
             assertThat(inboxFolder.exists()).isTrue();
             inboxFolder.open(Folder.READ_ONLY);
             assertThat(inboxFolder.getMessages()).isEmpty();
-        } finally {
-            store.close();
         }
     }
 
@@ -355,9 +343,8 @@ public class ImapServerTest {
     public void testRenameFolder() throws MessagingException {
         greenMail.setUser("foo@localhost", "pwd");
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
 
             // Create some folders
             Folder inboxFolder = store.getFolder("INBOX");
@@ -395,8 +382,6 @@ public class ImapServerTest {
             renamedFolder2.renameTo(foo3Folder);
             assertThat(inboxFolder.getFolder("foo2.foo3").exists()).isTrue();
             assertThat(inboxFolder.getFolder("foo-folder-renamed-again").exists()).isFalse();
-        } finally {
-            store.close();
         }
     }
 
@@ -405,9 +390,8 @@ public class ImapServerTest {
         int msgCount = 3;
         sendMessages(msgCount);
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             IMAPFolder inboxFolder = (IMAPFolder) store.getFolder("INBOX");
 
             // Target folder
@@ -431,8 +415,6 @@ public class ImapServerTest {
             } finally {
                 targetFolder.close();
             }
-        } finally {
-            store.close();
         }
     }
 
@@ -440,9 +422,8 @@ public class ImapServerTest {
     public void testFolderMoveMessagesBasedOnUid() throws MessagingException {
         int msgCount = 3;
         sendMessages(msgCount);
-        IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             IMAPFolder inboxFolder = (IMAPFolder) store.getFolder("INBOX");
 
             // Target folder
@@ -467,8 +448,6 @@ public class ImapServerTest {
             } finally {
                 targetFolder.close();
             }
-        } finally {
-            store.close();
         }
     }
 
@@ -494,9 +473,8 @@ public class ImapServerTest {
         }
         greenMail.waitForIncomingEmail(msgCount);
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             IMAPFolder inboxFolder = (IMAPFolder) store.getFolder("INBOX");
 
             // Target folder
@@ -520,8 +498,6 @@ public class ImapServerTest {
             } finally {
                 targetFolder.close();
             }
-        } finally {
-            store.close();
         }
     }
 
@@ -530,9 +506,8 @@ public class ImapServerTest {
         greenMail.setUser("foo@localhost", "pwd");
         GreenMailUtil.sendTextEmail("foo@localhost", "foo@localhost", "test subject", "", greenMail.getSmtp().getServerSetup());
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
 
             // Create some folders
             Folder inboxFolder = store.getFolder("INBOX");
@@ -549,8 +524,6 @@ public class ImapServerTest {
 
             folderRequiringEscaping.expunge(); // invalidates folder cache
             assertThat(folderRequiringEscaping.getMessageCount()).isEqualTo(1);
-        } finally {
-            store.close();
         }
     }
 
@@ -560,9 +533,8 @@ public class ImapServerTest {
 
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test UIDFolder",
             "Test message", greenMail.getSmtp().getServerSetup());
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             Folder inboxFolder = store.getFolder("INBOX");
             inboxFolder.open(Folder.READ_WRITE);
 
@@ -580,8 +552,6 @@ public class ImapServerTest {
             uidMessages = uidFolder.getMessagesByUID(uid, uid);
             assertThat(uidMessages).hasSize(1);
             assertThat(uidMessages[0]).isEqualTo(message);
-        } finally {
-            store.close();
         }
     }
 
@@ -597,9 +567,8 @@ public class ImapServerTest {
                 "Test message", greenMail.getSmtp().getServerSetup());
         }
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
             folder.open(Folder.READ_WRITE);
 
@@ -630,8 +599,6 @@ public class ImapServerTest {
                     assertThat(message.getFlags().contains(DELETED)).as("" + i).isFalse();
                 }
             }
-        } finally {
-            store.close();
         }
     }
 
@@ -642,9 +609,8 @@ public class ImapServerTest {
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test Append",
             "Test message", greenMail.getSmtp().getServerSetup());
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             IMAPFolder inboxFolder = (IMAPFolder) store.getFolder("INBOX");
             inboxFolder.open(Folder.READ_WRITE);
 
@@ -672,8 +638,6 @@ public class ImapServerTest {
             assertThat(inboxFolder.getUIDValidity()).isEqualTo(appendUIDs[0].uidvalidity);
             messages = inboxFolder.getMessages();
             assertThat(messages).hasSize(3);
-        } finally {
-            store.close();
         }
     }
 
@@ -686,9 +650,8 @@ public class ImapServerTest {
 
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test UIDFolder 2",
             "Test message 2", ServerSetupTest.SMTP);
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             Folder inboxFolder = store.getFolder("INBOX");
             inboxFolder.open(Folder.READ_WRITE);
 
@@ -706,8 +669,6 @@ public class ImapServerTest {
             uidMessages = uidFolder.getMessagesByUID(uid + 1, UIDFolder.LASTUID);
             assertThat(uidMessages).hasSize(1);
             assertThat(uidMessages[0]).isEqualTo(message);
-        } finally {
-            store.close();
         }
     }
 
@@ -719,9 +680,8 @@ public class ImapServerTest {
             GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject #" + i,
                 "Test message", ServerSetupTest.SMTP);
         }
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             Folder inboxFolder = store.getFolder("INBOX");
             inboxFolder.open(Folder.READ_WRITE);
 
@@ -745,8 +705,6 @@ public class ImapServerTest {
             assertThat(messages[1].getSubject()).isEqualTo("Test subject #3");
             assertThat(messages[2].getSubject()).isEqualTo("Test subject #4");
             assertThat(messages[3].getSubject()).isEqualTo("Test subject #5");
-        } finally {
-            store.close();
         }
     }
 
@@ -754,9 +712,8 @@ public class ImapServerTest {
     public void testIdle() throws MessagingException {
         greenMail.setUser("foo@localhost", "pwd");
 
-        final IMAPStore store = greenMail.getImap().createStore();
-        store.connect("foo@localhost", "pwd");
-        try {
+        try (final IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
             Folder inboxFolder = store.getFolder("INBOX");
             inboxFolder.open(Folder.READ_ONLY);
             int[] messages = new int[]{0};
@@ -784,8 +741,6 @@ public class ImapServerTest {
             assertThat(messages).hasSize(1);
             assertThat(messages[0]).isPositive();
             inboxFolder.close();
-        } finally {
-            store.close();
         }
     }
 

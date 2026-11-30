@@ -92,9 +92,8 @@ public class GreenMailUtilTest {
                     "Test subject", "Test message", ServerSetupTest.SMTP);
             greenMail.waitForIncomingEmail(1);
 
-            Store store = greenMail.getImap().createStore();
-            store.connect("foo@localhost", "pwd");
-            try {
+            try (final Store store = greenMail.getImap().createStore()) {
+                store.connect("foo@localhost", "pwd");
                 Folder folder = store.getFolder("INBOX");
                 folder.open(Folder.READ_ONLY);
                 Message[] msgs = folder.getMessages();
@@ -103,14 +102,12 @@ public class GreenMailUtilTest {
                 assertThat(m.getSubject()).isEqualTo("Test subject");
                 Address[] a = m.getRecipients(Message.RecipientType.TO);
                 assertThat(null != a && a.length == 1
-                        && a[0].toString().equals("\"Foo, Bar\" <foo@localhost>")).isTrue();
+                    && a[0].toString().equals("\"Foo, Bar\" <foo@localhost>")).isTrue();
                 a = m.getFrom();
                 assertThat(null != a && a.length == 1
-                        && a[0].toString().equals("\"Bar, Foo\" <bar@localhost>")).isTrue();
+                    && a[0].toString().equals("\"Bar, Foo\" <bar@localhost>")).isTrue();
                 assertThat(m.getContentType().toLowerCase()).startsWith("text/plain");
                 assertThat(m.getContent()).isEqualTo("Test message");
-            } finally {
-                store.close();
             }
         } finally {
             greenMail.stop();

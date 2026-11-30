@@ -154,7 +154,7 @@ public class SizeAndLineCountTest {
                 new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         reference.writeTo(baos);
-        int expectedLineCount = countLf(baos.toString(StandardCharsets.US_ASCII.name()));
+        int expectedLineCount = countLf(baos.toString(StandardCharsets.US_ASCII));
 
         SimpleMessageAttributes attrs = attributesFor(raw);
         String bs = attrs.getBodyStructure(false);

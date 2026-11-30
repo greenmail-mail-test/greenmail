@@ -36,19 +36,16 @@ public class Pop3ServerTest {
 
     @Test
     public void testPop3Capabilities() throws MessagingException, UserException {
-        final POP3Store store = greenMail.getPop3().createStore();
-        greenMail.getUserManager().createUser("testPop3Capabilities@localhost",
-            "testPop3Capabilities@localhost", "pwd");
-        store.connect("testPop3Capabilities@localhost", "pwd");
-        try {
+        try (final POP3Store store = greenMail.getPop3().createStore()) {
+            greenMail.getUserManager().createUser("testPop3Capabilities@localhost",
+                "testPop3Capabilities@localhost", "pwd");
+            store.connect("testPop3Capabilities@localhost", "pwd");
             Map<String, String> capabilities = store.capabilities();
             assertThat(capabilities).containsKey("UIDL");
             assertThat(capabilities).containsKey("TOP");
             assertThat(capabilities).containsKey("USER");
             assertThat(capabilities).containsKey("SASL");
             assertThat(capabilities).containsKey("IMPLEMENTATION");
-        } finally {
-            store.close();
         }
     }
 

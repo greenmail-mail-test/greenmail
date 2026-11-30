@@ -80,18 +80,15 @@ public class ImapSubjectLineTest {
 
         greenMail.waitForIncomingEmail(1);
 
-        final Store store = greenMail.getImap().createStore();
-        store.connect("to1@localhost", "pwd");
-        try {
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to1@localhost", "pwd");
             Folder imapFolder = store.getFolder("INBOX");
             imapFolder.open(Folder.READ_ONLY);
 
             Message[] imapMessages = imapFolder.getMessages();
             assertThat(null != imapMessages && imapMessages.length == 1).isTrue();
             Message imapMessage = imapMessages[0];
-            assertThat(imapMessage.getSubject().replaceAll("\\s+","")).isEqualTo(subject.replaceAll("\\s+",""));
-        } finally {
-            store.close();
+            assertThat(imapMessage.getSubject().replaceAll("\\s+", "")).isEqualTo(subject.replaceAll("\\s+", ""));
         }
     }
 

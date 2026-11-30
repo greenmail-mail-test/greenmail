@@ -19,8 +19,8 @@ import java.util.Properties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Regression test for https://github.com/greenmail-mail-test/greenmail/issues/1105
- *
+ * Regression test for <a href="https://github.com/greenmail-mail-test/greenmail/issues/1105">#1105</a>
+ * <p>
  * When session B expunges a message while session A has the same folder selected,
  * session A's message sequence numbers must remain stable until the server sends
  * session A the EXPUNGE response. Per RFC 3501 §7.4.1 (and RFC 9051 §7.5.1),
@@ -35,7 +35,7 @@ public class ImapSequenceNumberExpungeTest {
      * Session A has INBOX selected with 10 messages. Session B expunges message 1.
      * Session A then fetches messages by UID range 6-10. The fetched messages must
      * retain their original UIDs (UID 6 maps to "message 6", not "message 5").
-     *
+     * <p>
      * The bug: after session B expunges message 1, session A's FETCH returns
      * renumbered sequence numbers (msn 6 carries UID 7, etc.) before the EXPUNGE
      * is sent to session A. This causes the client to associate UIDs with the
@@ -93,7 +93,7 @@ public class ImapSequenceNumberExpungeTest {
      * Session A then fetches with UID FETCH 1:10 (UID). The EXPUNGE response must
      * arrive before any FETCH response that uses the new (renumbered) sequence numbers,
      * or the FETCH responses must use the old (pre-expunge) sequence numbers.
-     *
+     * <p>
      * After the fetch, getMessageByUID(6) should return the message with subject
      * "message 6", not "message 5".
      */

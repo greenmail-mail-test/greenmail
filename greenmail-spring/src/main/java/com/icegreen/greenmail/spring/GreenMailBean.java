@@ -69,12 +69,9 @@ public class GreenMailBean implements InitializingBean, DisposableBean, BeanName
      * BeanFactoryAware and ApplicationContextAware). <p>This method allows the bean instance to
      * perform initialization only possible when all bean properties have been set and to throw an
      * exception in the event of misconfiguration.
-     *
-     * @throws Exception in the event of misconfiguration (such as failure to set an essential
-     *                   property) or if initialization fails.
      */
     @Override
-    public void afterPropertiesSet() throws Exception {
+    public void afterPropertiesSet() {
         greenMail = new GreenMail(createServerSetup());
         if (null != users) {
             for (String user : users) {
@@ -175,12 +172,9 @@ public class GreenMailBean implements InitializingBean, DisposableBean, BeanName
 
     /**
      * Invoked by a BeanFactory on destruction of a singleton.
-     *
-     * @throws Exception in case of shutdown errors. Exceptions will get logged but not rethrown to
-     *                   allow other beans to release their resources too.
      */
     @Override
-    public void destroy() throws Exception {
+    public void destroy() {
         greenMail.stop();
     }
 

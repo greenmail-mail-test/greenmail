@@ -56,7 +56,7 @@ public class IdRange {
     private static final String PATTERN_SEQ_NUMBER = "(\\*|\\d+)";
     private static final String PATTERN_SEQ_RANGE = "(" + PATTERN_SEQ_NUMBER + ":" + PATTERN_SEQ_NUMBER + ")";
     private static final String PATTERN_SEQ_NUM_OR_RANGE = "(" + PATTERN_SEQ_NUMBER + "|" + PATTERN_SEQ_RANGE + ")";
-    private static final String PATTERN_SEQ_SET = PATTERN_SEQ_NUM_OR_RANGE + "(,(" + PATTERN_SEQ_NUM_OR_RANGE +"))*";
+    private static final String PATTERN_SEQ_SET = PATTERN_SEQ_NUM_OR_RANGE + "(," + PATTERN_SEQ_NUM_OR_RANGE +")*";
 
 
     /**

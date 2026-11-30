@@ -8,21 +8,16 @@ import static org.assertj.core.api.Assertions.fail;
 
 public class RetrieverTest {
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(new ServerSetup[]{
-            ServerSetupTest.IMAP,
-            ServerSetupTest.IMAPS,
-            ServerSetupTest.SMTP,
-            ServerSetupTest.SMTPS,
-            ServerSetupTest.POP3,
-            ServerSetupTest.POP3S
-    });
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.ALL);
 
     @Test
     public void testCreateRetriever() {
-        try(Retriever r = new Retriever(greenMail.getImap())) {}
-        try(Retriever r = new Retriever(greenMail.getImaps())) {}
-        try(Retriever r = new Retriever(greenMail.getPop3())) {}
-        try(Retriever r = new Retriever(greenMail.getPop3s())) {}
+        try(
+            Retriever imap = new Retriever(greenMail.getImap());
+            Retriever imaps = new Retriever(greenMail.getImaps());
+            Retriever pop3 = new Retriever(greenMail.getPop3());
+            Retriever pop3s = new Retriever(greenMail.getPop3s());
+        ) { /* Auto-close retrievers */ }
         try(Retriever r = new Retriever(greenMail.getSmtp())) {
             fail("Expected IAE");
         } catch (IllegalArgumentException e) {
