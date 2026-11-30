@@ -156,18 +156,33 @@ public class GreenMail extends ConfiguredGreenMail {
      * @return Services map
      */
     protected Map<String, AbstractServer> createServices(ServerSetup[] config, Managers mgr) {
+        Set<String> secureProtocols = new HashSet<>();
+        for (ServerSetup setup : config) {
+            if (setup.isSecure()) {
+                secureProtocols.add(setup.getProtocol());
+            }
+        }
+
         Map<String, AbstractServer> srvc = new HashMap<>();
         for (ServerSetup setup : config) {
             if (srvc.containsKey(setup.getProtocol())) {
                 throw new IllegalArgumentException("Server '" + setup.getProtocol() + "' was found at least twice in setup config");
             }
             final String protocol = setup.getProtocol();
+
+            // Auto-enable STARTTLS if corresponding SMTPS/IMAPS/POP3S is present
+            ServerSetup effectiveSetup = setup;
+            if (!setup.isSecure() && secureProtocols.contains(protocol + "s")) {
+                effectiveSetup = setup.createCopy();
+                effectiveSetup.setStartTlsEnabled(true);
+            }
+
             if (protocol.startsWith(ServerSetup.PROTOCOL_SMTP)) {
-                srvc.put(protocol, new SmtpServer(setup, mgr));
+                srvc.put(protocol, new SmtpServer(effectiveSetup, mgr));
             } else if (protocol.startsWith(ServerSetup.PROTOCOL_POP3)) {
-                srvc.put(protocol, new Pop3Server(setup, mgr));
+                srvc.put(protocol, new Pop3Server(effectiveSetup, mgr));
             } else if (protocol.startsWith(ServerSetup.PROTOCOL_IMAP)) {
-                srvc.put(protocol, new ImapServer(setup, mgr));
+                srvc.put(protocol, new ImapServer(effectiveSetup, mgr));
             }
         }
         return srvc;

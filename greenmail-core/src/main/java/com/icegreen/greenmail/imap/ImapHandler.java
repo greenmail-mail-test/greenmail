@@ -11,6 +11,7 @@ import com.icegreen.greenmail.server.BuildInfo;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.LoggingInputStream;
 import com.icegreen.greenmail.util.LoggingOutputStream;
+import com.icegreen.greenmail.util.ServerSetup;
 
 import java.io.*;
 import java.net.Socket;
@@ -27,11 +28,14 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
 
     private ImapResponse response;
 
-    final UserManager userManager;
+    private final UserManager userManager;
     private final ImapHostManager imapHost;
 
-    public ImapHandler(UserManager userManager, ImapHostManager imapHost, Socket socket) {
-        super(socket);
+    private InputStream ins;
+    private OutputStream outs;
+
+    public ImapHandler(UserManager userManager, ImapHostManager imapHost, Socket socket, ServerSetup setup) {
+        super(socket, setup);
         this.userManager = userManager;
         this.imapHost = imapHost;
     }
@@ -46,12 +50,18 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
         close();
     }
 
+    public void upgradeConnectionToSsl() throws IOException {
+        super.upgradeToSsl(); // AbstractSocketProtocolHandler.upgradeToSsl
+        ins = prepareInputStream();
+        outs = prepareOutputStream();
+        response = new ImapResponse(outs);
+    }
+
     @Override
     public void run() {
-        // Closed automatically when socket is closed via #close()
-        try (InputStream ins = prepareInputStream();
-             OutputStream outs = prepareOutputStream()
-        ) {
+        try {
+            ins = prepareInputStream();
+            outs = prepareOutputStream();
             response = new ImapResponse(outs);
 
             // Write welcome message
@@ -77,7 +87,7 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
     }
 
     private InputStream prepareInputStream() throws IOException {
-        InputStream is = new BufferedInputStream(socket.getInputStream(), 512);
+        InputStream is = new BufferedInputStream(socket.getInputStream());
         if (log.isDebugEnabled()) {
             is = new LoggingInputStream(is, "C: ");
         }
@@ -85,7 +95,7 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
     }
 
     private OutputStream prepareOutputStream() throws IOException {
-        OutputStream outputStream = new BufferedOutputStream(socket.getOutputStream(), 1024);
+        OutputStream outputStream = socket.getOutputStream();
         if (log.isDebugEnabled()) {
             outputStream = new LoggingOutputStream(outputStream, "S: ");
         }

@@ -11,6 +11,7 @@ import com.icegreen.greenmail.pop3.commands.Pop3CommandRegistry;
 import com.icegreen.greenmail.server.AbstractSocketProtocolHandler;
 import com.icegreen.greenmail.server.BuildInfo;
 import com.icegreen.greenmail.user.UserManager;
+import com.icegreen.greenmail.util.ServerSetup;
 
 import java.io.IOException;
 import java.net.Socket;
@@ -27,8 +28,8 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
     String currentLine;
 
     public Pop3Handler(Pop3CommandRegistry registry,
-                       UserManager manager, Socket socket) {
-        super(socket);
+                       UserManager manager, Socket socket, ServerSetup setup) {
+        super(socket, setup);
         this.registry = registry;
         this.manager = manager;
     }
@@ -75,12 +76,12 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
         Pop3Command command = registry.getCommand(commandName);
 
         if (command == null) {
-            conn.println("-ERR Command not recognized");
+            conn.println("-ERR Command '" + commandName + "' not recognized");
             return;
         }
 
         if (!command.isValidForState(state)) {
-            conn.println("-ERR Command not valid for this state");
+            conn.println("-ERR Command  '" + commandName + "' not valid for this state");
             return;
         }
 

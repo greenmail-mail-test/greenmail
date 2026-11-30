@@ -81,6 +81,7 @@ public class ServerSetup {
     private long connectionTimeout = -1L;
     private long writeTimeout = -1L;
     private boolean verbose = false;
+    private boolean startTlsEnabled = true;
 
     /**
      * Timeout when GreenMail starts a server, in milliseconds.
@@ -124,6 +125,32 @@ public class ServerSetup {
 
     public boolean isSecure() {
         return protocol.endsWith("s");
+    }
+
+    /**
+     * @return true if STARTTLS is enabled for this setup.
+     */
+    public boolean isStartTlsEnabled() {
+        return startTlsEnabled;
+    }
+
+    /**
+     * @param startTlsEnabled if true enables STARTTLS support.
+     * @return this setup.
+     */
+    public ServerSetup setStartTlsEnabled(boolean startTlsEnabled) {
+        this.startTlsEnabled = startTlsEnabled;
+        return this;
+    }
+
+    /**
+     * Creates a deep copy with STARTTLS enabled.
+     *
+     * @param startTlsEnabled if true enables STARTTLS support.
+     * @return a deep copy with STARTTLS enabled.
+     */
+    public ServerSetup startTlsEnabled(boolean startTlsEnabled) {
+        return createCopy().setStartTlsEnabled(startTlsEnabled);
     }
 
     public String getProtocol() {
@@ -282,11 +309,17 @@ public class ServerSetup {
         }
 
         if (isSecure()) {
-            props.setProperty(MAIL_DOT + getProtocol() + ".starttls.enable", Boolean.TRUE.toString());
+            props.setProperty(MAIL_DOT + getProtocol() + ".ssl.enable", Boolean.TRUE.toString());
             props.setProperty(MAIL_DOT + getProtocol() + ".socketFactory.class", DummySSLSocketFactory.class.getName());
             props.setProperty(MAIL_DOT + getProtocol() + ".socketFactory.fallback", "false");
-            // Required for Angus Mail, see: https://github.com/eclipse-ee4j/angus-mail/issues/12
             props.setProperty(MAIL_DOT + getProtocol() + ".ssl.checkserveridentity", "false");
+        } else if (isStartTlsEnabled()) {
+            props.setProperty(MAIL_DOT + getProtocol() + ".starttls.enable", Boolean.TRUE.toString());
+            // For STARTTLS we use ssl.socketFactory instead of socketFactory.class
+            // so that the initial connection is plain text.
+            props.setProperty(MAIL_DOT + getProtocol() + ".ssl.socketFactory", DummySSLSocketFactory.class.getName());
+            props.setProperty(MAIL_DOT + getProtocol() + ".ssl.checkserveridentity", "false");
+            props.setProperty(MAIL_DOT + getProtocol() + ".ssl.trust", "*");
         }
 
         // Timeouts
@@ -332,6 +365,7 @@ public class ServerSetup {
             connectionTimeout == that.connectionTimeout &&
             writeTimeout == that.writeTimeout &&
             verbose == that.verbose &&
+            startTlsEnabled == that.startTlsEnabled &&
             serverStartupTimeout == that.serverStartupTimeout &&
             bindAddress.equals(that.bindAddress) &&
             protocol.equals(that.protocol) &&
@@ -340,7 +374,7 @@ public class ServerSetup {
 
     @Override
     public int hashCode() {
-        return Objects.hash(port, bindAddress, protocol, readTimeout, connectionTimeout, writeTimeout, verbose, serverStartupTimeout, mailSessionProperties);
+        return Objects.hash(port, bindAddress, protocol, readTimeout, connectionTimeout, writeTimeout, verbose, startTlsEnabled, serverStartupTimeout, mailSessionProperties);
     }
 
     @Override
@@ -353,6 +387,7 @@ public class ServerSetup {
             ", connectionTimeout=" + connectionTimeout +
             ", writeTimeout=" + writeTimeout +
             ", verbose=" + verbose +
+            ", startTlsEnabled=" + startTlsEnabled +
             ", serverStartupTimeout=" + serverStartupTimeout +
             ", mailProperties=" + mailSessionProperties +
             '}';
@@ -393,6 +428,7 @@ public class ServerSetup {
         setup.setReadTimeout(getReadTimeout());
         setup.setWriteTimeout(getWriteTimeout());
         setup.setVerbose(isVerbose());
+        setup.setStartTlsEnabled(isStartTlsEnabled());
         setup.mailSessionProperties.putAll(mailSessionProperties);
 
         return setup;

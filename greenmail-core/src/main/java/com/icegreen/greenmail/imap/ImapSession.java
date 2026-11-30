@@ -117,4 +117,14 @@ public interface ImapSession {
      */
     void expungedResponses(ImapResponse response);
 
+    /**
+     * @return the handler for this session.
+     */
+    ImapHandler getHandler();
+
+    /**
+     * Resets the session state, e.g. after STARTTLS.
+     */
+    void resetState();
+
 }

@@ -9,6 +9,32 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 public class PropertiesBasedServerSetupBuilderTest {
     @Test
+    public void testStartTlsEnabledByDefault() {
+        ServerSetup setup = new ServerSetup(1, "localhost", ServerSetup.PROTOCOL_SMTP);
+
+        assertThat(setup.isStartTlsEnabled()).isTrue();
+    }
+
+    @Test
+    public void testStartTlsEnabled() {
+        Properties properties = new Properties();
+        properties.setProperty("greenmail.setup.test.smtp", "");
+        properties.setProperty("greenmail.setup.test.imap", "");
+        PropertiesBasedServerSetupBuilder setupBuilder = new PropertiesBasedServerSetupBuilder();
+
+        ServerSetup[] setups = setupBuilder.build(properties);
+        assertThat(setups).hasSize(2);
+        assertThat(setups[0].isStartTlsEnabled()).isTrue();
+        assertThat(setups[1].isStartTlsEnabled()).isTrue();
+
+        properties.setProperty(PropertiesBasedServerSetupBuilder.GREENMAIL_SETUP_STARTTLS_ENABLED, "");
+        setups = setupBuilder.build(properties);
+        assertThat(setups).hasSize(2);
+        assertThat(setups[0].isStartTlsEnabled()).isTrue();
+        assertThat(setups[1].isStartTlsEnabled()).isTrue();
+    }
+
+    @Test
     public void testCreate() {
         Properties properties = new Properties();
 

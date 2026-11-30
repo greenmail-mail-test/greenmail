@@ -43,12 +43,18 @@ class CapabilityCommand extends CommandTemplate {
             throws ProtocolException, FolderException {
         parser.endLine(request);
 
+        StringBuilder capabilities = new StringBuilder(CAPABILITY_RESPONSE);
+        // Quota?
         if( session.getHost().getStore().isQuotaSupported()) {
-            response.untaggedResponse(CAPABILITY_RESPONSE + SP + "QUOTA");
+            capabilities.append(SP).append("QUOTA");
         }
-        else {
-            response.untaggedResponse(CAPABILITY_RESPONSE);
+        // StartTLS?
+        if(session.getHandler().getServerSetup().isStartTlsEnabled()
+            && !session.getHandler().isSecure()) {
+            capabilities.append(SP).append(StartTlsCommand.NAME);
         }
+
+        response.untaggedResponse(capabilities.toString());
         session.unsolicitedResponses(response);
         response.commandComplete(this);
     }

@@ -146,12 +146,38 @@ public class SmtpConnection {
         return heloName;
     }
 
+    public SmtpHandler getHandler() {
+        return handler;
+    }
+
     public void setHeloName(String n) {
         heloName = n;
     }
 
+    public boolean isSecure() {
+        return sock instanceof javax.net.ssl.SSLSocket;
+    }
+
     public void quit() {
         handler.close();
+    }
+
+    public void upgradeToSsl() throws IOException {
+        sock = handler.upgradeToSsl();
+
+        // Output
+        OutputStream o = sock.getOutputStream();
+        if (log.isDebugEnabled()) {
+            o = new LoggingOutputStream(o, "S: ");
+        }
+        out = InternetPrintWriter.createForEncoding(o, true, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+
+        // Input
+        InputStream is = sock.getInputStream();
+        if (log.isDebugEnabled()) {
+            is = new LoggingInputStream(is, "C: ");
+        }
+        in = new BufferedInputStream(is);
     }
 
     /**

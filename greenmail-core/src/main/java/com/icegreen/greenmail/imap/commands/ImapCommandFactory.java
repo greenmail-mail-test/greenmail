@@ -25,6 +25,7 @@ public class ImapCommandFactory {
         imapCommands.put(CapabilityCommand.NAME, CapabilityCommand.class);
         imapCommands.put(NoopCommand.NAME, NoopCommand.class);
         imapCommands.put(LogoutCommand.NAME, LogoutCommand.class);
+        imapCommands.put(StartTlsCommand.NAME, StartTlsCommand.class);
 
         // Commands valid in NON_AUTHENTICATED state.
         // AUTHENTICATE and LOGIN
