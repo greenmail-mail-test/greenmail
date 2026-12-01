@@ -26,6 +26,10 @@ header {
 
 section {
     margin-bottom: 0px;
+}
+
+/* Fix top offset for scrollspy */
+h1,h2,h3,h4,h5,h6 {
     padding-top: 60px;
     margin-top: -60px;
 }
