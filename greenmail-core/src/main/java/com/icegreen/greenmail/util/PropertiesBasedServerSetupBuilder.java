@@ -83,7 +83,12 @@ public class PropertiesBasedServerSetupBuilder {
                 setup.setVerbose(true);
             }
             if (properties.containsKey(GREENMAIL_SETUP_STARTTLS_ENABLED)) {
-                setup.setStartTlsEnabled(true);
+                String startTlsEnabled = properties.getProperty(GREENMAIL_SETUP_STARTTLS_ENABLED);
+                if( null==startTlsEnabled || startTlsEnabled.isEmpty() ) {
+                    setup.setStartTlsEnabled(true); // Enable by default
+                } else {
+                    setup.setStartTlsEnabled(Boolean.parseBoolean(startTlsEnabled));
+                }
             }
             if (serverStartupTimeout >= 0L) {
                 setup.setServerStartupTimeout(serverStartupTimeout);
