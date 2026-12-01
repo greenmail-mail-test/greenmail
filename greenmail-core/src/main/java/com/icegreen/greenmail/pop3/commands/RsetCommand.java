@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * Handles the RSET command.
  * <p>
- * See http://www.ietf.org/rfc/rfc1939.txt:
+ * See <a href="http://www.ietf.org/rfc/rfc1939.txt">rfc1939</a>:
  * <p>
  * Arguments: none
  * <p>

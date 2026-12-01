@@ -20,7 +20,7 @@ import com.icegreen.greenmail.store.MailFolder;
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
-class ExpungeCommand extends SelectedStateCommand implements UidEnabledCommand {
+public class ExpungeCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "EXPUNGE";
 
     ExpungeCommand() {

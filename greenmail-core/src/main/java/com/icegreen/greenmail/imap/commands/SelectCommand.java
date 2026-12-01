@@ -11,7 +11,7 @@ import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 
 /**
- * Handles processeing for the SELECT imap command.
+ * Handles processing for the SELECT imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */

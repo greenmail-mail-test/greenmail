@@ -8,7 +8,7 @@ import static com.icegreen.greenmail.imap.commands.IdRange.VALUE_WILDCARD;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * See https://tools.ietf.org/html/rfc3501#page-53 regarding sequence-set
+ * See <a href="https://tools.ietf.org/html/rfc3501#page-53">rfc3501#page-53</a> regarding sequence-set
  */
 public class IdRangeTest {
     @Test

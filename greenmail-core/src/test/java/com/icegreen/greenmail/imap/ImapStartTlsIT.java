@@ -29,15 +29,12 @@ public class ImapStartTlsIT {
 
         Session session = Session.getInstance(props);
 
-        Store store = session.getStore("imap");
-        store.connect("foo@localhost", "password");
-        try {
+        try (final  Store store = session.getStore("imap")) {
+            store.connect("foo@localhost", "password");
             Folder folder = store.getFolder("INBOX");
             folder.open(Folder.READ_ONLY);
             assertThat(folder.exists()).isTrue();
             folder.close(false);
-        } finally {
-            store.close();
         }
     }
 }

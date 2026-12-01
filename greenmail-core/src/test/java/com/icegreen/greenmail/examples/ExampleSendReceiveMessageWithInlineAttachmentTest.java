@@ -16,9 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /**
- * See https://github.com/greenmail-mail-test/greenmail/issues/113
+ * See issue <a href="https://github.com/greenmail-mail-test/greenmail/issues/113">#113</a>
  *
- * @author https://github.com/DavidWhitlock
+ * @author <a href="https://github.com/DavidWhitlock">github.com/DavidWhitlock</a>
  */
 public class ExampleSendReceiveMessageWithInlineAttachmentTest {
 

@@ -281,10 +281,10 @@ public class ServerSetup {
      * <p>
      * For details see
      * <ul>
-     * <li>https://jakarta.ee/specifications/mail/2.0/apidocs/jakarta.mail/module-summary.html for some general settings</li>
-     * <li>https://jakarta.ee/specifications/mail/1.6/apidocs/index.html?com/sun/mail/smtp/package-summary.html for valid SMTP properties.</li>
-     * <li>https://jakarta.ee/specifications/mail/1.6/apidocs/index.html?com/sun/mail/imap/package-summary.html for valid IMAP properties</li>
-     * <li>https://jakarta.ee/specifications/mail/1.6/apidocs/index.html?com/sun/mail/pop3/package-summary.html for valid POP3 properties.</li>
+     * <li><a href="https://jakarta.ee/specifications/mail/2.1/apidocs/jakarta.mail/jakarta/mail/package-summary.html">jakarta.mail 2.1 for general settings</a></li>
+     * <li><a href="https://eclipse-ee4j.github.io/angus-mail/docs/api/org.eclipse.angus.mail/org/eclipse/angus/mail/smtp/package-summary.html">SMTP provider properties</a></li>
+     * <li><a href="https://eclipse-ee4j.github.io/angus-mail/docs/api/org.eclipse.angus.mail/org/eclipse/angus/mail/imap/package-summary.html">IMAP provider properties</a></li>
+     * <li><a href="https://eclipse-ee4j.github.io/angus-mail/docs/api/org.eclipse.angus.mail/org/eclipse/angus/mail/pop3/package-summary.html">POP3 provider properties</a></li>
      * </ul>
      *
      * @param properties additional and optional properties which overwrite automatically added properties. Can be null.
@@ -437,13 +437,7 @@ public class ServerSetup {
     /**
      * Create a new server setup copy, configured with given JavaMail session property.
      * <p>
-     * For protocol-specific properties see
-     * <ul>
-     * <li>https://jakarta.ee/specifications/mail/2.0/apidocs/jakarta.mail/jakarta/mail/package-summary.html for general settings</li>
-     * <li>https://jakarta.ee/specifications/mail/1.6/apidocs/index.html?com/sun/mail/smtp/package-summary.html for SMTP properties.</li>
-     * <li>https://jakarta.ee/specifications/mail/1.6/apidocs/index.html?com/sun/mail/imap/package-summary.html for IMAP properties</li>
-     * <li>https://jakarta.ee/specifications/mail/1.6/apidocs/index.html?com/sun/mail/pop3/package-summary.html for POP3 properties.</li>
-     * </ul>
+     * @see ServerSetup#configureJavaMailSessionProperties
      *
      * @param key the key
      * @param value the value

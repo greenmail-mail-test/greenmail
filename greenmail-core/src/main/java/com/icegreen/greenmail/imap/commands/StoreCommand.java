@@ -14,7 +14,7 @@ import jakarta.mail.Flags;
 
 
 /**
- * Handles processeing for the STORE imap command.
+ * Handles processing for the STORE imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */

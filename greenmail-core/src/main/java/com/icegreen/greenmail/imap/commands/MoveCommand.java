@@ -16,7 +16,7 @@ import java.util.List;
 /**
  * Handles MOVE imap command.
  * <p>
- * See https://www.ietf.org/rfc/rfc6851.txt
+ * See <a href="https://www.ietf.org/rfc/rfc6851.txt">rfc6851</a>
  * <p>
  * capability     =/ "MOVE"
  * <p>

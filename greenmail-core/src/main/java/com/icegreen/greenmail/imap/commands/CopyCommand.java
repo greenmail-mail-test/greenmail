@@ -14,7 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Handles processeing for the COPY imap command.
+ * Handles processing for the COPY imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */

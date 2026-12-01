@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 
 /**
- * Handles processeing for the LIST imap command.
+ * Handles processing for the LIST imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */

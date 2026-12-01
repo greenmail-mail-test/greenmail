@@ -15,7 +15,7 @@ import com.icegreen.greenmail.store.MailFolder;
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxEncoder; // NOSONAR
 
 /**
- * Handles processeing for the STATUS imap command.
+ * Handles processing for the STATUS imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */

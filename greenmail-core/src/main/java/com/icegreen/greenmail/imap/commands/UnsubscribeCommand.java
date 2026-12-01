@@ -13,7 +13,7 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 
 /**
- * Handles processeing for the UNSUBSCRIBE imap command.
+ * Handles processing for the UNSUBSCRIBE imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */

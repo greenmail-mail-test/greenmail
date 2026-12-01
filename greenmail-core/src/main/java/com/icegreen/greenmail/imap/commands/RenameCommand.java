@@ -10,7 +10,7 @@ import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 
 /**
- * Handles processeing for the RENAME imap command.
+ * Handles processing for the RENAME imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */

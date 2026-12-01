@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 /**
  * Handles processing for the FETCH imap command.
  * <p/>
- * https://tools.ietf.org/html/rfc3501#section-6.4.5
+ * <a href="https://tools.ietf.org/html/rfc3501#section-6.4.5">rfc3501#section-6.4.5</a>
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -553,7 +553,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     }
 
     /**
-     * See https://tools.ietf.org/html/rfc3501#page-55 : partial
+     * See <a href="https://tools.ietf.org/html/rfc3501#page-55">rfc3501#page-55 : partial</a>
      */
     private static class Partial {
         int start;

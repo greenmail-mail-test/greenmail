@@ -71,8 +71,6 @@ The GreenMail project welcomes any contribution, so go ahead and fork/open a pul
 [maven_repository_snapshot]: https://oss.sonatype.org/content/repositories/snapshots/com/icegreen/
 [maven_repository_release]: http://central.maven.org/maven2/com/icegreen/
 [maven_wrapper]: https://maven.apache.org/wrapper/
-[github_fork]: https://help.github.com/articles/fork-a-repo/
-[github_pull_request]: https://help.github.com/articles/creating-a-pull-request/
 [docker-hub]: https://hub.docker.com/r/greenmail/standalone/
 [jm_21]: https://projects.eclipse.org/projects/ee4j.mail
 [jm_20]: https://projects.eclipse.org/projects/ee4j.mail

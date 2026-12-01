@@ -14,7 +14,7 @@ import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 
 /**
- * Handles processeing for the CHECK imap command.
+ * Handles processing for the CHECK imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -40,7 +40,7 @@ class CloseCommand extends SelectedStateCommand {
             folder.expunge();
         }
         session.deselect();
-        
+
         // Don't send unsolicited responses on close.
         session.unsolicitedResponses(response);
         response.commandComplete(this);
