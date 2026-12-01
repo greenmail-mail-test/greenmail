@@ -14,7 +14,7 @@ import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 
 /**
- * Handles processing for the CHECK imap command.
+ * Handles processing for the CLOSE imap command.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */

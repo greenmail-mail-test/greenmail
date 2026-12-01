@@ -202,6 +202,92 @@ public class ImapProtocolTest {
     }
 
     @Test
+    public void testFetchHeaderFieldsAndHeaderFieldsNot() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            // Single excluded field (regression: HEADER.FIELDS.NOT previously kept '(' in the first field name)
+            Response[] ret = (Response[]) folder.doCommand(
+                protocol -> protocol.command("UID FETCH 1 (BODY.PEEK[HEADER.FIELDS.NOT (From)])", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+            String singleNot = new String(((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes());
+            assertThat(singleNot)
+                .doesNotContain("From:")
+                .contains("Subject:")
+                .contains("To:");
+
+            // Multiple excluded fields, case-insensitive section keyword, and quoted astring field names
+            for (final String section : new String[]{
+                "BODY.PEEK[HEADER.FIELDS.NOT (From Subject)]",
+                "BODY.PEEK[header.fields.not (from subject)]",
+                "BODY.PEEK[HEADER.FIELDS.NOT (\"From\" \"Subject\")]"
+            }) {
+                ret = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("UID FETCH 1 (" + section + ")", null));
+                assertThat(ret[ret.length - 1].isOK()).as("expected OK for %s", section).isTrue();
+                String headers = new String(((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes());
+                assertThat(headers)
+                    .as("headers for %s", section)
+                    .doesNotContain("From:")
+                    .doesNotContain("Subject:")
+                    .contains("To:");
+            }
+
+            // Matching HEADER.FIELDS with standard, lowercase, and quoted field names
+            for (final String section : new String[]{
+                "BODY.PEEK[HEADER.FIELDS (From Subject)]",
+                "BODY.PEEK[header.fields (from subject)]",
+                "BODY.PEEK[HEADER.FIELDS (\"From\" \"Subject\")]"
+            }) {
+                ret = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("UID FETCH 1 (" + section + ")", null));
+                assertThat(ret[ret.length - 1].isOK()).as("expected OK for %s", section).isTrue();
+                String headers = new String(((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes());
+                assertThat(headers)
+                    .as("headers for %s", section)
+                    .contains("From:")
+                    .contains("Subject:")
+                    .doesNotContain("To:");
+            }
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testMalformedFetchHeaderFieldsReturnsBadWithoutClosingConnection() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            for (final String cmd : new String[]{
+                "UID FETCH 1 (BODY.PEEK[HEADER.FIELDS.NOT])",
+                "UID FETCH 1 (BODY.PEEK[HEADER.FIELDS])",
+                "UID FETCH 1 (BODY.PEEK[HEADER.FIELDS.NOT ()])",
+                "UID FETCH 1 (BODY.PEEK[HEADER.FIELDS ()])",
+                "UID FETCH 1 (BODY.PEEK[HEADER.FIELDS.NOT(From)])",
+                "UID FETCH 1 (BODY.PEEK[HEADER.FIELDS (From])",
+                "UID FETCH 1 (BODY.PEEK[HEADER.FIELDS (From) extra])",
+                "UID FETCH 1 (BODY.PEEK[HEADER.FIELDS (\"From)])"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                IMAPResponse last = (IMAPResponse) ret[ret.length - 1];
+                assertThat(last.isBAD()).as("expected BAD for '%s'", cmd).isTrue();
+
+                // Connection must remain usable after a rejected FETCH.
+                Response[] ok = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("UID FETCH 1 (BODY.PEEK[HEADER.FIELDS (From)])", null));
+                assertThat(ok[ok.length - 1].isOK()).as("valid FETCH after '%s'", cmd).isTrue();
+            }
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     public void testSearchSequenceSet() throws MessagingException {
         store.connect("foo@localhost", "pwd");
         try {
