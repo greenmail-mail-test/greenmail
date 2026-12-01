@@ -20,18 +20,25 @@ public class PropertiesBasedServerSetupBuilderTest {
         Properties properties = new Properties();
         properties.setProperty("greenmail.setup.test.smtp", "");
         properties.setProperty("greenmail.setup.test.imap", "");
+        properties.setProperty("greenmail.setup.test.pop3", "");
         PropertiesBasedServerSetupBuilder setupBuilder = new PropertiesBasedServerSetupBuilder();
 
         ServerSetup[] setups = setupBuilder.build(properties);
-        assertThat(setups).hasSize(2);
-        assertThat(setups[0].isStartTlsEnabled()).isTrue();
-        assertThat(setups[1].isStartTlsEnabled()).isTrue();
+        assertThat(setups)
+            .hasSize(3)
+            .extracting(ServerSetup::isStartTlsEnabled).allMatch(s->Boolean.TRUE);
 
         properties.setProperty(PropertiesBasedServerSetupBuilder.GREENMAIL_SETUP_STARTTLS_ENABLED, "");
         setups = setupBuilder.build(properties);
-        assertThat(setups).hasSize(2);
-        assertThat(setups[0].isStartTlsEnabled()).isTrue();
-        assertThat(setups[1].isStartTlsEnabled()).isTrue();
+        assertThat(setups)
+            .hasSize(3)
+            .extracting(ServerSetup::isStartTlsEnabled).allMatch(s->Boolean.TRUE);
+
+        properties.setProperty(PropertiesBasedServerSetupBuilder.GREENMAIL_SETUP_STARTTLS_ENABLED, "false");
+        setups = setupBuilder.build(properties);
+        assertThat(setups)
+            .hasSize(3)
+            .allMatch(s-> !s.isStartTlsEnabled());
     }
 
     @Test
