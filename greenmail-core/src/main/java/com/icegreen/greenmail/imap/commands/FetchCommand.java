@@ -37,6 +37,8 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String ARGS = "<message-set> <fetch-profile>";
     private static final Flags FLAGS_SEEN = new Flags(Flags.Flag.SEEN);
     private static final Pattern NUMBER_MATCHER = Pattern.compile("^\\d+$");
+    private static final String SECTION_HEADER_FIELDS = "HEADER.FIELDS";
+    private static final String SECTION_HEADER_FIELDS_NOT = "HEADER.FIELDS.NOT";
 
     private final FetchCommandParser fetchParser = new FetchCommandParser();
 
@@ -201,7 +203,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     private void handleBodyFetch(MimeMessage mimeMessage,
                                  String sectionSpecifier,
                                  Partial partial,
-                                 StringBuilder response) throws IOException, MessagingException {
+                                 StringBuilder response) throws IOException, MessagingException, ProtocolException {
         if (log.isDebugEnabled()) {
             log.debug("Fetching body part for section specifier {} and mime message (contentType={})",
                 sectionSpecifier, mimeMessage.getContentType());
@@ -217,12 +219,12 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         } else if ("HEADER".equalsIgnoreCase(sectionSpecifier)) {
             Enumeration<?> inum = mimeMessage.getAllHeaderLines();
             addHeaders(inum, response, partial);
-        } else if (sectionSpecifier.startsWith("HEADER.FIELDS.NOT")) {
-            String[] excludeNames = extractHeaderList(sectionSpecifier, "HEADER.FIELDS.NOT".length());
+        } else if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS_NOT)) {
+            String[] excludeNames = parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS_NOT.length());
             Enumeration<?> inum = mimeMessage.getNonMatchingHeaderLines(excludeNames);
             addHeaders(inum, response, partial);
-        } else if (sectionSpecifier.startsWith("HEADER.FIELDS ")) {
-            String[] includeNames = extractHeaderList(sectionSpecifier, "HEADER.FIELDS ".length());
+        } else if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS)) {
+            String[] includeNames = parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS.length());
             Enumeration<?> inum = mimeMessage.getMatchingHeaderLines(includeNames);
             addHeaders(inum, response, partial);
         } else if (sectionSpecifier.endsWith("MIME")) {
@@ -328,26 +330,137 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
     }
 
-    // TODO should do this at parse time.
-    private String[] extractHeaderList(String headerList, int prefixLen) {
-        // Remove the trailing and leading ')('
-        String tmp = headerList.substring(prefixLen + 1, headerList.length() - 1);
-        return split(tmp, " ");
+    private static boolean hasHeaderFieldsPrefix(String sectionSpecifier, String prefix) {
+        if (!sectionSpecifier.regionMatches(true, 0, prefix, 0, prefix.length())) {
+            return false;
+        }
+        if (sectionSpecifier.length() == prefix.length()) {
+            return true;
+        }
+        char next = sectionSpecifier.charAt(prefix.length());
+        return next == ' ' || next == '(';
     }
 
-    private String[] split(String value, String delimiter) {
-        List<String> strings = new ArrayList<>();
-        int startPos = 0;
-        int delimPos;
-        while ((delimPos = value.indexOf(delimiter, startPos)) != -1) {
-            String sub = value.substring(startPos, delimPos);
-            strings.add(sub);
-            startPos = delimPos + 1;
+    private static void validateSectionHeaderFields(String sectionSpecifier) throws ProtocolException {
+        String spec = stripLeadingPartNumbers(sectionSpecifier);
+        if (hasHeaderFieldsPrefix(spec, SECTION_HEADER_FIELDS_NOT)) {
+            parseHeaderFieldsList(spec, SECTION_HEADER_FIELDS_NOT.length());
+        } else if (hasHeaderFieldsPrefix(spec, SECTION_HEADER_FIELDS)) {
+            parseHeaderFieldsList(spec, SECTION_HEADER_FIELDS.length());
         }
-        String sub = value.substring(startPos);
-        strings.add(sub);
+    }
 
-        return strings.toArray(new String[0]);
+    private static String stripLeadingPartNumbers(String sectionSpecifier) {
+        String spec = sectionSpecifier;
+        int dotIdx = spec.indexOf('.');
+        while (dotIdx > 0 && NUMBER_MATCHER.matcher(spec.substring(0, dotIdx)).matches()) {
+            spec = spec.substring(dotIdx + 1);
+            dotIdx = spec.indexOf('.');
+        }
+        return spec;
+    }
+
+    private static String[] parseHeaderFieldsList(String sectionSpecifier, int prefixLen) throws ProtocolException {
+        int len = sectionSpecifier.length();
+        if (len <= prefixLen || sectionSpecifier.charAt(prefixLen) != ' ') {
+            throw new ProtocolException("Invalid header field list in section specifier: " + sectionSpecifier);
+        }
+
+        int pos = skipSpaces(sectionSpecifier, prefixLen + 1);
+        if (pos >= len || sectionSpecifier.charAt(pos) != '(') {
+            throw new ProtocolException("Expected '(' in header field list: " + sectionSpecifier);
+        }
+        pos++;
+
+        List<String> headerNames = new ArrayList<>();
+        boolean closedParen = false;
+        while (pos < len) {
+            pos = skipSpaces(sectionSpecifier, pos);
+            if (pos >= len) {
+                break;
+            }
+            char c = sectionSpecifier.charAt(pos);
+            if (c == ')') {
+                pos++;
+                closedParen = true;
+                break;
+            }
+            if (c == '"') {
+                pos = parseQuotedHeaderFieldName(sectionSpecifier, pos + 1, headerNames);
+            } else {
+                pos = parseAtomHeaderFieldName(sectionSpecifier, pos, headerNames);
+            }
+        }
+
+        if (!closedParen) {
+            throw new ProtocolException("Missing closing ')' in header field list: " + sectionSpecifier);
+        }
+        if (pos != len) {
+            throw new ProtocolException("Unexpected trailing characters in header field list: " + sectionSpecifier);
+        }
+        if (headerNames.isEmpty()) {
+            throw new ProtocolException("Empty header field list in section specifier: " + sectionSpecifier);
+        }
+        return headerNames.toArray(new String[0]);
+    }
+
+    private static int skipSpaces(String value, int pos) {
+        int len = value.length();
+        while (pos < len && value.charAt(pos) == ' ') {
+            pos++;
+        }
+        return pos;
+    }
+
+    private static int parseQuotedHeaderFieldName(String sectionSpecifier, int pos, List<String> headerNames)
+        throws ProtocolException {
+        int len = sectionSpecifier.length();
+        StringBuilder name = new StringBuilder();
+        boolean closed = false;
+        while (pos < len) {
+            char q = sectionSpecifier.charAt(pos++);
+            if (q == '\\') {
+                if (pos >= len) {
+                    throw new ProtocolException("Invalid escape in header field list: " + sectionSpecifier);
+                }
+                char escaped = sectionSpecifier.charAt(pos++);
+                if (escaped != '"' && escaped != '\\') {
+                    throw new ProtocolException("Invalid escaped character in header field list: " + sectionSpecifier);
+                }
+                name.append(escaped);
+            } else if (q == '"') {
+                closed = true;
+                break;
+            } else {
+                name.append(q);
+            }
+        }
+        if (!closed) {
+            throw new ProtocolException("Unclosed quoted header field name: " + sectionSpecifier);
+        }
+        if (name.length() == 0) {
+            throw new ProtocolException("Empty header field name in section specifier: " + sectionSpecifier);
+        }
+        if (pos < len && sectionSpecifier.charAt(pos) != ' ' && sectionSpecifier.charAt(pos) != ')') {
+            throw new ProtocolException("Unexpected character after quoted header field name: " + sectionSpecifier);
+        }
+        headerNames.add(name.toString());
+        return pos;
+    }
+
+    private static int parseAtomHeaderFieldName(String sectionSpecifier, int start, List<String> headerNames)
+        throws ProtocolException {
+        int len = sectionSpecifier.length();
+        int pos = start;
+        while (pos < len && sectionSpecifier.charAt(pos) != ' ' && sectionSpecifier.charAt(pos) != ')') {
+            char ch = sectionSpecifier.charAt(pos);
+            if (ch == '(' || ch == '"') {
+                throw new ProtocolException("Invalid character '" + ch + "' in header field name: " + sectionSpecifier);
+            }
+            pos++;
+        }
+        headerNames.add(sectionSpecifier.substring(start, pos));
+        return pos;
     }
 
     private void addHeaders(Enumeration<?> inum, StringBuilder response, Partial partial) {
@@ -480,8 +593,10 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                 }
 
                 if ("BODY".equalsIgnoreCase(name)) {
+                    validateSectionHeaderFields(parameter);
                     fetch.add(new BodyFetchElement("BODY[" + parameter + ']', parameter, partial), false);
                 } else if ("BODY.PEEK".equalsIgnoreCase(name)) {
+                    validateSectionHeaderFields(parameter);
                     fetch.add(new BodyFetchElement("BODY[" + parameter + ']', parameter, partial), true);
                 } else {
                     throw new ProtocolException("Invalid fetch attribute: " + name + "[]");
