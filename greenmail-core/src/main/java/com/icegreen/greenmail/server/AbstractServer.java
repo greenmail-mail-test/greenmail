@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
 public abstract class AbstractServer extends Thread implements Service {
     protected final Logger log = LoggerFactory.getLogger(getClass());
     protected final InetAddress bindTo;
-    protected ServerSocket serverSocket = null;
+    protected volatile ServerSocket serverSocket = null;
     protected static final int CLIENT_SOCKET_SO_TIMEOUT = 30 * 1000;
     private int clientSocketTimeout = CLIENT_SOCKET_SO_TIMEOUT;
     protected final Managers managers;
@@ -44,6 +44,7 @@ public abstract class AbstractServer extends Thread implements Service {
     private final List<ProtocolHandler> handlers = Collections.synchronizedList(new ArrayList<>());
     private volatile boolean keepRunning = false;
     private volatile boolean running = false;
+    private volatile Throwable startupException = null;
     private final CountDownLatch startupMonitor = new CountDownLatch(1);
 
     protected AbstractServer(ServerSetup setup, Managers managers) {
@@ -99,7 +100,16 @@ public abstract class AbstractServer extends Thread implements Service {
     @Override
     public void run() {
         try {
-            initServerSocket();
+            try {
+                initServerSocket();
+            } catch (RuntimeException ex) {
+                log.trace("Exiting server thread {} after startup failure", getName(), ex);
+                return;
+            }
+
+            if (!isRunning()) {
+                return;
+            }
 
             log.debug("Started {}", getName());
 
@@ -117,18 +127,32 @@ public abstract class AbstractServer extends Thread implements Service {
                 }
             }
         } finally {
+            setRunning(false);
             closeServerSocket();
         }
     }
 
-    protected synchronized void initServerSocket() {
+    protected void initServerSocket() {
         try {
-            serverSocket = openServerSocket();
-            setRunning(true);
-        } catch (IOException e) {
-            final String msg = "Can not open server socket for " + getName();
-            log.error(msg, e);
-            throw new IllegalStateException(msg, e);
+            if (!keepOn()) {
+                return;
+            }
+            final ServerSocket openedSocket = openServerSocket();
+            synchronized (this) {
+                if (keepOn()) {
+                    serverSocket = openedSocket;
+                    setRunning(true);
+                } else {
+                    closeServerSocket(openedSocket);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            if (!keepOn()) {
+                log.debug("Aborted opening server socket for {} while stopping", getName(), e);
+                return;
+            }
+            startupException = e;
+            throw new IllegalStateException("Can not open server socket for " + getName(), e);
         } finally {
             // Notify everybody that we're ready to accept connections or failed to start.
             // Otherwise, will run into startup timeout, see #waitTillRunning(long).
@@ -140,16 +164,20 @@ public abstract class AbstractServer extends Thread implements Service {
      * Closes the server socket.
      */
     protected void closeServerSocket() {
+        closeServerSocket(serverSocket);
+    }
+
+    private void closeServerSocket(ServerSocket socket) {
         // Close server socket, we do not accept new requests anymore.
         // This also terminates the server thread if blocking on socket.accept.
-        if (null != serverSocket) {
+        if (null != socket) {
             try {
-                if (!serverSocket.isClosed()) {
-                    serverSocket.close();
+                if (!socket.isClosed()) {
+                    socket.close();
                     if (log.isTraceEnabled()) {
                         log.trace("Closed server socket {}/ref={} for {}",
-                            serverSocket,
-                            Integer.toHexString(System.identityHashCode(serverSocket)),
+                            socket,
+                            Integer.toHexString(System.identityHashCode(socket)),
                             getName());
                     }
                 }
@@ -246,6 +274,15 @@ public abstract class AbstractServer extends Thread implements Service {
     @Override
     public boolean isRunning() {
         return running;
+    }
+
+    /**
+     * Returns the exception thrown during server startup, if any.
+     *
+     * @return the startup failure cause, or {@code null} if startup succeeded or is still in progress.
+     */
+    public Throwable getStartupException() {
+        return startupException;
     }
 
     protected void setRunning(boolean r) {

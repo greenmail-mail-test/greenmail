@@ -258,9 +258,12 @@ public class ServerSetup {
     /**
      * Sets the server startup timeout in milliseconds.
      *
-     * @param timeoutInMs timeout in milliseconds.
+     * @param timeoutInMs timeout in milliseconds (must be {@code >= 0}).
      */
     public void setServerStartupTimeout(long timeoutInMs) {
+        if (timeoutInMs < 0L) {
+            throw new IllegalArgumentException("Server startup timeout must be >= 0, got " + timeoutInMs);
+        }
         this.serverStartupTimeout = timeoutInMs;
     }
 
