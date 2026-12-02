@@ -21,7 +21,10 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -498,19 +501,145 @@ public class ImapProtocolTest {
             // Bogus *MIME suffix must not be treated as MIME
             Response[] bogusMime = (Response[]) folder.doCommand(
                 protocol -> protocol.command("UID FETCH " + complexUid + " (BODY.PEEK[1.FOOMIME])", null));
-            assertThat(bogusMime[bogusMime.length - 1].isOK()).isFalse();
+            assertThat(bogusMime[bogusMime.length - 1].isBAD()).isTrue();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testFetchSinglePartPreservesTransferEncodingAndTrailingBytes() throws MessagingException, IOException {
+        // 1) Single-part application/octet-stream with 8bit CTE and trailing NUL byte
+        byte[] rawBinaryPayload = new byte[]{0x01, 0x02, 'A', 'B', 0x00};
+        ByteArrayOutputStream raw8bitMsg = new ByteArrayOutputStream();
+        raw8bitMsg.write((
+            "From: bar@localhost\r\n" +
+            "To: foo@localhost\r\n" +
+            "Subject: Binary 8bit\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Transfer-Encoding: 8bit\r\n" +
+            "\r\n").getBytes(StandardCharsets.US_ASCII));
+        raw8bitMsg.write(rawBinaryPayload);
+        user.deliver(GreenMailUtil.newMimeMessage(new ByteArrayInputStream(raw8bitMsg.toByteArray())));
+
+        // 2) Single-part application/octet-stream with quoted-printable CTE
+        user.deliver(GreenMailUtil.newMimeMessage(
+            "From: bar@localhost\r\n" +
+            "To: foo@localhost\r\n" +
+            "Subject: Binary QP\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Transfer-Encoding: quoted-printable\r\n" +
+            "\r\n" +
+            "hello=20world=3D1"));
+
+        // 3) Single-part application/octet-stream with base64 CTE (multiline)
+        user.deliver(GreenMailUtil.newMimeMessage(
+            "From: bar@localhost\r\n" +
+            "To: foo@localhost\r\n" +
+            "Subject: Binary Base64\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Transfer-Encoding: base64\r\n" +
+            "\r\n" +
+            "AAEC\r\n"));
+
+        // 4) Single-part text/plain with trailing spaces and CRLF
+        user.deliver(GreenMailUtil.newMimeMessage(
+            "From: bar@localhost\r\n" +
+            "To: foo@localhost\r\n" +
+            "Subject: Trailing Whitespace\r\n" +
+            "Content-Type: text/plain; charset=us-ascii\r\n" +
+            "\r\n" +
+            "trailing spaces   \r\n"));
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            // Message 11: 8bit binary must not be Base64-encoded and must preserve trailing 0x00
+            Message msg8bit = folder.getMessage(11);
+            long uid8bit = folder.getUID(msg8bit);
+            assertThat(fetchBodySectionBytes(folder, uid8bit, "BODY.PEEK[1]")).isEqualTo(rawBinaryPayload);
+            assertThat(msg8bit.getInputStream().readAllBytes()).isEqualTo(rawBinaryPayload);
+
+            // Message 12: quoted-printable must be returned in its original transfer encoding
+            Message msgQp = folder.getMessage(12);
+            long uidQp = folder.getUID(msgQp);
+            assertThat(fetchBodySection(folder, uidQp, "BODY.PEEK[1]")).isEqualTo("hello=20world=3D1");
+            assertThat(new String(msgQp.getInputStream().readAllBytes(), StandardCharsets.US_ASCII))
+                .isEqualTo("hello world=1");
+
+            // Message 13: base64 must preserve original transfer-encoded octets and decode cleanly
+            Message msgB64 = folder.getMessage(13);
+            long uidB64 = folder.getUID(msgB64);
+            assertThat(fetchBodySection(folder, uidB64, "BODY.PEEK[1]")).isEqualTo("AAEC\r\n");
+            assertThat(msgB64.getInputStream().readAllBytes()).isEqualTo(new byte[]{0, 1, 2});
+
+            // Message 14: text/plain trailing whitespace and CRLF must not be trimmed
+            long uidWs = folder.getUID(folder.getMessage(14));
+            assertThat(fetchBodySection(folder, uidWs, "BODY.PEEK[TEXT]")).isEqualTo("trailing spaces   \r\n");
+            assertThat(fetchBodySection(folder, uidWs, "BODY.PEEK[1]")).isEqualTo("trailing spaces   \r\n");
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testFetchSinglePartValidatesSectionSpecifiers() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+            long uid = folder.getUID(folder.getMessage(1));
+
+            // Valid-syntax non-existent parts on a single-part message must return NIL (RFC 3501 §7.4.2)
+            for (final String section : new String[]{
+                "BODY.PEEK[2]",
+                "BODY.PEEK[99]",
+                "BODY.PEEK[1.1]",
+                "BODY.PEEK[2]<0.10>"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("UID FETCH " + uid + " (" + section + ")", null));
+                assertThat(ret[ret.length - 1].isOK()).as("expected OK for %s", section).isTrue();
+                BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
+                assertThat(body).as("expected BODY item for %s", section).isNotNull();
+                assertThat(body.getByteArray()).as("expected NIL for %s", section).isNull();
+            }
+
+            // Syntactically invalid section specifiers must return BAD without breaking connection framing
+            for (final String cmd : new String[]{
+                "UID FETCH " + uid + " (BODY.PEEK[FOO) BAR])",
+                "UID FETCH " + uid + " (BODY.PEEK[BOGUS])",
+                "UID FETCH " + uid + " (BODY.PEEK[1.])",
+                "UID FETCH " + uid + " (BODY.PEEK[.1])",
+                "UID FETCH " + uid + " (BODY.PEEK[1..2])"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as("expected BAD for '%s'", cmd).isTrue();
+
+                // Connection must remain usable after rejected FETCH
+                assertThat(fetchBodySection(folder, uid, "BODY.PEEK[1]")).isEqualTo("Test message content0");
+            }
         } finally {
             store.close();
         }
     }
 
     private String fetchBodySection(IMAPFolder folder, long uid, String section) throws MessagingException {
+        return new String(fetchBodySectionBytes(folder, uid, section));
+    }
+
+    private byte[] fetchBodySectionBytes(IMAPFolder folder, long uid, String section) throws MessagingException {
         Response[] ret = (Response[]) folder.doCommand(
             protocol -> protocol.command("UID FETCH " + uid + " (" + section + ")", null));
         assertThat(ret[ret.length - 1].isOK()).as("expected OK for %s", section).isTrue();
         BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
         assertThat(body).as("expected BODY item for %s", section).isNotNull();
-        return new String(body.getByteArray().getNewBytes());
+        return body.getByteArray().getNewBytes();
     }
 
     @Test
