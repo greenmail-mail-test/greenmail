@@ -288,6 +288,69 @@ public class ImapProtocolTest {
     }
 
     @Test
+    public void testFetchWildcardWhenMsnsAndUidsDiverge() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            // Expunge messages 1..8 so remaining messages have MSNs 1, 2 and UIDs 9, 10.
+            for (int msn = 1; msn <= 8; msn++) {
+                folder.getMessage(msn).setFlag(Flags.Flag.DELETED, true);
+            }
+            folder.expunge();
+            assertThat(folder.getMessageCount()).isEqualTo(2);
+            long uid1 = folder.getUID(folder.getMessage(1));
+            long uid2 = folder.getUID(folder.getMessage(2));
+            assertThat(uid1).isGreaterThan(2L);
+            assertThat(uid2).isGreaterThan(uid1);
+
+            // Non-UID FETCH with MSN range + '*' must not duplicate the last message
+            Response[] ret = (Response[]) folder.doCommand(
+                protocol -> protocol.command("FETCH 1:2,* (UID)", null));
+            assertThat(ret).hasSize(3); // 2 FETCH responses + tagged OK
+            assertThat(ret[2].isOK()).isTrue();
+            assertThat(((FetchResponse) ret[0]).getNumber()).isEqualTo(1);
+            assertThat(((FetchResponse) ret[0]).getItem(UID.class).uid).isEqualTo(uid1);
+            assertThat(((FetchResponse) ret[1]).getNumber()).isEqualTo(2);
+            assertThat(((FetchResponse) ret[1]).getItem(UID.class).uid).isEqualTo(uid2);
+
+            // Non-UID FETCH with lower bound above MSN count (and below last UID) + '*' must still return last message
+            ret = (Response[]) folder.doCommand(
+                protocol -> protocol.command("FETCH 5:* (UID)", null));
+            assertThat(ret).hasSize(2); // 1 FETCH response + tagged OK
+            assertThat(ret[1].isOK()).isTrue();
+            assertThat(((FetchResponse) ret[0]).getNumber()).isEqualTo(2);
+            assertThat(((FetchResponse) ret[0]).getItem(UID.class).uid).isEqualTo(uid2);
+
+            // Non-UID FETCH '*' returns the last message once
+            ret = (Response[]) folder.doCommand(
+                protocol -> protocol.command("FETCH * (UID)", null));
+            assertThat(ret).hasSize(2);
+            assertThat(ret[1].isOK()).isTrue();
+            assertThat(((FetchResponse) ret[0]).getNumber()).isEqualTo(2);
+            assertThat(((FetchResponse) ret[0]).getItem(UID.class).uid).isEqualTo(uid2);
+
+            // UID FETCH with UID range + '*' must not duplicate the last message
+            ret = (Response[]) folder.doCommand(
+                protocol -> protocol.command("UID FETCH " + uid1 + ":" + uid2 + ",* (FLAGS)", null));
+            assertThat(ret).hasSize(3);
+            assertThat(ret[2].isOK()).isTrue();
+            assertThat(((FetchResponse) ret[0]).getItem(UID.class).uid).isEqualTo(uid1);
+            assertThat(((FetchResponse) ret[1]).getItem(UID.class).uid).isEqualTo(uid2);
+
+            // UID FETCH with lower bound above last UID + '*' must return the last message (RFC 3501 §6.4.8)
+            ret = (Response[]) folder.doCommand(
+                protocol -> protocol.command("UID FETCH " + (uid2 + 100) + ":* (FLAGS)", null));
+            assertThat(ret).hasSize(2);
+            assertThat(ret[1].isOK()).isTrue();
+            assertThat(((FetchResponse) ret[0]).getItem(UID.class).uid).isEqualTo(uid2);
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     public void testSearchSequenceSet() throws MessagingException {
         store.connect("foo@localhost", "pwd");
         try {
