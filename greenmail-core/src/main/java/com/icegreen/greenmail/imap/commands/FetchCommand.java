@@ -10,7 +10,6 @@ import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MessageFlags;
 import com.icegreen.greenmail.store.StoredMessage;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import jakarta.mail.BodyPart;
 import jakarta.mail.Flags;
 import jakarta.mail.MessagingException;
@@ -20,10 +19,8 @@ import jakarta.mail.internet.MimeMessage;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.*;
 import java.util.regex.Pattern;
-
 
 /**
  * Handles processing for the FETCH imap command.
@@ -187,17 +184,6 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
     }
 
-    private static byte[] readAllBytes(InputStream inputStream) throws IOException {
-        ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int bytesRead;
-
-        while ((bytesRead = inputStream.read(buffer)) != -1) {
-            byteArrayOutputStream.write(buffer, 0, bytesRead);
-        }
-        return Base64.getEncoder().encode(byteArrayOutputStream.toByteArray());
-    }
-
     private void handleBodyFetch(MimeMessage mimeMessage,
                                  String sectionSpecifier,
                                  Partial partial,
@@ -208,10 +194,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         if (sectionSpecifier.isEmpty()) {
-            // TODO - need to use an InputStream from the response here.
-            ByteArrayOutputStream bout = new ByteArrayOutputStream();
-            mimeMessage.writeTo(bout);
-            byte[] bytes = bout.toByteArray();
+            byte[] bytes = writePartToBytes(mimeMessage);
             bytes = doPartial(partial, bytes, response);
             addLiteral(bytes, response);
         } else if ("HEADER".equalsIgnoreCase(sectionSpecifier)) {
@@ -232,20 +215,22 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             if (content instanceof Multipart) {
                 handleMultipartBodyFetch((Multipart) content, sectionSpecifier, partial, response);
             } else if ("1.MIME".equalsIgnoreCase(sectionSpecifier)) {
-                byte[] bytes = GreenMailUtil.getHeaderAsBytes(mimeMessage);
+                byte[] bytes = extractHeaderBytes(mimeMessage);
                 bytes = doPartial(partial, bytes, response);
                 addLiteral(bytes, response);
             } else if (content instanceof MimeMessage) {
                 String rest = stripFirstPartNumber(sectionSpecifier);
-                handleBodyFetch((MimeMessage) content, rest, partial, response);
-            } else if (content instanceof String) {
+                if (null == rest) {
+                    addNil(partial, response);
+                } else {
+                    handleBodyFetch((MimeMessage) content, rest, partial, response);
+                }
+            } else if ("1".equals(sectionSpecifier)) {
+                // Return raw body octets in their original Content-Transfer-Encoding (RFC 3501 §7.4.2)
                 handleBodyFetchForText(mimeMessage, partial, response);
-            } else if (content instanceof InputStream) {
-                byte[] bytes = readAllBytes((InputStream) content);
-                bytes = doPartial(partial, bytes, response);
-                addLiteral(bytes, response);
             } else {
-                handleBodyFetchForText(mimeMessage, partial, response);
+                // Non-multipart single-part messages only have part 1 (RFC 3501 §6.4.5)
+                addNil(partial, response);
             }
         }
     }
@@ -288,7 +273,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         if ("MIME".equalsIgnoreCase(spec)) {
-            byte[] bytes = GreenMailUtil.getHeaderAsBytes(part);
+            byte[] bytes = extractHeaderBytes(part);
             bytes = doPartial(partial, bytes, response);
             addLiteral(bytes, response);
         } else if (part.isMimeType("message/rfc822")) {
@@ -300,14 +285,55 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
     }
 
-    private void handleBodyFetchForText(Part part, Partial partial, StringBuilder response) {
-        // TODO - need to use an InputStream from the response here.
-        // TODO - this is a hack. To get just the body content, I'm using a null
-        // input stream to take the headers. Need to have a way of ignoring headers.
-
-        byte[] bytes = GreenMailUtil.getBodyAsBytes(part);
+    private void handleBodyFetchForText(Part part, Partial partial, StringBuilder response)
+        throws IOException, MessagingException {
+        byte[] bytes = extractBodyBytes(part);
         bytes = doPartial(partial, bytes, response);
         addLiteral(bytes, response);
+    }
+
+    private static byte[] extractBodyBytes(Part part) throws IOException, MessagingException {
+        byte[] all = writePartToBytes(part);
+        int headerEnd = findHeaderBodySeparator(all);
+        if (headerEnd < 0) {
+            return new byte[0];
+        }
+        return Arrays.copyOfRange(all, headerEnd, all.length);
+    }
+
+    private static byte[] extractHeaderBytes(Part part) throws IOException, MessagingException {
+        byte[] all = writePartToBytes(part);
+        int headerEnd = findHeaderBodySeparator(all);
+        if (headerEnd < 0) {
+            return all;
+        }
+        int end = headerEnd == 2 ? 0 : headerEnd - 4;
+        return Arrays.copyOf(all, end);
+    }
+
+    private static byte[] writePartToBytes(Part part) throws IOException, MessagingException {
+        ByteArrayOutputStream bout = new ByteArrayOutputStream();
+        part.writeTo(bout);
+        return bout.toByteArray();
+    }
+
+    private static int findHeaderBodySeparator(byte[] bytes) {
+        if (bytes.length >= 2 && bytes[0] == '\r' && bytes[1] == '\n') {
+            return 2;
+        }
+        for (int i = 0; i <= bytes.length - 4; i++) {
+            if (bytes[i] == '\r' && bytes[i + 1] == '\n' && bytes[i + 2] == '\r' && bytes[i + 3] == '\n') {
+                return i + 4;
+            }
+        }
+        return -1;
+    }
+
+    private void addNil(Partial partial, StringBuilder response) {
+        if (null != partial) {
+            response.append('<').append(partial.start).append('>').append(SP);
+        }
+        response.append("NIL");
     }
 
     private byte[] doPartial(Partial partial, byte[] bytes, StringBuilder response) {
@@ -348,36 +374,69 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     }
 
     private static void validateSectionSpecifier(String sectionSpecifier) throws ProtocolException {
+        if (sectionSpecifier.isEmpty()
+            || "HEADER".equalsIgnoreCase(sectionSpecifier)
+            || "TEXT".equalsIgnoreCase(sectionSpecifier)) {
+            return;
+        }
+        if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS_NOT)) {
+            parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS_NOT.length());
+            return;
+        }
+        if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS)) {
+            parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS.length());
+            return;
+        }
         if ("MIME".equalsIgnoreCase(sectionSpecifier)) {
             throw new ProtocolException("MIME section specifier requires a part number: " + sectionSpecifier);
         }
-        String spec = stripLeadingPartNumbers(sectionSpecifier);
+
+        // RFC 3501 §9: section-spec = section-msgtext / (section-part ["." section-text])
+        String spec = sectionSpecifier;
+        int partCount = 0;
+        boolean trailingDot = false;
+        while (!spec.isEmpty()) {
+            int dotIdx = spec.indexOf('.');
+            String token = dotIdx < 0 ? spec : spec.substring(0, dotIdx);
+            if (!NUMBER_MATCHER.matcher(token).matches()) {
+                break;
+            }
+            parsePartNumber(token, sectionSpecifier);
+            partCount++;
+            if (dotIdx < 0) {
+                spec = "";
+                trailingDot = false;
+            } else {
+                spec = spec.substring(dotIdx + 1);
+                trailingDot = true;
+            }
+        }
+
+        if (partCount == 0 || (trailingDot && spec.isEmpty())) {
+            throw new ProtocolException("Invalid body section specifier: " + sectionSpecifier);
+        }
+        if (spec.isEmpty()
+            || "MIME".equalsIgnoreCase(spec)
+            || "HEADER".equalsIgnoreCase(spec)
+            || "TEXT".equalsIgnoreCase(spec)) {
+            return;
+        }
         if (hasHeaderFieldsPrefix(spec, SECTION_HEADER_FIELDS_NOT)) {
             parseHeaderFieldsList(spec, SECTION_HEADER_FIELDS_NOT.length());
-        } else if (hasHeaderFieldsPrefix(spec, SECTION_HEADER_FIELDS)) {
+            return;
+        }
+        if (hasHeaderFieldsPrefix(spec, SECTION_HEADER_FIELDS)) {
             parseHeaderFieldsList(spec, SECTION_HEADER_FIELDS.length());
+            return;
         }
+        throw new ProtocolException("Invalid body section specifier: " + sectionSpecifier);
     }
 
-    private static String stripLeadingPartNumbers(String sectionSpecifier) throws ProtocolException {
-        String spec = sectionSpecifier;
-        int dotIdx = spec.indexOf('.');
-        while (dotIdx > 0 && NUMBER_MATCHER.matcher(spec.substring(0, dotIdx)).matches()) {
-            parsePartNumber(spec.substring(0, dotIdx), sectionSpecifier);
-            spec = spec.substring(dotIdx + 1);
-            dotIdx = spec.indexOf('.');
-        }
-        if (NUMBER_MATCHER.matcher(spec).matches()) {
-            parsePartNumber(spec, sectionSpecifier);
-        }
-        return spec;
-    }
-
-    private static String stripFirstPartNumber(String sectionSpecifier) throws ProtocolException {
+    private static String stripFirstPartNumber(String sectionSpecifier) {
         int dotIdx = sectionSpecifier.indexOf('.');
         String first = dotIdx < 0 ? sectionSpecifier : sectionSpecifier.substring(0, dotIdx);
         if (!"1".equals(first)) {
-            throw new ProtocolException("Invalid body section specifier: " + sectionSpecifier);
+            return null;
         }
         return dotIdx < 0 ? "" : sectionSpecifier.substring(dotIdx + 1);
     }
