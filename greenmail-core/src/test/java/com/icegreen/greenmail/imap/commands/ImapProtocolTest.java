@@ -8,7 +8,9 @@ import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.*;
+import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
 import org.eclipse.angus.mail.iap.Argument;
 import org.eclipse.angus.mail.iap.ByteArray;
 import org.eclipse.angus.mail.iap.Response;
@@ -348,6 +350,167 @@ public class ImapProtocolTest {
         } finally {
             store.close();
         }
+    }
+
+    @Test
+    public void testFetchNestedMultipartRfc822AndMimeSections() throws MessagingException {
+        Session smtpSession = greenMail.getSmtp().createSession();
+
+        // Embedded message/rfc822 with nested multipart/mixed -> multipart/alternative
+        MimeMultipart innerAlt = new MimeMultipart("alternative");
+        MimeBodyPart innerAltPlain = new MimeBodyPart();
+        innerAltPlain.setText("inner alt plain 2.2.1");
+        innerAltPlain.setHeader("X-Part", "inner-2-2-1");
+        innerAlt.addBodyPart(innerAltPlain);
+
+        MimeBodyPart innerAltHtml = new MimeBodyPart();
+        innerAltHtml.setContent("<b>inner alt html 2.2.2</b>", "text/html; charset=us-ascii");
+        innerAltHtml.setHeader("X-Part", "inner-2-2-2");
+        innerAlt.addBodyPart(innerAltHtml);
+
+        MimeBodyPart innerAltContainer = new MimeBodyPart();
+        innerAltContainer.setContent(innerAlt);
+
+        MimeMultipart innerMixed = new MimeMultipart("mixed");
+        MimeBodyPart innerText = new MimeBodyPart();
+        innerText.setText("inner text 2.1");
+        innerText.setHeader("X-Part", "inner-2-1");
+        innerMixed.addBodyPart(innerText);
+        innerMixed.addBodyPart(innerAltContainer);
+
+        MimeMessage embeddedMessage = new MimeMessage(smtpSession);
+        embeddedMessage.setFrom("inner-from@localhost");
+        embeddedMessage.setRecipients(Message.RecipientType.TO, "inner-to@localhost");
+        embeddedMessage.setSubject("Forwarded Subject");
+        embeddedMessage.setContent(innerMixed);
+        embeddedMessage.saveChanges();
+
+        // Outer multipart/mixed:
+        // 1: text/plain
+        // 2: message/rfc822; name="forwarded.eml"
+        // 3: multipart/mixed -> 3.1: text/plain
+        MimeBodyPart outerPart1 = new MimeBodyPart();
+        outerPart1.setText("outer text part 1");
+        outerPart1.setHeader("X-Part", "outer-1");
+
+        MimeBodyPart outerPart2 = new MimeBodyPart();
+        outerPart2.setContent(embeddedMessage, "message/rfc822");
+        outerPart2.setHeader("Content-Type", "message/rfc822; name=\"forwarded.eml\"");
+        outerPart2.setHeader("X-Part", "rfc822-wrapper");
+
+        MimeMultipart nestedMixed = new MimeMultipart("mixed");
+        MimeBodyPart nestedPart31 = new MimeBodyPart();
+        nestedPart31.setText("nested part 3.1");
+        nestedPart31.setHeader("X-Part", "nested-3-1");
+        nestedMixed.addBodyPart(nestedPart31);
+
+        MimeBodyPart outerPart3 = new MimeBodyPart();
+        outerPart3.setContent(nestedMixed);
+        outerPart3.setHeader("X-Part", "outer-3");
+
+        MimeMultipart outerMixed = new MimeMultipart("mixed");
+        outerMixed.addBodyPart(outerPart1);
+        outerMixed.addBodyPart(outerPart2);
+        outerMixed.addBodyPart(outerPart3);
+
+        MimeMessage complexMessage = new MimeMessage(smtpSession);
+        complexMessage.setFrom("bar@localhost");
+        complexMessage.setRecipients(Message.RecipientType.TO, "foo@localhost");
+        complexMessage.setSubject("Outer Complex Subject");
+        complexMessage.setContent(outerMixed);
+        complexMessage.saveChanges();
+
+        GreenMailUtil.sendMimeMessage(complexMessage);
+        assertThat(greenMail.waitForIncomingEmail(11)).isTrue();
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+            long complexUid = folder.getUID(folder.getMessage(11));
+
+            // BODY[2] on message/rfc822 returns the entire encapsulated message
+            String part2Full = fetchBodySection(folder, complexUid, "BODY.PEEK[2]");
+            assertThat(part2Full)
+                .contains("Subject: Forwarded Subject")
+                .contains("inner text 2.1")
+                .contains("<b>inner alt html 2.2.2</b>");
+
+            // BODY[2.HEADER] and BODY[2.HEADER.FIELDS (Subject)] work even with Content-Type parameters
+            String part2Header = fetchBodySection(folder, complexUid, "BODY.PEEK[2.HEADER]");
+            assertThat(part2Header)
+                .contains("Subject: Forwarded Subject")
+                .doesNotContain("X-Part: rfc822-wrapper");
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[2.HEADER.FIELDS (Subject)]"))
+                .contains("Subject: Forwarded Subject")
+                .doesNotContain("From:");
+
+            // BODY[2.MIME] returns MIME headers of part 2 itself, not the encapsulated message's headers
+            String part2Mime = fetchBodySection(folder, complexUid, "BODY.PEEK[2.MIME]");
+            assertThat(part2Mime)
+                .contains("X-Part: rfc822-wrapper")
+                .contains("message/rfc822")
+                .doesNotContain("Subject: Forwarded Subject");
+
+            // BODY[2.TEXT] returns the encapsulated message's body
+            String part2Text = fetchBodySection(folder, complexUid, "BODY.PEEK[2.TEXT]");
+            assertThat(part2Text)
+                .contains("inner text 2.1")
+                .doesNotContain("Subject: Forwarded Subject");
+
+            // Subparts of message/rfc822 (previously failed with ClassCastException)
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[2.1]")).isEqualTo("inner text 2.1");
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[2.1.MIME]")).contains("X-Part: inner-2-1");
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[2.2.1]")).isEqualTo("inner alt plain 2.2.1");
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[2.2.2]")).isEqualTo("<b>inner alt html 2.2.2</b>");
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[2.2.2.MIME]")).contains("X-Part: inner-2-2-2");
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[2.2.2.mime]")).contains("X-Part: inner-2-2-2");
+
+            // Nested multipart MIME headers (previously only looked at strs[0])
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[3.1.MIME]"))
+                .contains("X-Part: nested-3-1")
+                .doesNotContain("X-Part: outer-3");
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[3.1.mime]"))
+                .contains("X-Part: nested-3-1");
+
+            // BODY[1.TEXT] returns part 1's body, not the outer multipart message body
+            assertThat(fetchBodySection(folder, complexUid, "BODY.PEEK[1.TEXT]"))
+                .isEqualTo("outer text part 1");
+
+            // Single-part message BODY[1.MIME] and BODY[1.mime] (previously threw ClassCastException)
+            long singlePartUid = folder.getUID(folder.getMessage(1));
+            assertThat(fetchBodySection(folder, singlePartUid, "BODY.PEEK[1.MIME]"))
+                .contains("Subject: Test search 0");
+            assertThat(fetchBodySection(folder, singlePartUid, "BODY.PEEK[1.mime]"))
+                .contains("Subject: Test search 0");
+
+            // Bare MIME and zero part numbers must be rejected with BAD without closing the connection
+            for (final String cmd : new String[]{
+                "UID FETCH " + complexUid + " (BODY.PEEK[MIME])",
+                "UID FETCH " + complexUid + " (BODY.PEEK[mime])",
+                "UID FETCH " + complexUid + " (BODY.PEEK[0.MIME])",
+                "UID FETCH " + complexUid + " (BODY.PEEK[0])"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as("expected BAD for '%s'", cmd).isTrue();
+            }
+
+            // Bogus *MIME suffix must not be treated as MIME
+            Response[] bogusMime = (Response[]) folder.doCommand(
+                protocol -> protocol.command("UID FETCH " + complexUid + " (BODY.PEEK[1.FOOMIME])", null));
+            assertThat(bogusMime[bogusMime.length - 1].isOK()).isFalse();
+        } finally {
+            store.close();
+        }
+    }
+
+    private String fetchBodySection(IMAPFolder folder, long uid, String section) throws MessagingException {
+        Response[] ret = (Response[]) folder.doCommand(
+            protocol -> protocol.command("UID FETCH " + uid + " (" + section + ")", null));
+        assertThat(ret[ret.length - 1].isOK()).as("expected OK for %s", section).isTrue();
+        BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
+        assertThat(body).as("expected BODY item for %s", section).isNotNull();
+        return new String(body.getByteArray().getNewBytes());
     }
 
     @Test
