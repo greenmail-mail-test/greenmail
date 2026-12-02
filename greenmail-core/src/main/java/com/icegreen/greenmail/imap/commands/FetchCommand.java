@@ -70,22 +70,20 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         ImapSessionFolder mailbox = session.getSelected();
         long[] uids = mailbox.getMessageUids();
-        for (long uid : uids) {
+        boolean includesWildcard = includes(idSet, IdRange.VALUE_WILDCARD);
+        for (int i = 0; i < uids.length; i++) {
+            long uid = uids[i];
             int msn = mailbox.getMsn(uid);
+            boolean isLastMessage = i == uids.length - 1;
 
+            // A wildcard sequence set must include the last message if the folder is not empty,
+            // as per https://tools.ietf.org/html/rfc3501#section-6.4.8
             if ((useUids && includes(idSet, uid)) ||
-                (!useUids && includes(idSet, msn))) {
+                (!useUids && includes(idSet, msn)) ||
+                (isLastMessage && includesWildcard)) {
                 String msgData = getMessageData(useUids, fetch, mailbox, uid);
                 response.fetchResponse(msn, msgData);
             }
-        }
-
-        // a wildcard search must include the last message if the folder is not empty,
-        // as per https://tools.ietf.org/html/rfc3501#section-6.4.8
-        long lastMessageUid = uids.length > 0 ? uids[uids.length - 1] : -1L;
-        if (mailbox.getMessageCount() > 0 && includes(idSet, Long.MAX_VALUE) && !includes(idSet, lastMessageUid)) {
-            String msgData = getMessageData(useUids, fetch, mailbox, lastMessageUid);
-            response.fetchResponse(mailbox.getMsn(lastMessageUid), msgData);
         }
 
         boolean omitExpunged = !useUids;
