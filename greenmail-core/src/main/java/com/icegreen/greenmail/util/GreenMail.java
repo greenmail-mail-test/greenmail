@@ -30,6 +30,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
@@ -40,9 +41,10 @@ import java.util.stream.Stream;
  * Utility class that manages a greenmail server with support for multiple protocols
  */
 public class GreenMail extends ConfiguredGreenMail {
+    private static final long STOP_ON_FAILURE_TIMEOUT_MS = 1000L;
     protected final Logger log = LoggerFactory.getLogger(GreenMail.class);
     protected Managers managers;
-    protected final Map<String, AbstractServer> services = new HashMap<>();
+    protected final Map<String, AbstractServer> services = new ConcurrentHashMap<>();
     protected ServerSetup[] config;
 
     /**
@@ -92,42 +94,77 @@ public class GreenMail extends ConfiguredGreenMail {
             managers = new Managers();
         }
 
+        for (Service service : services.values()) {
+            service.stopService();
+        }
         services.clear();
         services.putAll(createServices(config, managers));
     }
 
     @Override
     public synchronized void start() {
+        if (isRunning()) {
+            log.warn("GreenMail is already running");
+            return;
+        }
+
         init();
 
         final Collection<AbstractServer> servers = services.values();
-        for (AbstractServer service : servers) {
-            service.startService();
-        }
+        final long startTimeNanos = System.nanoTime();
+        boolean interrupted = false;
+        try {
+            for (AbstractServer service : servers) {
+                service.startService();
+            }
 
-        // Wait till all services are up and running
-        for (AbstractServer service : servers) {
-            try {
-                service.waitTillRunning(service.getServerSetup().getServerStartupTimeout());
-            } catch (InterruptedException ex) {
+            // Wait till all services are up and running, sharing a common start timestamp
+            for (AbstractServer service : servers) {
+                final long timeoutMs = service.getServerSetup().getServerStartupTimeout();
+                final long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTimeNanos);
+                final long remainingMs = Math.max(0L, timeoutMs - elapsedMs);
+                final boolean running;
+                try {
+                    running = service.waitTillRunning(remainingMs);
+                } catch (InterruptedException ex) {
+                    interrupted = true;
+                    throw new IllegalStateException("Could not start mail service " + service, ex);
+                }
+                if (!running) {
+                    final Throwable startupException = service.getStartupException();
+                    if (null != startupException) {
+                        throw new IllegalStateException("Could not start mail server " + service, startupException);
+                    }
+                    throw new IllegalStateException("Could not start mail server " + service
+                        + ", try to set server startup timeout > " + timeoutMs
+                        + " via " + ServerSetup.class.getSimpleName() + ".setServerStartupTimeout(timeoutInMs) or " +
+                        "-Dgreenmail.startup.timeout");
+                }
+            }
+
+            doConfigure();
+        } catch (RuntimeException ex) {
+            stopServicesOnStartFailure(ex);
+            throw ex;
+        } finally {
+            if (interrupted) {
                 Thread.currentThread().interrupt();
-                throw new IllegalStateException("Could not start mail service " + service, ex);
-            }
-
-        }
-
-        log.debug("Started services, performing check if all up");
-        // Make sure if all services are up in a second loop, giving slow services more time.
-        for (AbstractServer service : servers) {
-            if (!service.isRunning()) {
-                throw new IllegalStateException("Could not start mail server " + service
-                    + ", try to set server startup timeout > " + service.getServerSetup().getServerStartupTimeout()
-                    + " via " + ServerSetup.class.getSimpleName() + ".setServerStartupTimeout(timeoutInMs) or " +
-                    "-Dgreenmail.startup.timeout");
             }
         }
+    }
 
-        doConfigure();
+    private void stopServicesOnStartFailure(Throwable failure) {
+        log.debug("Stopping GreenMail after failed start ...");
+        for (Service service : services.values()) {
+            log.debug("Stopping service {}", service);
+            try {
+                service.stopService(STOP_ON_FAILURE_TIMEOUT_MS);
+            } catch (RuntimeException ex) {
+                log.warn("Failed to stop service {} after start failure", service, ex);
+                failure.addSuppressed(ex);
+            }
+        }
+        services.clear();
     }
 
     @Override
