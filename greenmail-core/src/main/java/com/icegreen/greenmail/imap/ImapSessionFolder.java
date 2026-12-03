@@ -49,7 +49,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
         for (int i = 0; i < uids.length; i++) {
             long messageUid = uids[i];
             if (uid == messageUid) {
-                return correctForExpungedMessages(i + 1);
+                return adjustMsnForExpunged(i + 1);
             }
         }
         throw new FolderException("No such message with uid " + uid + " in folder " + folder.getName());
@@ -167,21 +167,22 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public int getFirstUnseen() {
-        return correctForExpungedMessages(folder.getFirstUnseen());
+        return adjustMsnForExpunged(folder.getFirstUnseen());
     }
 
     /**
      * Adjust an actual mailbox msn for the expunged messages in this mailbox that have not
      * yet been notified.
-     * TODO - need a test for this
      */
-    private int correctForExpungedMessages(int absoluteMsn) {
+    public int adjustMsnForExpunged(int absoluteMsn) {
         int correctedMsn = absoluteMsn;
         // Loop through the expunged list backwards, adjusting the msn as we go.
-        for (int i = expungedMsns.size() - 1; i >= 0; i--) {
-            int expunged = expungedMsns.get(i);
-            if (expunged <= absoluteMsn) {
-                correctedMsn++;
+        synchronized (expungedMsns) {
+            for (int i = expungedMsns.size() - 1; i >= 0; i--) {
+                int expunged = expungedMsns.get(i);
+                if (expunged <= absoluteMsn) {
+                    correctedMsn++;
+                }
             }
         }
         return correctedMsn;
