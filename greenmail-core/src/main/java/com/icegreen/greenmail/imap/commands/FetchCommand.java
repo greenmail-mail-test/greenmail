@@ -67,19 +67,20 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         ImapSessionFolder mailbox = session.getSelected();
-        long[] uids = mailbox.getMessageUids();
+        List<StoredMessage> messages = mailbox.getMessages();
         boolean includesWildcard = includes(idSet, IdRange.VALUE_WILDCARD);
-        for (int i = 0; i < uids.length; i++) {
-            long uid = uids[i];
-            int msn = mailbox.getMsn(uid);
-            boolean isLastMessage = i == uids.length - 1;
+        for (int i = 0; i < messages.size(); i++) {
+            StoredMessage storedMessage = messages.get(i);
+            long uid = storedMessage.getUid();
+            int msn = mailbox.adjustMsnForExpunged(i + 1);
+            boolean isLastMessage = i == messages.size() - 1;
 
             // A wildcard sequence set must include the last message if the folder is not empty,
             // as per https://tools.ietf.org/html/rfc3501#section-6.4.8
             if ((useUids && includes(idSet, uid)) ||
                 (!useUids && includes(idSet, msn)) ||
                 (isLastMessage && includesWildcard)) {
-                String msgData = getMessageData(useUids, fetch, mailbox, uid);
+                String msgData = outputMessage(fetch, storedMessage, mailbox, useUids);
                 response.fetchResponse(msn, msgData);
             }
         }
@@ -88,13 +89,6 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         session.unsolicitedResponses(response, omitExpunged);
         response.commandComplete(this);
     }
-
-    private String getMessageData(boolean useUids, FetchRequest fetch, ImapSessionFolder mailbox, long uid)
-        throws FolderException, ProtocolException {
-        StoredMessage storedMessage = mailbox.getMessage(uid);
-        return outputMessage(fetch, storedMessage, mailbox, useUids);
-    }
-
 
     private String outputMessage(FetchRequest fetch, StoredMessage message,
                                  ImapSessionFolder folder, boolean useUids)
@@ -107,7 +101,6 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         boolean ensureFlagsResponse = false;
         if (fetch.isSetSeen() && !message.isSet(Flags.Flag.SEEN) && !folder.isReadonly()) {
             folder.setFlags(FLAGS_SEEN, true, message.getUid(), folder, useUids);
-            message.setFlags(FLAGS_SEEN, true);
             ensureFlagsResponse = true;
         }
 
@@ -122,7 +115,6 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         // INTERNALDATE response
         if (fetch.internalDate) {
             response.append(" INTERNALDATE \"");
-            // TODO format properly
             response.append(message.getAttributes().getReceivedDateAsString());
             response.append('\"');
         }
