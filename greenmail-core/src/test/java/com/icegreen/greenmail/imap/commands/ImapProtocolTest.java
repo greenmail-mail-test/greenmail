@@ -730,6 +730,120 @@ public class ImapProtocolTest {
         }
     }
 
+    @Test
+    public void testFetchParserValidationAndMacros() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            // Empty list, missing space between attributes, macros inside parentheses, and unclosed list must return BAD
+            for (final String cmd : new String[]{
+                "FETCH 1 ()",
+                "FETCH 1 (   )",
+                "UID FETCH 1 ()",
+                "FETCH 1 (BODY.PEEK[]FLAGS)",
+                "FETCH 1 (BODY.PEEK[]<0.10>FLAGS)",
+                "FETCH 1 (BODY.PEEK[]BODY.PEEK[HEADER])",
+                "FETCH 1 (ALL)",
+                "FETCH 1 (FAST)",
+                "FETCH 1 (FULL)",
+                "FETCH 1 (FLAGS ALL)",
+                "FETCH 1 (FLAGS",
+                "FETCH 1 ("
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as("expected BAD for '%s'", cmd).isTrue();
+            }
+
+            // Unparenthesized macros ALL, FAST, FULL remain valid per RFC 3501 §9
+            for (final String macro : new String[]{"ALL", "FAST", "FULL"}) {
+                Response[] ret = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("FETCH 1 " + macro, null));
+                assertThat(ret[ret.length - 1].isOK()).as("expected OK for macro %s", macro).isTrue();
+                FetchResponse fetchResponse = (FetchResponse) ret[0];
+                assertThat(fetchResponse.getItem(FLAGS.class)).isNotNull();
+                assertThat(fetchResponse.getItem(INTERNALDATE.class)).isNotNull();
+                assertThat(fetchResponse.getItem(RFC822SIZE.class)).isNotNull();
+            }
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testFetchNonExistentMultipartSectionsReturnNil() throws MessagingException {
+        Session smtpSession = greenMail.getSmtp().createSession();
+
+        // Message 11: 2-part multipart
+        MimeMultipart mp2 = new MimeMultipart("mixed");
+        MimeBodyPart mp2Part1 = new MimeBodyPart();
+        mp2Part1.setText("mp2 part 1");
+        MimeBodyPart mp2Part2 = new MimeBodyPart();
+        mp2Part2.setText("mp2 part 2");
+        mp2.addBodyPart(mp2Part1);
+        mp2.addBodyPart(mp2Part2);
+
+        MimeMessage msg11 = new MimeMessage(smtpSession);
+        msg11.setFrom("bar@localhost");
+        msg11.setRecipients(Message.RecipientType.TO, "foo@localhost");
+        msg11.setSubject("Two parts");
+        msg11.setContent(mp2);
+        msg11.saveChanges();
+        user.deliver(msg11);
+
+        // Message 12: 3-part multipart
+        MimeMultipart mp3 = new MimeMultipart("mixed");
+        for (int i = 1; i <= 3; i++) {
+            MimeBodyPart part = new MimeBodyPart();
+            part.setText("mp3 part " + i);
+            mp3.addBodyPart(part);
+        }
+        MimeMessage msg12 = new MimeMessage(smtpSession);
+        msg12.setFrom("bar@localhost");
+        msg12.setRecipients(Message.RecipientType.TO, "foo@localhost");
+        msg12.setSubject("Three parts");
+        msg12.setContent(mp3);
+        msg12.saveChanges();
+        user.deliver(msg12);
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+            long uid11 = folder.getUID(folder.getMessage(11));
+
+            // Out-of-range part numbers, nested index into leaf part, and rfc822-only specifiers
+            // on non-rfc822 parts must return NIL rather than failing with NO
+            for (final String section : new String[]{
+                "BODY.PEEK[99]",
+                "BODY.PEEK[99.MIME]",
+                "BODY.PEEK[1.1]",
+                "BODY.PEEK[1.HEADER]",
+                "BODY.PEEK[99]<0.10>"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("UID FETCH " + uid11 + " (" + section + ")", null));
+                assertThat(ret[ret.length - 1].isOK()).as("expected OK for %s", section).isTrue();
+                BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
+                assertThat(body).as("expected BODY item for %s", section).isNotNull();
+                assertThat(body.getByteArray()).as("expected NIL for %s", section).isNull();
+            }
+
+            // Multi-message FETCH 11:12 (BODY.PEEK[3]) must not abort on msg 11;
+            // msg 11 gets NIL and msg 12 returns part 3.
+            Response[] multi = (Response[]) folder.doCommand(
+                protocol -> protocol.command("FETCH 11:12 (BODY.PEEK[3])", null));
+            assertThat(multi).hasSize(3); // 2 FETCH responses + tagged OK
+            assertThat(multi[2].isOK()).isTrue();
+            assertThat(((FetchResponse) multi[0]).getItem(BODY.class).getByteArray()).isNull();
+            assertThat(new String(((FetchResponse) multi[1]).getItem(BODY.class).getByteArray().getNewBytes()))
+                .isEqualTo("mp3 part 3");
+        } finally {
+            store.close();
+        }
+    }
+
     private String fetchBodySection(IMAPFolder folder, long uid, String section) throws MessagingException {
         return new String(fetchBodySectionBytes(folder, uid, section));
     }
