@@ -73,8 +73,38 @@ public class FetchCommandTest {
             expected.add("Part 9");
             expected.add("Part 15");
             expected.add("Part 20");
-            assertThat(received).containsAll(expected);
+            assertThat(received).containsExactlyElementsOf(expected);
 
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testFetchBodyElementsPreserveOrderAndDeduplicate() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            String cmd = "UID FETCH 1 ("
+                + "BODY.PEEK[1.3] "
+                + "BODY.PEEK[1.1] "
+                + "BODY.PEEK[1.3] "
+                + "BODY.PEEK[1.2]<0.4> "
+                + "BODY.PEEK[1.2]<0.4> "
+                + "BODY.PEEK[1.2]<5.1>)";
+            Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+
+            IMAPResponse okResponse = (IMAPResponse) ret[1];
+            assertThat(okResponse.isOK()).isTrue();
+
+            List<String> received = FetchResponse
+                .getItems(ret, 1, BODY.class).stream()
+                .map(item -> new String(item.getByteArray().getNewBytes()))
+                .collect(Collectors.toList());
+
+            assertThat(received).containsExactly("Part 3", "Part 1", "Part", "2");
         } finally {
             store.close();
         }
