@@ -89,7 +89,8 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         response.commandComplete(this);
     }
 
-    private String getMessageData(boolean useUids, FetchRequest fetch, ImapSessionFolder mailbox, long uid) throws FolderException {
+    private String getMessageData(boolean useUids, FetchRequest fetch, ImapSessionFolder mailbox, long uid)
+        throws FolderException, ProtocolException {
         StoredMessage storedMessage = mailbox.getMessage(uid);
         return outputMessage(fetch, storedMessage, mailbox, useUids);
     }
@@ -97,7 +98,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
     private String outputMessage(FetchRequest fetch, StoredMessage message,
                                  ImapSessionFolder folder, boolean useUids)
-        throws FolderException {
+        throws FolderException, ProtocolException {
         // Check if this fetch will cause the "SEEN" flag to be set on this message
         // If so, update the flags, and ensure that a flags response is included in the response.
         // A mailbox selected with EXAMINE is read only, so the implicit \Seen must not be
@@ -172,7 +173,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             MimeMessage mimeMessage = message.getMimeMessage();
             try {
                 handleBodyFetch(mimeMessage, sectionSpecifier, partial, response);
-            } catch (Exception e) {
+            } catch (IOException | MessagingException e) {
                 throw new FolderException(e);
             }
         }
@@ -252,15 +253,22 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                 break;
             }
             int partNumber = parsePartNumber(token, sectionSpecifier);
+            Multipart container;
             if (null == part) {
-                part = mp.getBodyPart(partNumber);
+                container = mp;
             } else {
                 Object partContent = part.getContent();
                 if (!(partContent instanceof Multipart)) {
-                    throw new ProtocolException("Nested part does not exist for section specifier: " + sectionSpecifier);
+                    addNil(partial, response);
+                    return;
                 }
-                part = ((Multipart) partContent).getBodyPart(partNumber);
+                container = (Multipart) partContent;
             }
+            if (partNumber >= container.getCount()) {
+                addNil(partial, response);
+                return;
+            }
+            part = container.getBodyPart(partNumber);
 
             spec = dotIdx < 0 ? "" : spec.substring(dotIdx + 1);
 
@@ -270,7 +278,8 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         if (null == part) {
-            throw new IllegalStateException("Got null for " + sectionSpecifier);
+            addNil(partial, response);
+            return;
         }
 
         if ("MIME".equalsIgnoreCase(spec)) {
@@ -278,11 +287,17 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             bytes = doPartial(partial, bytes, response);
             addLiteral(bytes, response);
         } else if (part.isMimeType("message/rfc822")) {
-            handleBodyFetch((MimeMessage) part.getContent(), spec, partial, response);
+            Object embedded = part.getContent();
+            if (embedded instanceof MimeMessage) {
+                handleBodyFetch((MimeMessage) embedded, spec, partial, response);
+            } else {
+                addNil(partial, response);
+            }
         } else if (spec.isEmpty() || "TEXT".equalsIgnoreCase(spec)) {
             handleBodyFetchForText(part, partial, response);
         } else {
-            throw new ProtocolException("Invalid body section specifier: " + sectionSpecifier);
+            // Valid message/rfc822-only specifier (e.g. HEADER) on a non-rfc822 part
+            addNil(partial, response);
         }
     }
 
@@ -597,21 +612,37 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                 consumeChar(request, '(');
 
                 next = nextNonSpaceChar(request);
-                while (next != ')') {
-                    addNextElement(request, fetch);
+                if (next == ')') {
+                    throw new ProtocolException("Empty fetch attribute list.");
+                }
+                while (true) {
+                    addNextElement(request, fetch, false);
+                    next = request.nextChar();
+                    if (next == ')') {
+                        break;
+                    }
+                    if (next != ' ') {
+                        if (isCrOrLf(next)) {
+                            throw new ProtocolException("Unexpected end of line (CR or LF).");
+                        }
+                        throw new ProtocolException("Expected space or ')' after fetch attribute, found: '" + next + '\'');
+                    }
                     next = nextNonSpaceChar(request);
+                    if (next == ')') {
+                        break;
+                    }
                 }
 
                 consumeChar(request, ')');
             } else {
-                // Single item
-                addNextElement(request, fetch);
+                // Single item (macros ALL, FAST, FULL are only valid unparenthesized per RFC 3501 §9)
+                addNextElement(request, fetch, true);
             }
 
             return fetch;
         }
 
-        private void addNextElement(ImapRequestLineReader command, FetchRequest fetch)
+        private void addNextElement(ImapRequestLineReader command, FetchRequest fetch, boolean allowMacros)
             throws ProtocolException {
             char next = nextCharInLine(command);
             StringBuilder element = new StringBuilder();
@@ -624,16 +655,19 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             // Simple elements with no '[]' parameters.
             if (next == ' ' || next == ')' || isCrOrLf(next)) {
                 if ("FAST".equalsIgnoreCase(name)) {
+                    requireMacrosAllowed(allowMacros, name);
                     fetch.flags = true;
                     fetch.internalDate = true;
                     fetch.size = true;
                 } else if ("FULL".equalsIgnoreCase(name)) {
+                    requireMacrosAllowed(allowMacros, name);
                     fetch.flags = true;
                     fetch.internalDate = true;
                     fetch.size = true;
                     fetch.envelope = true;
                     fetch.body = true;
                 } else if ("ALL".equalsIgnoreCase(name)) {
+                    requireMacrosAllowed(allowMacros, name);
                     fetch.flags = true;
                     fetch.internalDate = true;
                     fetch.size = true;
@@ -690,6 +724,12 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                 } else {
                     throw new ProtocolException("Invalid fetch attribute: " + name + "[]");
                 }
+            }
+        }
+
+        private void requireMacrosAllowed(boolean allowMacros, String macroName) throws ProtocolException {
+            if (!allowMacros) {
+                throw new ProtocolException("Fetch macro not allowed in parenthesized list: " + macroName);
             }
         }
 
