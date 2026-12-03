@@ -207,6 +207,48 @@ public class ImapProtocolTest {
     }
 
     @Test
+    public void testFetchPartialValidationAndUnsigned32BitBounds() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            // RFC 3501 §9: partial count is nz-number (1..4294967295), start is number (0..4294967295)
+            for (final String cmd : new String[]{
+                "UID FETCH 1 (BODY.PEEK[]<0.0>)",
+                "UID FETCH 1 (BODY.PEEK[HEADER]<10.0>)",
+                "UID FETCH 1 (BODY.PEEK[TEXT]<0>)",
+                "UID FETCH 1 (BODY.PEEK[]<4294967296.10>)",
+                "UID FETCH 1 (BODY.PEEK[]<0.4294967296>)"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as("expected BAD for '%s'", cmd).isTrue();
+            }
+
+            // Unsigned 32-bit start >= 2^31 must not overflow to a negative int (returns empty with positive origin)
+            for (final String origin : new String[]{"2147483648", "4294967295"}) {
+                Response[] ret = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("UID FETCH 1 (BODY.PEEK[TEXT]<" + origin + ".10>)", null));
+                assertThat(ret[ret.length - 1].isOK()).as("expected OK for origin %s", origin).isTrue();
+                assertThat(ret[0].toString()).contains("BODY[TEXT]<" + origin + "> {0}");
+                BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
+                assertThat(body.getByteArray().getCount()).isEqualTo(0);
+            }
+
+            // Unsigned 32-bit size >= 2^31 must not overflow to negative/small int (returns full content)
+            for (final String size : new String[]{"2147483648", "4294967295"}) {
+                Response[] ret = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("UID FETCH 1 (BODY.PEEK[TEXT]<0." + size + ">)", null));
+                assertThat(ret[ret.length - 1].isOK()).as("expected OK for size %s", size).isTrue();
+                BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
+                assertThat(new String(body.getByteArray().getNewBytes())).isEqualTo("Test message content0");
+            }
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     public void testFetchHeaderFieldsAndHeaderFieldsNot() throws MessagingException {
         store.connect("foo@localhost", "pwd");
         try {

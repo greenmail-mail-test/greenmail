@@ -699,12 +699,12 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         private Partial parsePartial(ImapRequestLineReader command) throws ProtocolException {
             consumeChar(command, '<');
-            int size = (int) consumeLong(command); // Assume <start>
-            int start = 0;
+            long size = consumeLong(command); // Assume <size>
+            long start = 0;
             if (command.nextChar() == '.') {
                 consumeChar(command, '.');
-                start = size; // Assume <start.size> , so switch fields
-                size = (int) consumeLong(command);
+                start = size; // Assume <start.size>, so switch fields
+                size = consumeLong(command);
             }
             consumeChar(command, '>');
             return Partial.as(start, size);
@@ -764,28 +764,34 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
      * See <a href="https://tools.ietf.org/html/rfc3501#page-55">rfc3501#page-55 : partial</a>
      */
     private static class Partial {
-        int start;
-        int size;
+        // RFC 3501 §9: number / nz-number are unsigned 32-bit integers (0..4294967295)
+        private static final long MAX_UINT32 = 0xFFFFFFFFL;
+
+        final long start;
+        final long size;
+
+        private Partial(long start, long size) {
+            this.start = start;
+            this.size = size;
+        }
 
         int computeLength(final int contentSize) {
             final int effectiveStart = computeStart(contentSize);
-            if (size > 0) {
-                return Math.min(size, contentSize - effectiveStart); // Only up to max available bytes
-            } else {
-                // Remaining bytes starting at the origin octet
-                return contentSize - effectiveStart;
-            }
+            return (int) Math.min(size, (long) contentSize - effectiveStart);
         }
 
         int computeStart(final int contentSize) {
-            return Math.min(Math.max(start, 0), contentSize);
+            return (int) Math.min(start, contentSize);
         }
 
-        public static Partial as(int start, int size) {
-            Partial p = new Partial();
-            p.start = start;
-            p.size = size;
-            return p;
+        public static Partial as(long start, long size) throws ProtocolException {
+            if (start < 0 || start > MAX_UINT32) {
+                throw new ProtocolException("Invalid partial start octet: " + start);
+            }
+            if (size <= 0 || size > MAX_UINT32) {
+                throw new ProtocolException("Invalid partial octet count: " + size);
+            }
+            return new Partial(start, size);
         }
     }
 
