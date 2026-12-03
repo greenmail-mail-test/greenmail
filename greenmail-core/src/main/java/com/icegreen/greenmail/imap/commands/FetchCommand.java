@@ -19,6 +19,7 @@ import jakarta.mail.internet.MimeMessage;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -304,11 +305,24 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     private static byte[] extractHeaderBytes(Part part) throws IOException, MessagingException {
         byte[] all = writePartToBytes(part);
         int headerEnd = findHeaderBodySeparator(all);
-        if (headerEnd < 0) {
-            return all;
+        if (headerEnd >= 0) {
+            // Includes the delimiting blank line (RFC 3501 §6.4.5 & §7.4.2)
+            return Arrays.copyOf(all, headerEnd);
         }
-        int end = headerEnd == 2 ? 0 : headerEnd - 4;
-        return Arrays.copyOf(all, end);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(all.length + 4);
+        out.write(all);
+        if (all.length >= 2 && all[all.length - 2] == '\r' && all[all.length - 1] == '\n') {
+            out.write('\r');
+            out.write('\n');
+        } else {
+            if (all.length > 0) {
+                out.write('\r');
+                out.write('\n');
+            }
+            out.write('\r');
+            out.write('\n');
+        }
+        return out.toByteArray();
     }
 
     private static byte[] writePartToBytes(Part part) throws IOException, MessagingException {
@@ -558,34 +572,16 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
     private void addHeaders(Enumeration<?> inum, StringBuilder response, Partial partial) {
         StringBuilder buf = new StringBuilder();
-
-        int count = 0;
         while (inum.hasMoreElements()) {
             String line = (String) inum.nextElement();
-            count += line.length() + 2;
             buf.append(line).append("\r\n");
         }
+        // RFC 3501 §6.4.5 & §7.4.2: header responses always include the delimiting blank line.
+        buf.append("\r\n");
 
-        if (null != partial) {
-            final String partialContent = buf.toString();
-            int len = partial.computeLength(partialContent.length()); // TODO : Charset?
-            int start = partial.computeStart(partialContent.length());
-
-            response.append('<').append(partial.start).append('>');
-            response.append(" {");
-            response.append(len);
-            response.append('}');
-            response.append("\r\n");
-
-            response.append(partialContent, start, start + len);
-        } else {
-            response.append("{");
-            response.append(count);
-            response.append('}');
-            response.append("\r\n");
-
-            response.append(buf);
-        }
+        byte[] bytes = buf.toString().getBytes(StandardCharsets.UTF_8);
+        bytes = doPartial(partial, bytes, response);
+        addLiteral(bytes, response);
     }
 
     private static class FetchCommandParser extends CommandParser {

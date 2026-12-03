@@ -304,6 +304,65 @@ public class ImapProtocolTest {
     }
 
     @Test
+    public void testFetchHeadersIncludeTrailingBlankLineAndUtf8Bytes() throws MessagingException {
+        byte[] rawUtf8Msg = (
+            "From: bar@localhost\r\n" +
+            "To: foo@localhost\r\n" +
+            "Subject: Schön 日本語 €\r\n" +
+            "Content-Type: text/plain; charset=UTF-8\r\n" +
+            "\r\n" +
+            "Body text").getBytes(StandardCharsets.UTF_8);
+        user.deliver(GreenMailUtil.newMimeMessage(new ByteArrayInputStream(rawUtf8Msg)));
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+            long uid = folder.getUID(folder.getMessage(11));
+
+            // RFC 3501 §6.4.5 & §7.4.2: HEADER, HEADER.FIELDS, HEADER.FIELDS.NOT, and MIME
+            // responses must always include the terminating blank line (\r\n).
+            for (final String section : new String[]{
+                "BODY.PEEK[HEADER]",
+                "BODY.PEEK[HEADER.FIELDS (Subject)]",
+                "BODY.PEEK[HEADER.FIELDS.NOT (From)]",
+                "BODY.PEEK[1.MIME]"
+            }) {
+                byte[] bytes = fetchBodySectionBytes(folder, uid, section);
+                assertThat(new String(bytes, StandardCharsets.UTF_8))
+                    .as("trailing blank line for %s", section)
+                    .endsWith("\r\n\r\n");
+            }
+
+            // RFC822.HEADER must also include the terminating blank line
+            Response[] rfc822HeaderRet = (Response[]) folder.doCommand(
+                protocol -> protocol.command("UID FETCH " + uid + " (RFC822.HEADER)", null));
+            assertThat(rfc822HeaderRet[rfc822HeaderRet.length - 1].isOK()).isTrue();
+            RFC822DATA rfc822Header = ((FetchResponse) rfc822HeaderRet[0]).getItem(RFC822DATA.class);
+            assertThat(new String(rfc822Header.getByteArray().getNewBytes(), StandardCharsets.UTF_8))
+                .endsWith("\r\n\r\n")
+                .contains("Subject: Schön 日本語 €\r\n");
+
+            // When zero headers match, only the delimiting blank line (\r\n) is returned
+            byte[] emptyMatch = fetchBodySectionBytes(folder, uid, "BODY.PEEK[HEADER.FIELDS (X-No-Such-Header)]");
+            assertThat(emptyMatch).isEqualTo("\r\n".getBytes(StandardCharsets.US_ASCII));
+
+            // UTF-8 header bytes must be preserved intact (not corrupted to '?') and sliced by octet
+            String expectedSubjectHeader = "Subject: Schön 日本語 €\r\n\r\n";
+            byte[] expectedUtf8Bytes = expectedSubjectHeader.getBytes(StandardCharsets.UTF_8);
+            byte[] subjectHeaderBytes = fetchBodySectionBytes(folder, uid, "BODY.PEEK[HEADER.FIELDS (Subject)]");
+            assertThat(subjectHeaderBytes).isEqualTo(expectedUtf8Bytes);
+
+            byte[] partialSubjectBytes = fetchBodySectionBytes(
+                folder, uid, "BODY.PEEK[HEADER.FIELDS (Subject)]<0.20>");
+            assertThat(partialSubjectBytes).hasSize(20);
+            assertThat(partialSubjectBytes).isEqualTo(java.util.Arrays.copyOf(expectedUtf8Bytes, 20));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     public void testMalformedFetchHeaderFieldsReturnsBadWithoutClosingConnection() throws MessagingException {
         store.connect("foo@localhost", "pwd");
         try {
