@@ -778,7 +778,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         private boolean setSeen = false;
 
-        private final Set<BodyFetchElement> bodyElements = new HashSet<>();
+        private final Set<BodyFetchElement> bodyElements = new LinkedHashSet<>();
 
         public Collection<BodyFetchElement> getBodyElements() {
             return bodyElements;
@@ -829,6 +829,23 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             }
             return new Partial(start, size);
         }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof Partial)) {
+                return false;
+            }
+            Partial other = (Partial) o;
+            return start == other.start && size == other.size;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(start, size);
+        }
     }
 
     private static class BodyFetchElement {
@@ -856,6 +873,25 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         public Partial getPartial() {
             return partial;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof BodyFetchElement)) {
+                return false;
+            }
+            BodyFetchElement other = (BodyFetchElement) o;
+            return Objects.equals(name, other.name)
+                && Objects.equals(sectionIdentifier, other.sectionIdentifier)
+                && Objects.equals(partial, other.partial);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(name, sectionIdentifier, partial);
         }
     }
 
