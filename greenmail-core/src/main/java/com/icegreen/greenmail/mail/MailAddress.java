@@ -105,17 +105,26 @@ public class MailAddress {
 
     /**
      * Computes the hash code for this MailAddress object.
-     * The hash code is based on the name, host, user, and email fields.
+     * The hash code is based on the host, user, and email fields
+     * in a case-insensitive manner, excluding the name field.
      *
      * @return The hash code for this MailAddress object.
      */
     @Override
     public int hashCode() {
-        return Objects.hash(
-            name != null ? name : "",
-            host != null ? host : "",
-            user != null ? user : "",
-            email != null ? email : ""
-        );
+        return Objects.hash(caseInsensitiveHash(email), caseInsensitiveHash(host), caseInsensitiveHash(user));
+    }
+
+    /**
+     * Hashes the string, folding the case of each character the way String.equalsIgnoreCase compares them.
+     */
+    private static int caseInsensitiveHash(String str) {
+        int hash = 0;
+        for (int i = 0; i < str.length(); ) {
+            int c = str.codePointAt(i);
+            hash = 31 * hash + Character.toLowerCase(Character.toUpperCase(c));
+            i += Character.charCount(c);
+        }
+        return hash;
     }
 }
