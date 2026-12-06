@@ -22,12 +22,12 @@ import java.util.Arrays;
  * <a href="https://datatracker.ietf.org/doc/html/rfc1734">AUTH</a> command for POP3.
  * SASL: PLAIN XOAUTH2
  * <p>
- * <a href="https://tools.ietf.org/html/rfc5034">...</a>
+ * <a href="https://tools.ietf.org/html/rfc5034">RFC 5034</a>
  * <p>
  * AUTH mechanism [initial-response]
  * <ul>
- *     <li>mechanism LOGIN: See <a href="https://tools.ietf.org/html/rfc4616">rfc4616</a></li>
- *     <li>mechanism XOAUTH@: See <a href="https://tools.ietf.org/html/rfc4616">rfc4616</a></li>
+ *     <li>mechanism PLAIN: See <a href="https://tools.ietf.org/html/rfc4616">RFC 4616</a></li>
+ *     <li>mechanism XOAUTH2: See <a href="https://www.rfc-editor.org/rfc/rfc7628">RFC 7628</a></li>
  * </ul>
  */
 public class AuthCommand
@@ -68,9 +68,9 @@ public class AuthCommand
             return;
         }
 
-        String[] args = cmd.split(" ");
-        if (args.length < 2) {
-            conn.println("-ERR Required syntax: AUTH mechanism [initial-response] but received <" + cmd + ">");
+        String[] args = cmd.split(" ", -1);
+        if (args.length < 2 || args[1].isEmpty()) {
+            conn.println("-ERR Required syntax: AUTH mechanism [initial-response]");
             return;
         }
 
@@ -80,16 +80,15 @@ public class AuthCommand
         } else if (Pop3SaslAuthMechanism.XOAUTH2.name().equalsIgnoreCase(mechanism)) {
             authXoauth2(conn, state, args);
         } else {
-            conn.println("-ERR Required syntax: AUTH mechanism <" + mechanism +
+            conn.println("-ERR Required syntax: AUTH mechanism <" + stripLineBreaks(mechanism) +
                 "> not supported, expected one of " + Arrays.toString(Pop3SaslAuthMechanism.values()));
         }
     }
 
     private void authPlain(Pop3Connection conn, Pop3State state, String[] args) {
         // https://tools.ietf.org/html/rfc4616
-        String initialResponse = initialResponse(conn, args);
+        String initialResponse = readInitialResponse(conn, args, "PLAIN");
         if (null == initialResponse) {
-            conn.println("-ERR Invalid syntax, expected initial-response : AUTH PLAIN [initial-response]");
             return;
         }
 
@@ -97,74 +96,115 @@ public class AuthCommand
         final SaslMessage saslMessage;
         try {
             saslMessage = SaslMessage.parse(EncodingUtil.decodeBase64(initialResponse));
-        } catch(IllegalArgumentException ex) { // Invalid Base64
-            if(log.isDebugEnabled()) {
-                log.debug("Expected base64 encoding but got <{}>", initialResponse, ex); /* GreenMail is just a test server */
+        } catch (IllegalArgumentException ex) { // Invalid Base64 or malformed SASL PLAIN
+            if (log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded SASL PLAIN message", ex);
             }
-            log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
-            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage() );
+            log.warn("Invalid SASL PLAIN authentication response. Enable debug logging for details.");
+            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
             return;
         }
 
-        authenticateUser(conn, state, saslMessage.getAuthcid(), saslMessage.getPasswd());
+        authenticateUser(conn, state, saslMessage.getAuthcid(), saslMessage.getPasswd(), saslMessage.getAuthzid());
     }
 
     private void authXoauth2(Pop3Connection conn, Pop3State state, String[] args) {
         // args: [AUTH, XOAUTH2, <xoauth2-auth-string>]
-        String initialResponse = initialResponse(conn, args);
+        String initialResponse = readInitialResponse(conn, args, "XOAUTH2");
         if (null == initialResponse) {
-            conn.println("-ERR Invalid syntax, expected initial-response : AUTH XOAUTH2 [initial-response]");
             return;
         }
 
         SaslXoauth2Message xoauth2Message;
         try {
             xoauth2Message = SaslXoauth2Message.parseBase64Encoded(initialResponse);
-        } catch(IllegalArgumentException ex) { // Invalid encoding?
-            log.error("Expected XOAUTH2 format but got <{}>", initialResponse, ex); /* GreenMail is just a test server */
-            conn.println("-ERR Authentication failed, expected XOAUTH2 format : " + ex.getMessage() );
+        } catch (IllegalArgumentException ex) { // Invalid encoding?
+            if (log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded XOAUTH2 message", ex);
+            }
+            log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
+            conn.println("-ERR Authentication failed, expected XOAUTH2 format : " + ex.getMessage());
             return;
         }
 
-        authenticateUser(conn, state, xoauth2Message.getUsername(), xoauth2Message.getAccessToken());
+        authenticateUser(conn, state, xoauth2Message.getUsername(), xoauth2Message.getAccessToken(), null);
     }
 
-    private String initialResponse(Pop3Connection conn, String[] args) {
-        if (args.length == 2 || args.length == 3 && "=".equals(args[2])) { // Continuation?
+    /**
+     * Resolves the SASL initial response per RFC 5034 §4:
+     * <ul>
+     *     <li>2 args ({@code AUTH mechanism}): sends {@code "+ "} continuation, handles EOF and {@code "*"} cancel.</li>
+     *     <li>3 args ({@code AUTH mechanism initial-response}): treats {@code "="} as empty initial response.</li>
+     *     <li>Otherwise replies with {@code -ERR} syntax error.</li>
+     * </ul>
+     *
+     * @return the base64 response string, or {@code null} if the exchange already terminated
+     */
+    private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism) {
+        if (args.length == 2) {
             conn.println(CONTINUATION);
+            final String line;
             try {
-                return conn.readLine();
+                line = conn.readLine();
             } catch (IOException e) {
-                conn.println("-ERR Invalid syntax, expected continuation with initial-response");
+                conn.quit();
                 return null;
             }
-        } else if (args.length == 3) {
-            return args[2];
+            if (line == null) {
+                conn.quit();
+                return null;
+            }
+            if ("*".equals(line)) {
+                conn.println("-ERR Authentication cancelled");
+                return null;
+            }
+            return line;
+        } else if (args.length == 3 && !args[2].isEmpty()) {
+            return "=".equals(args[2]) ? "" : args[2];
         } else {
+            conn.println("-ERR Invalid syntax, expected initial-response : AUTH " + mechanism + " [initial-response]");
             return null;
         }
     }
 
-    private void authenticateUser(Pop3Connection conn, Pop3State state, String username, String credentials) {
+    private void authenticateUser(Pop3Connection conn, Pop3State state, String username, String credentials,
+                                  String authzid) {
         GreenMailUser user;
         try {
             user = state.getUser(username);
-            state.setUser(user);
         } catch (UserException e) {
-            log.error("Can not get user <{}>",username , e);
+            log.error("Can not get user <{}>", username, e);
             conn.println("-ERR Authentication failed: " + e.getMessage() /* GreenMail is just a test server */);
             return;
         }
 
+        if (authzid != null && !authzid.isEmpty() && state.isAuthRequired()
+            && !authzid.equalsIgnoreCase(username)
+            && !authzid.equalsIgnoreCase(user.getLogin())
+            && !authzid.equalsIgnoreCase(user.getEmail())) {
+            conn.println("-ERR Authentication failed: authorization identity mismatch");
+            return;
+        }
+
+        state.setUser(user);
         try {
             state.authenticate(credentials);
             conn.println("+OK");
         } catch (UserException e) {
+            state.setUser(null);
             log.error("Can not authenticate using user <{}>", user.getLogin(), e);
             conn.println("-ERR Authentication failed: " + e.getMessage());
         } catch (FolderException e) {
+            state.setUser(null);
             log.error("Can not authenticate using user {}, internal error", user, e);
             conn.println("-ERR Authentication failed, internal error: " + e.getMessage());
         }
+    }
+
+    private static String stripLineBreaks(String value) {
+        if (value == null || (value.indexOf('\r') < 0 && value.indexOf('\n') < 0)) {
+            return value;
+        }
+        return value.replace("\r", "").replace("\n", "");
     }
 }
