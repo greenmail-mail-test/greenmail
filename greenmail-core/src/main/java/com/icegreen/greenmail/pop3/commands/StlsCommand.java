@@ -26,7 +26,7 @@ public class StlsCommand extends Pop3Command {
             conn.println("-ERR TLS already active");
             return;
         }
-        if (!conn.getHandler().getServerSetup().isStartTlsEnabled()) {
+        if (!conn.isStartTlsEnabled()) {
             conn.println("-ERR STLS not available");
             return;
         }

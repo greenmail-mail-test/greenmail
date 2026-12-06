@@ -158,6 +158,14 @@ public class SmtpConnection {
         return sock instanceof javax.net.ssl.SSLSocket;
     }
 
+    public boolean isStartTlsEnabled() {
+        return handler != null && handler.isStartTlsEnabled();
+    }
+
+    public boolean isStartTlsAvailable() {
+        return isStartTlsEnabled() && !isSecure();
+    }
+
     public void quit() {
         handler.close();
     }

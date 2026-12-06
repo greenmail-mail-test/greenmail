@@ -78,6 +78,14 @@ public class Pop3Connection {
         return socket instanceof javax.net.ssl.SSLSocket;
     }
 
+    public boolean isStartTlsEnabled() {
+        return handler != null && handler.isStartTlsEnabled();
+    }
+
+    public boolean isStartTlsAvailable() {
+        return isStartTlsEnabled() && !isSecure();
+    }
+
     public void upgradeToSsl() throws IOException {
         socket = handler.upgradeToSsl();
         configureStreams();
