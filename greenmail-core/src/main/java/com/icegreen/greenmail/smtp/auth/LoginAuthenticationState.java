@@ -26,8 +26,8 @@ public class LoginAuthenticationState implements AuthenticationState, UsernameAu
     }
 
     /**
-     * Retrieves the username that was used for {@code PLAIN} or {@code LOGIN} authentication.
-     * Note that this will return {@code null} when no authentication was performed or needed. 
+     * Retrieves the username that was used for {@code LOGIN} authentication.
+     * Note that this will return {@code null} when no authentication was performed or needed.
      * @return The username from the AUTH command.
      */
     public String getUsername() {
@@ -35,8 +35,8 @@ public class LoginAuthenticationState implements AuthenticationState, UsernameAu
     }
 
     /**
-     * Retrieves the password that was used for {@code PLAIN} or {@code LOGIN} authentication.
-     * Note that this will return {@code null} when no authentication was performed or needed. 
+     * Retrieves the password that was used for {@code LOGIN} authentication.
+     * Note that this will return {@code null} when no authentication was performed or needed.
      * @return The password from the AUTH command.
      */
     public String getPassword() {

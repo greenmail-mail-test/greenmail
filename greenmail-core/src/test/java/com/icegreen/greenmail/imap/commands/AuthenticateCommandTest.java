@@ -126,6 +126,31 @@ public class AuthenticateCommandTest {
         }
     }
 
+    @Test
+    public void xoauth2ContinuationRejectsOversizedLineAndKeepsSessionSynced() throws IOException {
+        greenMail.setUser("foo@localhost", "pwd");
+        String host = greenMail.getImap().getBindTo();
+        int port = greenMail.getImap().getPort();
+        String oversized = "A".repeat(20000);
+
+        try (Socket socket = new Socket(host, port);
+             PrintStream out = new PrintStream(socket.getOutputStream());
+             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
+            in.readLine(); // Greeting
+
+            out.print("a1 AUTHENTICATE XOAUTH2" + CRLF);
+            assertThat(in.readLine()).isEqualTo("+ ");
+            out.print(oversized + CRLF);
+            List<String> lines = readUntilTag(in, "a1");
+            assertThat(lines).anyMatch(line -> line.startsWith("a1 BAD "));
+
+            // Session must stay synchronized for subsequent LOGIN
+            out.print("a2 LOGIN foo@localhost pwd" + CRLF);
+            List<String> loginLines = readUntilTag(in, "a2");
+            assertThat(loginLines).anyMatch(line -> line.startsWith("a2 OK "));
+        }
+    }
+
     private static List<String> readUntilTag(BufferedReader in, String tag) throws IOException {
         List<String> lines = new ArrayList<>();
         String line;

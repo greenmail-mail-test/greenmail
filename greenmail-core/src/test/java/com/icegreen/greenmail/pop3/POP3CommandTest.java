@@ -424,4 +424,43 @@ public class POP3CommandTest {
         }
     }
 
+    @Test
+    public void authAutoCreatesUserWhenAuthDisabled() throws Exception {
+        greenMail.getUserManager().setAuthRequired(false);
+        String plainPayload = base64("\u0000newplain@localhost\u0000anypass");
+        String xoauthPayload = base64("user=newxoauth@localhost\u0001auth=Bearer anytoken\u0001\u0001");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH PLAIN " + plainPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH XOAUTH2 " + xoauthPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
+    @Test
+    public void authContinuationRejectsOversizedLineAndKeepsSessionSynced() throws Exception {
+        greenMail.getUserManager().createUser("test@localhost", "test", "testpass");
+        String oversized = "A".repeat(20000);
+        String validPlain = base64("\u0000test\u0000testpass");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            printStream.print("AUTH PLAIN" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.CONTINUATION);
+            printStream.print(oversized + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication response too long");
+
+            // Session must stay synchronized for subsequent authentication
+            printStream.print("AUTH PLAIN " + validPlain + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
 }
