@@ -39,6 +39,7 @@ public class AuthCommand extends SmtpCommand {
     public static final String AUTH_SUCCEDED = "235 2.7.0  Authentication Succeeded";
     public static final String AUTH_CREDENTIALS_INVALID = "535 5.7.8  Authentication credentials invalid";
     public static final String AUTH_ALREADY_AUTHENTICATED = "503 already authenticated";
+    public static final String AUTH_CANCELED = "501 Authentication cancelled";
     public static final String SMTP_SYNTAX_ERROR = "500 syntax error";
     public static final String SMTP_SERVER_CONTINUATION = "334 "; /* with space !!! */
 
@@ -100,7 +101,10 @@ public class AuthCommand extends SmtpCommand {
         String initialResponse;
         if (commandParts.length == 2) {
             conn.send(SMTP_SERVER_CONTINUATION);
-            initialResponse = conn.readLine();
+            initialResponse = readContinuationResponse(conn);
+            if (initialResponse == null) {
+                return;
+            }
         } else {
             initialResponse = commandParts[2];
         }
@@ -136,9 +140,15 @@ public class AuthCommand extends SmtpCommand {
                 " with unexpected values. Line is: <" + commandLine + ">");
         } else {
             conn.send(SMTP_SERVER_CONTINUATION + "VXNlcm5hbWU6"); // "Username:"
-            String username = conn.readLine();
+            String username = readContinuationResponse(conn);
+            if (username == null) {
+                return;
+            }
             conn.send(SMTP_SERVER_CONTINUATION + "UGFzc3dvcmQ6"); // "Password:"
-            String pwd = conn.readLine();
+            String pwd = readContinuationResponse(conn);
+            if (pwd == null) {
+                return;
+            }
             try {
                 String plainUsername = EncodingUtil.decodeBase64(username);
                 String plainPwd = EncodingUtil.decodeBase64(pwd);
@@ -186,6 +196,28 @@ public class AuthCommand extends SmtpCommand {
                 conn.send(AUTH_CREDENTIALS_INVALID);
             }
         }
+    }
+
+    /**
+     * Reads a client continuation response line during a SASL exchange.
+     * Closes the connection on EOF and replies {@code 501} if the client cancels
+     * the exchange with {@code "*"} (RFC 4954 §4).
+     *
+     * @param conn the SMTP connection
+     * @return the response line, or {@code null} if the exchange terminated (EOF or cancel)
+     * @throws IOException if reading fails
+     */
+    private String readContinuationResponse(SmtpConnection conn) throws IOException {
+        String response = conn.readLine();
+        if (response == null) {
+            conn.quit();
+            return null;
+        }
+        if ("*".equals(response)) {
+            conn.send(AUTH_CANCELED);
+            return null;
+        }
+        return response;
     }
 
     private boolean authenticate(UserManager userManager, SaslMessage saslMessage) {
