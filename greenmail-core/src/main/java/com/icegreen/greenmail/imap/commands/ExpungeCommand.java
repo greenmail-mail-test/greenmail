@@ -122,7 +122,7 @@ https://tools.ietf.org/html/rfc4315#section-2.1 :
 
       This command is particularly useful for disconnected use clients.
       By using UID EXPUNGE instead of EXPUNGE when resynchronizing with
-      the server, the client can ensure that it does not inadvertantly
+      the server, the client can ensure that it does not inadvertently
       remove any messages that have been marked as \Deleted by other
       clients between the time that the client was last connected and
       the time the client resynchronizes.

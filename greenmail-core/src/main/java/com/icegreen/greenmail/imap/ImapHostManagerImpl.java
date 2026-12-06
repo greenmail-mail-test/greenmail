@@ -102,9 +102,9 @@ public class ImapHostManagerImpl
             // Delete deepest mailboxes first. deleteFolder only removes a folder when it has
             // no children; a shallow-first walk leaves empty parents behind and then fails when
             // removing the account root ("Cannot delete mailbox ... with children").
-            List<MailFolder> mailfolders = new ArrayList<>(listMailboxes(user, "*"));
-            mailfolders.sort(Comparator.comparingInt(ImapHostManagerImpl::mailboxDepth).reversed());
-            for (MailFolder mf : mailfolders) {
+            List<MailFolder> mailFolders = new ArrayList<>(listMailboxes(user, "*"));
+            mailFolders.sort(Comparator.comparingInt(ImapHostManagerImpl::mailboxDepth).reversed());
+            for (MailFolder mf : mailFolders) {
                 deleteFolder(user, mf);
             }
 
@@ -164,7 +164,7 @@ public class ImapHostManagerImpl
             // Get the next name from the list, and find the child
             String childName = tokens.nextToken();
             MailFolder child = store.getMailbox(folder, childName);
-            // Create if neccessary
+            // Create if necessary
             if (child == null) {
                 // TODO check permissions.
                 boolean makeSelectable = !tokens.hasMoreTokens();

@@ -70,12 +70,12 @@ public class ImapSequenceNumberExpungeTest {
         folderB.close(true);
 
         // Session A: fetch by UID range 6-10
-        Message[] messages = ((UIDFolder) folderA).getMessagesByUID(6, 10);
+        Message[] messages = folderA.getMessagesByUID(6, 10);
 
         // Each message should retain its original UID-to-subject mapping
         // UID 6 -> "message 6", UID 7 -> "message 7", etc.
         for (int i = 0; i < messages.length; i++) {
-            long uid = ((UIDFolder) folderA).getUID(messages[i]);
+            long uid = folderA.getUID(messages[i]);
             String subject = messages[i].getSubject();
             int expectedUid = 6 + i;
             assertThat(subject)
@@ -131,15 +131,15 @@ public class ImapSequenceNumberExpungeTest {
         fp.add(UIDFolder.FetchProfileItem.UID);
 
         // First fetch a range to trigger the renumbering issue
-        Message[] range = ((UIDFolder) folderA).getMessagesByUID(6, 10);
+        Message[] range = folderA.getMessagesByUID(6, 10);
         folderA.fetch(range, fp);
 
         // Now getMessagesByUID(1, 10) triggers UID FETCH 1:10 (UID)
         // which sends FETCH lines in new numbers, then * 1 EXPUNGE
-        ((UIDFolder) folderA).getMessagesByUID(1, 10);
+        folderA.getMessagesByUID(1, 10);
 
         // getMessageByUID(6) should return "message 6", not "message 5"
-        Message m = ((UIDFolder) folderA).getMessageByUID(6);
+        Message m = folderA.getMessageByUID(6);
         assertThat(m.getSubject())
             .as("getMessageByUID(6) should return 'message 6', not 'message 5'")
             .isEqualTo("message 6");
