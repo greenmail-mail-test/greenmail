@@ -82,19 +82,27 @@ public class SmtpStateTest {
     public void commandCheckStateFollowsSessionAndTransactionTransitions() {
         SmtpState state = new SmtpState();
         AuthCommand authCommand = new AuthCommand();
+        MailCommand mailCommand = new MailCommand();
         RcptCommand rcptCommand = new RcptCommand();
         DataCommand dataCommand = new DataCommand();
 
-        // Always-valid commands
+        // Always-valid commands (including before HELO/EHLO)
         assertThat(new HeloCommand().checkState(state)).isNull();
-        assertThat(new MailCommand().checkState(state)).isNull();
         assertThat(new RsetCommand().checkState(state)).isNull();
         assertThat(new NoopCommand().checkState(state)).isNull();
         assertThat(new VrfyCommand().checkState(state)).isNull();
         assertThat(new QuitCommand().checkState(state)).isNull();
 
-        // Before MAIL
+        // Before HELO/EHLO
+        assertThat(authCommand.checkState(state)).isEqualTo("503 Send HELO/EHLO first");
+        assertThat(mailCommand.checkState(state)).isEqualTo("503 Send HELO/EHLO first");
+        assertThat(rcptCommand.checkState(state)).isEqualTo("503 MAIL must come before RCPT");
+        assertThat(dataCommand.checkState(state)).isEqualTo("503 MAIL command required");
+
+        // After HELO/EHLO, before MAIL
+        state.setHeloName("client.example");
         assertThat(authCommand.checkState(state)).isNull();
+        assertThat(mailCommand.checkState(state)).isNull();
         assertThat(rcptCommand.checkState(state)).isEqualTo("503 MAIL must come before RCPT");
         assertThat(dataCommand.checkState(state)).isEqualTo("503 MAIL command required");
 
@@ -115,5 +123,10 @@ public class SmtpStateTest {
         assertThat(authCommand.checkState(state)).isNull();
         state.setAuthenticationState(new LoginAuthenticationState("alice", "secret"));
         assertThat(authCommand.checkState(state)).isEqualTo(AuthCommand.AUTH_ALREADY_AUTHENTICATED);
+
+        // After STARTTLS session reset, HELO/EHLO is required again
+        state.resetSession();
+        assertThat(authCommand.checkState(state)).isEqualTo("503 Send HELO/EHLO first");
+        assertThat(mailCommand.checkState(state)).isEqualTo("503 Send HELO/EHLO first");
     }
 }
