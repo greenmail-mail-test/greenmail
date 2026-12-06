@@ -1043,6 +1043,57 @@ public class SMTPCommandTest {
         assertThat(messages[0].getSubject()).isEqualTo("before starttls");
     }
 
+    @Test
+    public void dataRsetAndQuitRejectParametersWithoutMutatingState() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<recipient@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // RFC 5321 §§4.1.1.4, 4.1.1.5, 4.1.1.10: DATA, RSET, and QUIT take no parameters.
+            sendLine(out, "RSET extra");
+            assertThat(in.readLine()).isEqualTo("501 Syntax error (no parameters allowed)");
+            sendLine(out, "RSET ");
+            assertThat(in.readLine()).isEqualTo("501 Syntax error (no parameters allowed)");
+
+            sendLine(out, "DATA extra");
+            assertThat(in.readLine()).isEqualTo("501 Syntax error (no parameters allowed)");
+            sendLine(out, "DATA ");
+            assertThat(in.readLine()).isEqualTo("501 Syntax error (no parameters allowed)");
+
+            sendLine(out, "QUIT extra");
+            assertThat(in.readLine()).isEqualTo("501 Syntax error (no parameters allowed)");
+            sendLine(out, "QUIT ");
+            assertThat(in.readLine()).isEqualTo("501 Syntax error (no parameters allowed)");
+
+            // None of the rejected commands should have cleared the active transaction or closed the connection.
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: still intact\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "RSET");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getSubject()).isEqualTo("still intact");
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();

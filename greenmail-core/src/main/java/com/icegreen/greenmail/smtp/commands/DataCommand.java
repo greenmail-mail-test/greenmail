@@ -45,6 +45,10 @@ public class DataCommand extends SmtpCommand {
             conn.send(stateError);
             return;
         }
+        if (!"DATA".equalsIgnoreCase(commandLine)) {
+            conn.send("501 Syntax error (no parameters allowed)");
+            return;
+        }
 
         MovingMessage msg = state.getMessage();
 

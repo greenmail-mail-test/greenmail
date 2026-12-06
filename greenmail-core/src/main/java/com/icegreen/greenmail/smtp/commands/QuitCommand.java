@@ -22,6 +22,10 @@ public class QuitCommand
     @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine) {
+        if (!"QUIT".equalsIgnoreCase(commandLine)) {
+            conn.send("501 Syntax error (no parameters allowed)");
+            return;
+        }
         state.resetSession();
         conn.send("221 " + conn.getServerGreetingsName() +
                 " Service closing transmission channel");
