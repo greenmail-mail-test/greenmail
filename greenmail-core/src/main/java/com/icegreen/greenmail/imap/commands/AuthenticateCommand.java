@@ -47,12 +47,10 @@ class AuthenticateCommand extends NonAuthenticatedStateCommand {
 
         if ("XOAUTH2".equalsIgnoreCase(authType)) {
             // https://developers.google.com/workspace/gmail/imap/xoauth2-protocol#imap_protocol_exchange
-            String base64 = parser.astring(request);
-            if ("=".equals(base64)) {
-                parser.endLine(request);
-                base64 = parser.astring(request);
+            String base64 = readInitialOrContinuationResponse(request, response);
+            if (base64 == null) {
+                return;
             }
-            parser.endLine(request);
             // Create a new SASL message for XOAUTH2. The decoder rejects malformed input
             // (invalid base64, wrong part count, CR/LF in the decoded fields) with an
             // IllegalArgumentException, so fail the attempt with a tagged NO instead of
@@ -61,7 +59,7 @@ class AuthenticateCommand extends NonAuthenticatedStateCommand {
             try {
                 xoauth2Message = SaslXoauth2Message.parseBase64Encoded(base64);
             } catch (IllegalArgumentException ex) {
-                if(log.isDebugEnabled()) {
+                if (log.isDebugEnabled()) {
                     log.debug("Expected base64 encoded XOAUTH2 message", ex);
                 }
                 log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
@@ -76,10 +74,49 @@ class AuthenticateCommand extends NonAuthenticatedStateCommand {
                 response.commandFailed(this, "Invalid login/password for user id " + xoauth2Message.getUsername());
             }
         } else {
-            parser.endLine(request);
-            response.commandFailed(this, "Unsupported authentication mechanism '" +
-                authType + "'");
+            response.commandFailed(this, "Unsupported authentication mechanism");
         }
+    }
+
+    private String readInitialOrContinuationResponse(ImapRequestLineReader request,
+                                                     ImapResponse response) throws ProtocolException {
+        // Check if an optional SASL-IR initial-response follows on the same line (RFC 4959).
+        char next = request.nextChar();
+        while (next == ' ') {
+            request.consume();
+            next = request.nextChar();
+        }
+
+        if (next != '\r' && next != '\n') {
+            String initialResponse = parser.astring(request);
+            parser.endLine(request);
+            return "=".equals(initialResponse) ? "" : initialResponse;
+        }
+
+        // No initial response on the command line: finish reading this line, send "+ \r\n",
+        // and read the client's continuation response line (RFC 3501 §6.2.2).
+        parser.endLine(request);
+        request.consume(); // consume '\n' so the next read starts at the continuation line
+        response.continuationResponse();
+
+        String continuationLine = readContinuationLine(request);
+        if ("*".equals(continuationLine)) {
+            response.commandError("Authentication cancelled.");
+            return null;
+        }
+        return continuationLine;
+    }
+
+    private String readContinuationLine(ImapRequestLineReader request) throws ProtocolException {
+        StringBuilder sb = new StringBuilder();
+        char next = request.nextChar();
+        while (next != '\r' && next != '\n') {
+            sb.append(next);
+            request.consume();
+            next = request.nextChar();
+        }
+        parser.endLine(request);
+        return sb.toString();
     }
 }
 

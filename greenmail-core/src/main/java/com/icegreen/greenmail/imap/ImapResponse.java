@@ -205,6 +205,15 @@ public class ImapResponse implements ImapConstants {
         untaggedResponse(BYE + SP + message);
     }
 
+    /**
+     * Writes an empty IMAP command continuation request ({@code "+ \r\n"}) for SASL exchanges
+     * (RFC 3501 §6.2.2 / §7.5).
+     */
+    public void continuationResponse() {
+        writer.print("+ ");
+        end();
+    }
+
     private void untagged() {
         writer.print(UNTAGGED);
     }
