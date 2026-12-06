@@ -22,7 +22,7 @@ public class QuitCommand
     @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine) {
-        state.clearMessage();
+        state.resetSession();
         conn.send("221 " + conn.getServerGreetingsName() +
                 " Service closing transmission channel");
         conn.quit();

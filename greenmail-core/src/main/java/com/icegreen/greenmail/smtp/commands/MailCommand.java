@@ -48,7 +48,8 @@ public class MailCommand
                 }
             }
 
-            state.clearMessagePreservingAuthenticationState();
+            state.clearMessage();
+            state.startMailTransaction();
             MovingMessage msg = state.getMessage();
             if (fromAddr != null) {
                 msg.setReturnPath(fromAddr);

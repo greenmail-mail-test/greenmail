@@ -30,27 +30,37 @@ public class RcptCommand
             Pattern.CASE_INSENSITIVE);
 
     @Override
+    public String checkState(SmtpState state) {
+        if (!state.isMailTransactionActive()) {
+            return "503 MAIL must come before RCPT";
+        }
+        return null;
+    }
+
+    @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine) {
+        String stateError = checkState(state);
+        if (stateError != null) {
+            conn.send(stateError);
+            return;
+        }
+
         Matcher m = param.matcher(commandLine);
 
         if (m.matches()) {
-            if (state.getMessage().getReturnPath() != null) {
-                String to = m.group(1);
+            String to = m.group(1);
 
-                MailAddress toAddr = new MailAddress(to);
+            MailAddress toAddr = new MailAddress(to);
 
-                String err = manager.checkRecipient(state, toAddr);
-                if (err != null) {
-                    conn.send(err);
-                    return;
-                }
-
-                state.getMessage().addRecipient(toAddr);
-                conn.send("250 OK");
-            } else {
-                conn.send("503 MAIL must come before RCPT");
+            String err = manager.checkRecipient(state, toAddr);
+            if (err != null) {
+                conn.send(err);
+                return;
             }
+
+            state.getMessage().addRecipient(toAddr);
+            conn.send("250 OK");
         } else {
             conn.send("501 Required syntax: 'RCPT TO:<email@host>'");
         }

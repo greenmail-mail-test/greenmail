@@ -32,8 +32,8 @@ public class HeloCommand
             return;
         }
 
-        conn.setHeloName(heloName);
-        state.clearMessagePreservingAuthenticationState();
+        state.setHeloName(heloName);
+        state.clearMessage();
 
         if (isEhlo) {
             conn.send("250-" + conn.getServerGreetingsName());
