@@ -1379,6 +1379,60 @@ public class SMTPCommandTest {
         assertThat(messages[0].getContent()).isEqualTo("small");
     }
 
+    @Test
+    public void authSyntaxErrorsDoNotEchoClientInputOrInjectResponseLines() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Missing mechanism
+            sendLine(out, "AUTH");
+            String missingMechReply = in.readLine();
+            assertThat(missingMechReply).startsWith(AuthCommand.SMTP_SYNTAX_ERROR);
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // Unsupported mechanism carrying bare LF/CR must not forge a second SMTP reply line
+            sendLine(out, "AUTH UNKNOWN\n235 2.7.0 Forged");
+            String unsupportedMechReply = in.readLine();
+            assertThat(unsupportedMechReply)
+                .startsWith(AuthCommand.SMTP_SYNTAX_ERROR)
+                .doesNotContain("UNKNOWN")
+                .doesNotContain("Forged");
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // Malformed AUTH LOGIN must not echo supplied credentials or inject reply lines
+            sendLine(out, "AUTH LOGIN secretUser secretPass\n235 2.7.0 Forged");
+            String loginReply = in.readLine();
+            assertThat(loginReply)
+                .startsWith(AuthCommand.SMTP_SYNTAX_ERROR)
+                .doesNotContain("secretUser")
+                .doesNotContain("secretPass")
+                .doesNotContain("Forged");
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // Malformed AUTH XOAUTH2 must not echo supplied token or inject reply lines
+            sendLine(out, "AUTH XOAUTH2 secretBearerToken extra\n235 2.7.0 Forged");
+            String xoauthReply = in.readLine();
+            assertThat(xoauthReply)
+                .startsWith(AuthCommand.SMTP_SYNTAX_ERROR)
+                .doesNotContain("secretBearerToken")
+                .doesNotContain("Forged");
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
