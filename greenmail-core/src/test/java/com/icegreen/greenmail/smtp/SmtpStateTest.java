@@ -11,6 +11,7 @@ import com.icegreen.greenmail.smtp.commands.NoopCommand;
 import com.icegreen.greenmail.smtp.commands.QuitCommand;
 import com.icegreen.greenmail.smtp.commands.RcptCommand;
 import com.icegreen.greenmail.smtp.commands.RsetCommand;
+import com.icegreen.greenmail.smtp.commands.StartTlsCommand;
 import com.icegreen.greenmail.smtp.commands.VrfyCommand;
 import org.junit.Test;
 
@@ -85,6 +86,7 @@ public class SmtpStateTest {
         MailCommand mailCommand = new MailCommand();
         RcptCommand rcptCommand = new RcptCommand();
         DataCommand dataCommand = new DataCommand();
+        StartTlsCommand startTlsCommand = new StartTlsCommand();
 
         // Always-valid commands (including before HELO/EHLO)
         assertThat(new HeloCommand().checkState(state)).isNull();
@@ -94,6 +96,7 @@ public class SmtpStateTest {
         assertThat(new QuitCommand().checkState(state)).isNull();
 
         // Before HELO/EHLO
+        assertThat(startTlsCommand.checkState(state)).isNull();
         assertThat(authCommand.checkState(state)).isEqualTo("503 Send HELO/EHLO first");
         assertThat(mailCommand.checkState(state)).isEqualTo("503 Send HELO/EHLO first");
         assertThat(rcptCommand.checkState(state)).isEqualTo("503 MAIL must come before RCPT");
@@ -101,6 +104,7 @@ public class SmtpStateTest {
 
         // After HELO/EHLO, before MAIL
         state.setHeloName("client.example");
+        assertThat(startTlsCommand.checkState(state)).isNull();
         assertThat(authCommand.checkState(state)).isNull();
         assertThat(mailCommand.checkState(state)).isNull();
         assertThat(rcptCommand.checkState(state)).isEqualTo("503 MAIL must come before RCPT");
@@ -108,18 +112,21 @@ public class SmtpStateTest {
 
         // After MAIL (including null reverse-path with returnPath == null)
         state.startMailTransaction();
+        assertThat(startTlsCommand.checkState(state)).isEqualTo("503 STARTTLS not permitted during mail transaction");
         assertThat(authCommand.checkState(state)).isEqualTo("503 AUTH not permitted during mail transaction");
         assertThat(rcptCommand.checkState(state)).isNull();
         assertThat(dataCommand.checkState(state)).isEqualTo("503 RCPT command(s) required");
 
         // After RCPT
         state.getMessage().addRecipient(new MailAddress("rcpt@example.com"));
+        assertThat(startTlsCommand.checkState(state)).isEqualTo("503 STARTTLS not permitted during mail transaction");
         assertThat(authCommand.checkState(state)).isEqualTo("503 AUTH not permitted during mail transaction");
         assertThat(rcptCommand.checkState(state)).isNull();
         assertThat(dataCommand.checkState(state)).isNull();
 
         // After RSET / DATA completion and authentication
         state.clearMessage();
+        assertThat(startTlsCommand.checkState(state)).isNull();
         assertThat(authCommand.checkState(state)).isNull();
         state.setAuthenticationState(new LoginAuthenticationState("alice", "secret"));
         assertThat(authCommand.checkState(state)).isEqualTo(AuthCommand.AUTH_ALREADY_AUTHENTICATED);
