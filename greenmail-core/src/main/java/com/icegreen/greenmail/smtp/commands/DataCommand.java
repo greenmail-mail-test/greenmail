@@ -50,38 +50,40 @@ public class DataCommand extends SmtpCommand {
 
         conn.send("354 Start mail input; end with <CRLF>.<CRLF>");
 
-        // The HELO argument and the MAIL FROM return path are client-supplied and must not
-        // carry CR or LF; otherwise they split this trace header block and inject extra
-        // header lines into the stored message.
-        String returnPath = msg.getReturnPath() != null
-            ? stripLineBreaks(String.valueOf(msg.getReturnPath()))
-            : "";
-        String heloName = stripLineBreaks(state.getHeloName());
-        String initialContent = "Return-Path: <" + returnPath +
-            ">\r\n" + "Received: from " +
-            conn.getClientAddress() + " (HELO " +
-            heloName + "); " +
-            new java.util.Date() + "\r\n";
-
-        try (final InputStream messageIs = conn.dotLimitedInputStream(initialContent.getBytes(StandardCharsets.UTF_8))) {
-            msg.setMimeMessage(GreenMailUtil.newMimeMessage(messageIs));
-        }
-
-        String err = manager.checkData(state);
-        if (err != null) {
-            conn.send(err);
-            return;
-        }
-
         try {
-            manager.send(state);
-            conn.send("250 OK");
-        } catch (Exception je) {
-            log.error("Can not send state '250 OK', aborted.", je);
-            conn.send("451 Requested action aborted: local error in processing");
-        }
+            // The HELO argument and the MAIL FROM return path are client-supplied and must not
+            // carry CR or LF; otherwise they split this trace header block and inject extra
+            // header lines into the stored message.
+            String returnPath = msg.getReturnPath() != null
+                ? stripLineBreaks(String.valueOf(msg.getReturnPath()))
+                : "";
+            String heloName = stripLineBreaks(state.getHeloName());
+            String initialContent = "Return-Path: <" + returnPath +
+                ">\r\n" + "Received: from " +
+                conn.getClientAddress() + " (HELO " +
+                heloName + "); " +
+                new java.util.Date() + "\r\n";
 
-        state.clearMessage();
+            try (final InputStream messageIs = conn.dotLimitedInputStream(initialContent.getBytes(StandardCharsets.UTF_8))) {
+                msg.setMimeMessage(GreenMailUtil.newMimeMessage(messageIs));
+            }
+
+            String err = manager.checkData(state);
+            if (err != null) {
+                conn.send(err);
+                return;
+            }
+
+            try {
+                manager.send(state);
+                conn.send("250 OK");
+            } catch (Exception je) {
+                log.error("Can not send state '250 OK', aborted.", je);
+                conn.send("451 Requested action aborted: local error in processing");
+            }
+        } finally {
+            state.clearMessage();
+        }
     }
 
     private static String stripLineBreaks(String value) {

@@ -4,6 +4,7 @@ import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.smtp.auth.AuthenticationState;
 import com.icegreen.greenmail.smtp.auth.UsernameAuthentication;
 import com.icegreen.greenmail.smtp.commands.AuthCommand;
+import com.icegreen.greenmail.smtp.commands.SmtpCommandRegistry;
 import com.icegreen.greenmail.user.UserException;
 import com.icegreen.greenmail.util.DummySSLSocketFactory;
 import com.icegreen.greenmail.util.GreenMail;
@@ -21,11 +22,14 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -765,6 +769,107 @@ public class SMTPCommandTest {
         MimeMessage[] messages = greenMail.getReceivedMessages();
         assertThat(messages).hasSize(1);
         assertThat(messages[0].getHeader("Received")[0]).contains("(HELO tls.example)");
+    }
+
+    @Test
+    public void dataRejectedByCheckDataClearsTransactionAndPreservesSessionState() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+        AtomicReference<AuthenticationState> capturedAuthState = new AtomicReference<>();
+        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
+            capturedAuthState.set(msg.getAuthenticationState());
+            return greenMail.getUserManager().getUser("authlogin");
+        });
+
+        AtomicInteger checkDataCalls = new AtomicInteger();
+        SmtpManager rejectingManager = new SmtpManager(
+            greenMail.getManagers().getImapHostManager(),
+            greenMail.getUserManager()
+        ) {
+            @Override
+            public String checkData(SmtpState state) {
+                if (checkDataCalls.incrementAndGet() == 1) {
+                    return "554 Rejected by policy";
+                }
+                return null;
+            }
+        };
+
+        String authPlainPayload = Base64.getEncoder().encodeToString(
+            "\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        rejectingManager,
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+
+                sendLine(out, "EHLO policy.example");
+                readMultiLineResponse(in);
+
+                sendLine(out, "AUTH PLAIN " + authPlainPayload);
+                assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+                // First transaction is rejected during DATA by checkData().
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<authuser@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: rejected\r\n\r\nbody\r\n.");
+                assertThat(in.readLine()).isEqualTo("554 Rejected by policy");
+
+                // RFC 5321 §4.1.1.4: transaction buffers must be cleared after DATA completes,
+                // even when checkData() rejects the message.
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).isEqualTo("503 MAIL command required");
+                sendLine(out, "RCPT TO:<authuser@localhost>");
+                assertThat(in.readLine()).isEqualTo("503 MAIL must come before RCPT");
+
+                // Session greeting and authentication state must remain intact for the next transaction.
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<authuser@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: accepted\r\n\r\nbody\r\n.");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+
+                sendLine(out, "QUIT");
+                assertThat(in.readLine()).startsWith("221 ");
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+        assertThat(checkDataCalls.get()).isEqualTo(2);
+        assertThat(capturedAuthState.get()).isInstanceOf(UsernameAuthentication.class);
+        assertThat(((UsernameAuthentication) capturedAuthState.get()).getUsername()).isEqualTo("authlogin");
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getSubject()).isEqualTo("accepted");
+        assertThat(messages[0].getHeader("Received")[0]).contains("(HELO policy.example)");
     }
 
     private static void sendLine(OutputStream out, String line) throws IOException {
