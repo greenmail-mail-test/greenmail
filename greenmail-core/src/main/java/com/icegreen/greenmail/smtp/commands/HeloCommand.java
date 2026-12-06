@@ -10,48 +10,49 @@ import com.icegreen.greenmail.smtp.SmtpConnection;
 import com.icegreen.greenmail.smtp.SmtpManager;
 import com.icegreen.greenmail.smtp.SmtpState;
 
-import java.util.Locale;
-
 
 /**
  * EHLO/HELO command.
  * <p>
- * TODO: What does HELO do if it's already been called before?
- * <p>
- * <a href="https://tools.ietf.org/html/rfc2821#section-4.1.1.1">RFC2821</a>
- * <a href="https://tools.ietf.org/html/rfc4954">RFC4954</a>
- * <a href="https://tools.ietf.org/html/rfc2554">RFC2554</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.1">RFC 5321 (HELO/EHLO)</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc4954">RFC 4954 (AUTH)</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3207">RFC 3207 (STARTTLS)</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc6152">RFC 6152 (8BITMIME)</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531 (SMTPUTF8)</a>
  */
 public class HeloCommand
         extends SmtpCommand {
     @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine) {
-        extractHeloName(conn, commandLine);
-        state.clearMessage();
+        boolean isEhlo = commandLine.regionMatches(true, 0, "EHLO", 0, 4);
+        String heloName = extractHeloName(commandLine);
+        if (heloName == null) {
+            conn.send("501 Syntax: " + (isEhlo ? "EHLO" : "HELO") + " hostname");
+            return;
+        }
 
-        boolean isEhlo = commandLine.toUpperCase(Locale.ROOT).startsWith("EHLO");
+        conn.setHeloName(heloName);
+        state.clearMessagePreservingAuthenticationState();
+
         if (isEhlo) {
             conn.send("250-" + conn.getServerGreetingsName());
-            if (conn.getHandler().getServerSetup().isStartTlsEnabled() && !conn.isSecure()) {
+            if (conn.isStartTlsAvailable()) {
                 conn.send("250-STARTTLS");
             }
             conn.send("250-AUTH " + AuthCommand.SUPPORTED_AUTH_MECHANISM);
+            conn.send("250-8BITMIME");
             conn.send("250 SMTPUTF8");
         } else {
             conn.send("250 " + conn.getServerGreetingsName());
         }
     }
 
-    private void extractHeloName(SmtpConnection conn,
-                                 String commandLine) {
-        String heloName;
-
-        if (commandLine.length() > 5)
-            heloName = commandLine.substring(5);
-        else
-            heloName = null;
-
-        conn.setHeloName(heloName);
+    private String extractHeloName(String commandLine) {
+        if (commandLine.length() <= 5 || commandLine.charAt(4) != ' ') {
+            return null;
+        }
+        String heloName = commandLine.substring(5).trim();
+        return heloName.isEmpty() ? null : heloName;
     }
 }

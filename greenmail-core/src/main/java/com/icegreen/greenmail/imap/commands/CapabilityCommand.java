@@ -49,8 +49,7 @@ class CapabilityCommand extends CommandTemplate {
             capabilities.append(SP).append("QUOTA");
         }
         // StartTLS?
-        if(session.getHandler().getServerSetup().isStartTlsEnabled()
-            && !session.getHandler().isSecure()) {
+        if (session.getHandler().isStartTlsAvailable()) {
             capabilities.append(SP).append(StartTlsCommand.NAME);
         }
 

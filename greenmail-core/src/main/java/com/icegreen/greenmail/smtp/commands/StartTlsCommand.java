@@ -22,7 +22,7 @@ public class StartTlsCommand extends SmtpCommand {
             conn.send("554 TLS already active");
             return;
         }
-        if (!conn.getHandler().getServerSetup().isStartTlsEnabled()) {
+        if (!conn.isStartTlsEnabled()) {
             conn.send("454 TLS not available");
             return;
         }

@@ -37,6 +37,20 @@ public abstract class AbstractSocketProtocolHandler implements ProtocolHandler {
     }
 
     /**
+     * @return true if STARTTLS is enabled in the server configuration.
+     */
+    public boolean isStartTlsEnabled() {
+        return setup != null && setup.isStartTlsEnabled();
+    }
+
+    /**
+     * @return true if STARTTLS is enabled and the current connection is not yet secure.
+     */
+    public boolean isStartTlsAvailable() {
+        return isStartTlsEnabled() && !isSecure();
+    }
+
+    /**
      * Upgrades the current socket to SSL.
      *
      * @return the new SSL socket.

@@ -35,7 +35,7 @@ class StartTlsCommand extends CommandTemplate {
             response.badResponse("TLS already active");
             return;
         }
-        if (!session.getHandler().getServerSetup().isStartTlsEnabled()) {
+        if (!session.getHandler().isStartTlsEnabled()) {
             response.badResponse("STARTTLS not available");
             return;
         }
