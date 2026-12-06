@@ -30,4 +30,28 @@ public class SaslMessageTest {
         assertThatThrownBy(() -> SaslMessage.parse(nul + "auth" + crlf + "cid" + nul + "passwd"))
             .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    public void testParseAllowsEmptyPassword() {
+        final SaslMessage saslMessage = SaslMessage.parse("\u0000authcid\u0000");
+        assertThat(saslMessage.getAuthzid()).isEmpty();
+        assertThat(saslMessage.getAuthcid()).isEqualTo("authcid");
+        assertThat(saslMessage.getPasswd()).isEmpty();
+    }
+
+    @Test
+    public void testParseRejectsNull() {
+        assertThatThrownBy(() -> SaslMessage.parse(null))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    public void testParseRejectsEmptyAuthcidAndExtraNulParts() {
+        assertThatThrownBy(() -> SaslMessage.parse("\u0000\u0000secretpass"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("secretpass");
+        assertThatThrownBy(() -> SaslMessage.parse("authzid\u0000authcid\u0000secretpass\u0000"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("secretpass");
+    }
 }

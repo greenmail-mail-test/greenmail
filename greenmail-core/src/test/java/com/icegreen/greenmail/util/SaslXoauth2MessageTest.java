@@ -42,4 +42,37 @@ public class SaslXoauth2MessageTest {
         String encoded = Base64.getEncoder().encodeToString(rawInput.getBytes());
         assertThrows(IllegalArgumentException.class, () -> SaslXoauth2Message.parseBase64Encoded(encoded));
     }
+
+    @Test
+    public void testParseRejectsNullAndEmptyUsername() {
+        assertThrows(IllegalArgumentException.class, () -> SaslXoauth2Message.parse(null));
+        assertThrows(IllegalArgumentException.class, () -> SaslXoauth2Message.parseBase64Encoded(null));
+        assertThrows(IllegalArgumentException.class,
+            () -> SaslXoauth2Message.parse("user=\u0001auth=Bearer token\u0001\u0001"));
+    }
+
+    @Test
+    public void testParseDoesNotDoubleWrapExceptionMessage() {
+        String encoded = Base64.getEncoder().encodeToString("user=x".getBytes());
+        IllegalArgumentException ex = assertThrows(
+            IllegalArgumentException.class,
+            () -> SaslXoauth2Message.parseBase64Encoded(encoded));
+        assertEquals("Invalid authentication string format", ex.getMessage());
+    }
+
+    @Test
+    public void testParseRequiresExactTrailingCtrlATerminator() {
+        // Missing trailing ^A^A
+        assertThrows(IllegalArgumentException.class,
+            () -> SaslXoauth2Message.parse("user=testUser\u0001auth=Bearer token"));
+        // Only single trailing ^A
+        assertThrows(IllegalArgumentException.class,
+            () -> SaslXoauth2Message.parse("user=testUser\u0001auth=Bearer token\u0001"));
+        // Extra trailing ^A
+        assertThrows(IllegalArgumentException.class,
+            () -> SaslXoauth2Message.parse("user=testUser\u0001auth=Bearer token\u0001\u0001\u0001"));
+        // Extra field between separators
+        assertThrows(IllegalArgumentException.class,
+            () -> SaslXoauth2Message.parse("user=testUser\u0001auth=Bearer token\u0001extra\u0001"));
+    }
 }
