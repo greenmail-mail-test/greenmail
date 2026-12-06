@@ -21,6 +21,10 @@ public class RsetCommand
     @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine) {
+        if (!"RSET".equalsIgnoreCase(commandLine)) {
+            conn.send("501 Syntax error (no parameters allowed)");
+            return;
+        }
         state.clearMessage();
         conn.send("250 OK");
     }
