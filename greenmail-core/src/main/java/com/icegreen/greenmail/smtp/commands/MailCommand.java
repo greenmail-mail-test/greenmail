@@ -31,8 +31,22 @@ public class MailCommand
             Pattern.CASE_INSENSITIVE);
 
     @Override
+    public String checkState(SmtpState state) {
+        if (!state.isGreeted()) {
+            return "503 Send HELO/EHLO first";
+        }
+        return null;
+    }
+
+    @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine) {
+        String stateError = checkState(state);
+        if (stateError != null) {
+            conn.send(stateError);
+            return;
+        }
+
         Matcher m = PARAM.matcher(commandLine);
         if (m.matches()) {
             String from = m.group(1);

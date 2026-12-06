@@ -52,6 +52,9 @@ public class AuthCommand extends SmtpCommand {
 
     @Override
     public String checkState(SmtpState state) {
+        if (!state.isGreeted()) {
+            return "503 Send HELO/EHLO first";
+        }
         if (state.isAuthenticated()) {
             return AUTH_ALREADY_AUTHENTICATED;
         }

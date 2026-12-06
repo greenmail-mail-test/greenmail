@@ -667,6 +667,106 @@ public class SMTPCommandTest {
         assertThat(greenMail.getReceivedMessages()).hasSize(1);
     }
 
+    @Test
+    public void mailAndAuthRejectedBeforeHelo() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+        String authPlainPayload = Base64.getEncoder().encodeToString(
+            "\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            // MAIL and AUTH must be rejected with 503 prior to HELO/EHLO (RFC 5321 §4.1.4).
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("503 Send HELO/EHLO first");
+            sendLine(out, "AUTH PLAIN " + authPlainPayload);
+            assertThat(in.readLine()).isEqualTo("503 Send HELO/EHLO first");
+
+            // Non-transaction commands remain valid before HELO/EHLO.
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+            sendLine(out, "RSET");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "VRFY authuser@localhost");
+            assertThat(in.readLine()).startsWith("252 ");
+
+            // After EHLO, both AUTH and MAIL succeed.
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            sendLine(out, "AUTH PLAIN " + authPlainPayload);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<authuser@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: after ehlo\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "QUIT");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getHeader("Received")[0]).contains("(HELO client.example)");
+    }
+
+    @Test
+    public void mailAndAuthRejectedAfterStartTlsUntilReEhlo() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+        String authPlainPayload = Base64.getEncoder().encodeToString(
+            "\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket plainSocket = new Socket(hostAddress, port)) {
+            OutputStream plainOut = plainSocket.getOutputStream();
+            BufferedReader plainIn = new BufferedReader(
+                new InputStreamReader(plainSocket.getInputStream(), StandardCharsets.UTF_8));
+            assertThat(plainIn.readLine()).startsWith("220 ");
+
+            sendLine(plainOut, "EHLO plain.example");
+            readMultiLineResponse(plainIn);
+
+            sendLine(plainOut, "STARTTLS");
+            assertThat(plainIn.readLine()).startsWith("220 ");
+
+            try (Socket tlsSocket = DummySSLSocketFactory.getDefault().createSocket(
+                    plainSocket, hostAddress, port, true);
+                 OutputStream tlsOut = tlsSocket.getOutputStream();
+                 BufferedReader tlsIn = new BufferedReader(
+                     new InputStreamReader(tlsSocket.getInputStream(), StandardCharsets.UTF_8))) {
+                // RFC 3207 §4.2: STARTTLS resets session state; MAIL and AUTH require a new EHLO/HELO.
+                sendLine(tlsOut, "MAIL FROM:<sender@localhost>");
+                assertThat(tlsIn.readLine()).isEqualTo("503 Send HELO/EHLO first");
+                sendLine(tlsOut, "AUTH PLAIN " + authPlainPayload);
+                assertThat(tlsIn.readLine()).isEqualTo("503 Send HELO/EHLO first");
+
+                sendLine(tlsOut, "EHLO tls.example");
+                readMultiLineResponse(tlsIn);
+
+                sendLine(tlsOut, "AUTH PLAIN " + authPlainPayload);
+                assertThat(tlsIn.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+                sendLine(tlsOut, "MAIL FROM:<sender@localhost>");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+                sendLine(tlsOut, "RCPT TO:<authuser@localhost>");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+                sendLine(tlsOut, "DATA");
+                assertThat(tlsIn.readLine()).startsWith("354 ");
+                sendLine(tlsOut, "Subject: after starttls ehlo\r\n\r\nbody\r\n.");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+                sendLine(tlsOut, "QUIT");
+            }
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getHeader("Received")[0]).contains("(HELO tls.example)");
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
