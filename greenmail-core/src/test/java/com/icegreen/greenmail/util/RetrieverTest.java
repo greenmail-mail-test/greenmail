@@ -16,7 +16,7 @@ public class RetrieverTest {
             Retriever imap = new Retriever(greenMail.getImap());
             Retriever imaps = new Retriever(greenMail.getImaps());
             Retriever pop3 = new Retriever(greenMail.getPop3());
-            Retriever pop3s = new Retriever(greenMail.getPop3s());
+            Retriever pop3s = new Retriever(greenMail.getPop3s())
         ) { /* Auto-close retrievers */ }
         try(Retriever r = new Retriever(greenMail.getSmtp())) {
             fail("Expected IAE");

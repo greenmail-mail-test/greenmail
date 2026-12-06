@@ -48,7 +48,7 @@
   <!-- details about the organization that 'owns' the project -->
   <organization>
     <name>Icegreen Technologies</name>
-    <url>http://www.icegreen.com</url>
+    <url>https://www.icegreen.com</url>
   </organization>
 
   <modules>

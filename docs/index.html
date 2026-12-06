@@ -111,7 +111,7 @@
                 <a class="nav-link" href="#faq">FAQ</a>
                 <a class="nav-link" href="#download">Download</a>
                 <nav class="nav flex-column collapse" aria-expanded="false">
-                    <a class="nav-link ms-3" href="#download_2_1_x">2.1.16 (JakartaMail 2.1, JDK 11)</a>
+                    <a class="nav-link ms-3" href="#download_2_1_latest">2.1.16 (JakartaMail 2.1, JDK 11)</a>
                     <a class="nav-link ms-3" href="#download_2_0_1">2.0.1 (JakartaMail 2.0, JDK 8)</a>
                     <a class="nav-link ms-3" href="#download_1_6_15">1.6.15 (JakartaMail 1.6, JDK 8)</a>
                     <a class="nav-link ms-3" href="#download_1_5_14">1.5.14 (JDK 8)</a>
@@ -829,7 +829,7 @@ java [OPTIONS] -jar greenmail-standalone.jar
                         <td class="text-nowrap">-Dgreenmail.sieve.ignore.detail<br><mark><b>Requires 2.1.0-alpha-2</b></mark></td>
                         <td>Disables <a href="https://tools.ietf.org/html/rfc5233">RFC5233 sub addressing</a> handling.
                             <p>
-                            Use this flag if you want to avoid removing sub adress detail from email.
+                            Use this flag if you want to avoid removing sub address detail from email.
                             <div class="bs-example">
                                 Example: <code>-Dgreenmail.sieve.ignore.detail</code> (would not strip sub address detail part '+bar' from email 'foo+bar@localhost')
                             </div>
@@ -1285,7 +1285,7 @@ GreenMail greenMail = new GreenMail(new ServerSetup[]{
 });
 Session session = greenMail.getImap().createSession(); // Will have configured property set
 </code></pre><!-- @formatter:on -->
-                <h4>How can I direcly (avoiding IMAP/POP3) search received messages in my tests?</h4>
+                <h4>How can I directly (avoiding IMAP/POP3) search received messages in my tests?</h4>
                 <p>GreenMail provides direct access to internal user mailboxes and received messages:</p>
                 <pre><code class="language-java"><!-- @formatter:off -->
 // All messages received for emails ending with "localhost" and subject containing "match"
@@ -1313,11 +1313,11 @@ final List&lt;MimeMessage&gt; messages = greenMail.findReceivedMessages(
                     <li>GreenMail <a href="#download_1_6_x">1.6.x</a> downloads (for Jakarta Mail 1.6)</li>
                 </ul>
                 <p>Please note that the downloads are sorted by version and not by release date.
-                   <a href="https://github.com/greenmail-mail-test/greenmail/releases">GitHub releases page</a> shows the releases cronological sorted.</p>
+                   <a href="https://github.com/greenmail-mail-test/greenmail/releases">GitHub releases page</a> shows the releases chronological sorted.</p>
 
                 <p id="download_2_1_x" class="anchor"></p>
 
-                <h4 id="download_2_1_x" class="anchor"><a
+                <h4 id="download_2_1_latest" class="anchor"><a
                     href="https://github.com/greenmail-mail-test/greenmail/releases" title="2.1.16 Release Notes">2.1.16</a>
                     - December 1st, 2026</h4>
 

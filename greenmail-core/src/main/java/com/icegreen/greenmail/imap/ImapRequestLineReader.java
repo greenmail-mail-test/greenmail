@@ -92,7 +92,7 @@ public class ImapRequestLineReader {
             next = nextChar();
         }
 
-        // handle DOS and unix end-of-lines
+        // handle DOS and Unix end-of-lines
         if (next == '\r') {
             consume();
             next = nextChar();

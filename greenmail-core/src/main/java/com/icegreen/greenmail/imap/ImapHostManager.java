@@ -184,7 +184,7 @@ public interface ImapHostManager {
      * String (described below) if the reference name specifies a local mailbox
      * accessible to the user and a one-character String containing the
      * hierarchy delimiter of the referenced namespace, otherwise.
-     * <p>Each String returned should be a space seperated triple of name
+     * <p>Each String returned should be a space separated triple of name
      * attributes, hierarchy delimiter and full mailbox name.   The mailbox
      * name should include the namespace and be relative to the specified user.
      * <p> RFC comments: Implementations SHOULD return quickly. They SHOULD
@@ -220,7 +220,7 @@ public interface ImapHostManager {
      * String (described below) if the reference name specifies a local mailbox
      * accessible to the user and a one-character String containing the
      * hierarchy delimiter of the referenced namespace, otherwise.
-     * <p>Each String returned should be a space seperated triple of name
+     * <p>Each String returned should be a space separated triple of name
      * attributes, hierarchy delimiter and full mailbox name.   The mailbox
      * name should include the namespace and be relative to the specified user.
      * <p> RFC comments: Implementations SHOULD return quickly. They SHOULD
