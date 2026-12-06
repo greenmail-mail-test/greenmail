@@ -180,7 +180,7 @@ public class SMTPCommandTest {
         }
     }
 
-    
+
     @Test
     public void rcptToWithParameter() throws IOException, MessagingException {
         Session smtpSession = greenMail.getSmtp().createSession();
@@ -1092,6 +1092,291 @@ public class SMTPCommandTest {
         MimeMessage[] messages = greenMail.getReceivedMessages();
         assertThat(messages).hasSize(1);
         assertThat(messages[0].getSubject()).isEqualTo("still intact");
+    }
+
+    @Test
+    public void commandLineFramingHandlesCrCrLfAndOversizedLines() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            // A command terminated with \r\r\n must end at the \r\n and not swallow the next command.
+            out.write("NOOP\r\r\nNOOP\r\n".getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            assertThat(in.readLine()).isEqualTo("500 Command not recognized");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // An oversized line well beyond LINE_LENGHT_LIMIT returns 500 and keeps session synced.
+            String hugeLine = "NOOP " + "X".repeat(65536) + "\r\n";
+            out.write(hugeLine.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            assertThat(in.readLine()).startsWith("500 Command too long.");
+
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
+    @Test
+    public void unterminatedCommandOnClientEofIsNotExecutedAndClosesCleanly() throws Exception {
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        greenMail.getManagers().getSmtpManager(),
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+
+                // Send a command without CRLF (trailing CR only) and close the connection.
+                out.write("NOOP\r".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                socket.shutdownOutput();
+
+                // Server must close without replying to the unterminated command.
+                assertThat(in.readLine()).isNull();
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+    }
+
+    @Test
+    public void emptyDataPreservesTraceHeadersAndUnstuffsSingleLeadingDot() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "HELO emptydata.example");
+            assertThat(in.readLine()).startsWith("250 ");
+
+            // Empty DATA (immediate ".\r\n") must preserve Return-Path and Received headers intact.
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<recipient@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, ".");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // RFC 5321 §4.5.2: any leading period followed by other characters is deleted.
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<recipient@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: dot-unstuff\r\n\r\n.single\r\n..double\r\n..\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(2);
+        assertThat(messages[0].getHeader("Return-Path")).containsExactly("<sender@localhost>");
+        assertThat(messages[0].getHeader("Received")[0]).contains("(HELO emptydata.example)");
+        assertThat(messages[1].getContent()).isEqualTo("single\r\n.double\r\n.");
+    }
+
+    @Test
+    public void dataPrematureEofClosesCleanlyWithoutDeliveringMessage() throws Exception {
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        greenMail.getManagers().getSmtpManager(),
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+                sendLine(out, "HELO eof.example");
+                assertThat(in.readLine()).startsWith("250 ");
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                out.write("Subject: truncated\r\n\r\npartial body".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                // Disconnect without sending <CRLF>.<CRLF>.
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+        assertThat(greenMail.getReceivedMessages()).isEmpty();
+    }
+
+    @Test
+    public void dataSocketTimeoutSends421AndClosesCleanly() throws Exception {
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    accepted.setSoTimeout(200);
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        greenMail.getManagers().getSmtpManager(),
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+                sendLine(out, "HELO timeout.example");
+                assertThat(in.readLine()).startsWith("250 ");
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                out.write("Subject: stalled\r\n".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+
+                // Server must time out cleanly and reply 421.
+                assertThat(in.readLine()).startsWith("421 ");
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+        assertThat(greenMail.getReceivedMessages()).isEmpty();
+    }
+
+    @Test
+    public void dataExceedingMaxSizeReturns552AndKeepsSessionSynced() throws Exception {
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        greenMail.getManagers().getSmtpManager(),
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    ) {
+                        @Override
+                        protected void sendGreetings() {
+                            conn.setMaxDataSize(64);
+                            super.sendGreetings();
+                        }
+                    };
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+                sendLine(out, "HELO sizelimit.example");
+                assertThat(in.readLine()).startsWith("250 ");
+
+                // Oversized message -> 552, transaction cleared, session remains synchronized.
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: too big\r\n\r\n" + "B".repeat(200) + "\r\n.");
+                assertThat(in.readLine()).startsWith("552 ");
+
+                // Transaction must have been cleared.
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).isEqualTo("503 MAIL command required");
+
+                // Subsequent small message on the same session succeeds.
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: ok\r\n\r\nsmall\r\n.");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+
+                sendLine(out, "QUIT");
+                assertThat(in.readLine()).startsWith("221 ");
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getSubject()).isEqualTo("ok");
+        assertThat(messages[0].getContent()).isEqualTo("small");
     }
 
     private static void sendLine(OutputStream out, String line) throws IOException {

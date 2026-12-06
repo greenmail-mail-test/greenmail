@@ -68,8 +68,16 @@ public class DataCommand extends SmtpCommand {
                 heloName + "); " +
                 new java.util.Date() + "\r\n";
 
-            try (final InputStream messageIs = conn.dotLimitedInputStream(initialContent.getBytes(StandardCharsets.UTF_8))) {
+            try (final InputStream messageIs = conn.readData(initialContent.getBytes(StandardCharsets.UTF_8))) {
+                if (messageIs == null) {
+                    conn.quit();
+                    return;
+                }
                 msg.setMimeMessage(GreenMailUtil.newMimeMessage(messageIs));
+            } catch (SmtpConnection.DataSizeLimitExceededException ex) {
+                log.warn("Rejecting oversized DATA message: {}", ex.getMessage());
+                conn.send("552 5.3.4 Message size exceeds fixed maximum message size");
+                return;
             }
 
             String err = manager.checkData(state);
