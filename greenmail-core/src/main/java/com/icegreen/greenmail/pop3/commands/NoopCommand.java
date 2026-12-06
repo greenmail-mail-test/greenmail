@@ -16,7 +16,7 @@ import com.icegreen.greenmail.pop3.Pop3State;
 public class NoopCommand extends Pop3Command {
     @Override
     public boolean isValidForState(Pop3State state) {
-        return true;
+        return state.isAuthenticated();
     }
 
     @Override

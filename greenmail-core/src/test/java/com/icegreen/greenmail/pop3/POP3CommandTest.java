@@ -276,4 +276,77 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void noopAndRsetRejectedInAuthorizationState() throws Exception {
+        String to = "test@localhost";
+        greenMail.setUser(to, "pwd");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // RFC 1939 §§3, 5: NOOP and RSET are valid only in the TRANSACTION state.
+            printStream.print("NOOP" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Command  'NOOP' not valid for this state");
+
+            printStream.print("RSET" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Command  'RSET' not valid for this state");
+
+            // Still in AUTHORIZATION state after USER (before PASS); both must remain rejected,
+            // and the +OK reply to USER also verifies RSET emitted only a single response line.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print("NOOP" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Command  'NOOP' not valid for this state");
+
+            printStream.print("RSET" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Command  'RSET' not valid for this state");
+
+            // After authentication (TRANSACTION state), both commands succeed.
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print("NOOP" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            printStream.print("RSET" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK maildrop has 0 messages undeleted.");
+        });
+    }
+
+    @Test
+    public void noopAndRsetInTransactionState() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String raw = "Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(raw));
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print("NOOP" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            printStream.print("DELE 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 0 0");
+
+            // RSET must unmark deleted messages and emit a single +OK response line.
+            printStream.print("RSET" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK maildrop has 1 messages undeleted.");
+
+            // Follow-up STAT verifies both that the message was undeleted and that RSET
+            // did not leave an extra +OK line in the stream.
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw.length());
+        });
+    }
+
 }

@@ -36,12 +36,11 @@ import java.util.List;
 public class RsetCommand extends Pop3Command {
     @Override
     public boolean isValidForState(Pop3State state) {
-        return true;
+        return state.isAuthenticated();
     }
 
     @Override
     public void execute(Pop3Connection conn, Pop3State state, String cmd) {
-        conn.println("+OK");
         try {
             MailFolder inbox = state.getFolder();
             List<StoredMessage> msgList = inbox.getMessages();
