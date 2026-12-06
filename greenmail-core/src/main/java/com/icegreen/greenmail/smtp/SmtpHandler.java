@@ -43,8 +43,8 @@ public class SmtpHandler extends AbstractSocketProtocolHandler {
     @Override
     public void run() {
         try {
-            conn = new SmtpConnection(this, socket);
             state = new SmtpState();
+            conn = new SmtpConnection(this, socket);
 
             sendGreetings();
 
@@ -62,7 +62,7 @@ public class SmtpHandler extends AbstractSocketProtocolHandler {
             }
         } finally {
             if (null != state) {
-                state.clearMessage();
+                state.resetSession();
             }
             close();
         }
@@ -99,6 +99,12 @@ public class SmtpHandler extends AbstractSocketProtocolHandler {
 
         if (command == null) {
             conn.send("500 Command not recognized");
+            return;
+        }
+
+        String stateError = command.checkState(state);
+        if (stateError != null) {
+            conn.send(stateError);
             return;
         }
 

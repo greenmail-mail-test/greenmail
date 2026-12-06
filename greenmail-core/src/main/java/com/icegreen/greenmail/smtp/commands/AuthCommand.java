@@ -51,10 +51,22 @@ public class AuthCommand extends SmtpCommand {
     public static final String SUPPORTED_AUTH_MECHANISM = getValuesWsSeparated();
 
     @Override
+    public String checkState(SmtpState state) {
+        if (state.isAuthenticated()) {
+            return AUTH_ALREADY_AUTHENTICATED;
+        }
+        if (state.isMailTransactionActive()) {
+            return "503 AUTH not permitted during mail transaction";
+        }
+        return null;
+    }
+
+    @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine) throws IOException {
-        if (conn.isAuthenticated()) {
-            conn.send(AUTH_ALREADY_AUTHENTICATED);
+        String stateError = checkState(state);
+        if (stateError != null) {
+            conn.send(stateError);
             return;
         }
 
@@ -104,11 +116,9 @@ public class AuthCommand extends SmtpCommand {
             conn.send(AUTH_CREDENTIALS_INVALID);
             return;
         }
-        AuthenticationState authenticationContext = new PlainAuthenticationState(saslMessage);
-        state.getMessage().setAuthenticationState(authenticationContext);
-
         if (authenticate(manager.getUserManager(), saslMessage)) {
-            conn.setAuthenticated(true);
+            AuthenticationState authenticationContext = new PlainAuthenticationState(saslMessage);
+            state.setAuthenticationState(authenticationContext);
             conn.send(AUTH_SUCCEDED);
         } else {
             conn.send(AUTH_CREDENTIALS_INVALID);
@@ -129,11 +139,9 @@ public class AuthCommand extends SmtpCommand {
             try {
                 String plainUsername = EncodingUtil.decodeBase64(username);
                 String plainPwd = EncodingUtil.decodeBase64(pwd);
-                AuthenticationState authenticationContext = new LoginAuthenticationState(plainUsername, plainPwd);
-                state.getMessage().setAuthenticationState(authenticationContext);
-
                 if (manager.getUserManager().test(plainUsername, plainPwd)) {
-                    conn.setAuthenticated(true);
+                    AuthenticationState authenticationContext = new LoginAuthenticationState(plainUsername, plainPwd);
+                    state.setAuthenticationState(authenticationContext);
                     conn.send(AUTH_SUCCEDED);
                 } else {
                     conn.send(AUTH_CREDENTIALS_INVALID);
@@ -156,12 +164,11 @@ public class AuthCommand extends SmtpCommand {
         } else {
             try {
                 XOAuth2AuthenticationState authenticationContext = new XOAuth2AuthenticationState(
-                    SaslXoauth2Message.parseBase64Encoded(commandParts[2]) );
-                state.getMessage().setAuthenticationState(authenticationContext);
+                    SaslXoauth2Message.parseBase64Encoded(commandParts[2]));
 
                 if (manager.getUserManager().test(authenticationContext.getUsername(),
                     authenticationContext.getAccessToken())) {
-                    conn.setAuthenticated(true);
+                    state.setAuthenticationState(authenticationContext);
                     conn.send(AUTH_SUCCEDED);
                 } else {
                     conn.send(AUTH_CREDENTIALS_INVALID);

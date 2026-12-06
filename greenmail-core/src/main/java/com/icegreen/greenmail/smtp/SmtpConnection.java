@@ -27,8 +27,6 @@ public class SmtpConnection {
     InternetPrintWriter out;
     BufferedInputStream in;
     SmtpHandler handler;
-    String heloName;
-    boolean authenticated; // Was there a successful authentication?
 
     public SmtpConnection(SmtpHandler handler, Socket sock)
         throws IOException {
@@ -142,16 +140,8 @@ public class SmtpConnection {
             return System.getProperty("user.name");
     }
 
-    public String getHeloName() {
-        return heloName;
-    }
-
     public SmtpHandler getHandler() {
         return handler;
-    }
-
-    public void setHeloName(String n) {
-        heloName = n;
     }
 
     public boolean isSecure() {
@@ -186,23 +176,5 @@ public class SmtpConnection {
             is = new LoggingInputStream(is, "C: ");
         }
         in = new BufferedInputStream(is);
-    }
-
-    /**
-     * Checks if there was a successful authentication for this connection.
-     *
-     * @return true, if authenticated
-     */
-    public boolean isAuthenticated() {
-        return authenticated;
-    }
-
-    /**
-     * Sets the authentication state of this connection.
-     *
-     * @param authenticated true,
-     */
-    public void setAuthenticated(boolean authenticated) {
-        this.authenticated = authenticated;
     }
 }

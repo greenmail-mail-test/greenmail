@@ -17,6 +17,16 @@ import java.io.IOException;
 public abstract class SmtpCommand {
     protected final Logger log = LoggerFactory.getLogger(getClass());
 
+    /**
+     * Validates whether this command is permitted in the current SMTP session state.
+     *
+     * @param state the current SMTP session state
+     * @return {@code null} if valid for the current state, or the SMTP error reply line (e.g. {@code "503 ..."})
+     */
+    public String checkState(SmtpState state) {
+        return null;
+    }
+
     public abstract void execute(SmtpConnection conn,
                                  SmtpState state,
                                  SmtpManager manager,

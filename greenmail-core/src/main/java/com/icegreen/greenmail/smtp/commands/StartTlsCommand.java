@@ -28,8 +28,6 @@ public class StartTlsCommand extends SmtpCommand {
         }
         conn.send("220 2.0.0 Ready to start TLS");
         conn.upgradeToSsl();
-        state.clearMessage();
-        conn.setHeloName(null);
-        conn.setAuthenticated(false);
+        state.resetSession();
     }
 }

@@ -389,6 +389,284 @@ public class SMTPCommandTest {
         assertThat(messages[0].getHeader("Received")[0]).contains("(HELO second.example)");
     }
 
+    @Test
+    public void authenticationStatePersistsAcrossRsetAndMultipleTransactions() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+        List<AuthenticationState> capturedAuthStates = new ArrayList<>();
+        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
+            capturedAuthStates.add(msg.getAuthenticationState());
+            return greenMail.getUserManager().getUser("authlogin");
+        });
+
+        String authPlainPayload = Base64.getEncoder().encodeToString(
+            "\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            sendLine(out, "AUTH PLAIN " + authPlainPayload);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            // RSET must clear only the mail transaction, not the session authentication state.
+            sendLine(out, "RSET");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // First message after RSET.
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<authuser@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: first\r\n\r\nbody 1\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // Second message on the same connection after DATA completes.
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<authuser@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: second\r\n\r\nbody 2\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "AUTH PLAIN " + authPlainPayload);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_ALREADY_AUTHENTICATED);
+
+            sendLine(out, "QUIT");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
+        assertThat(capturedAuthStates).hasSize(2);
+        for (AuthenticationState authState : capturedAuthStates) {
+            assertThat(authState).isInstanceOf(UsernameAuthentication.class);
+            assertThat(((UsernameAuthentication) authState).getUsername()).isEqualTo("authlogin");
+        }
+    }
+
+    @Test
+    public void failedAuthDoesNotLeakAuthenticationState() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+        List<AuthenticationState> capturedAuthStates = new ArrayList<>();
+        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
+            capturedAuthStates.add(msg.getAuthenticationState());
+            return greenMail.getUserManager().getUser("authlogin");
+        });
+
+        String badPlain = Base64.getEncoder().encodeToString(
+            "\u0000authlogin\u0000wrongpass".getBytes(StandardCharsets.UTF_8));
+        String badXoauth2 = Base64.getEncoder().encodeToString(
+            "user=authlogin\u0001auth=Bearer wrongtoken\u0001\u0001".getBytes(StandardCharsets.UTF_8));
+        String goodPlain = Base64.getEncoder().encodeToString(
+            "\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Failed PLAIN
+            sendLine(out, "AUTH PLAIN " + badPlain);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // Failed LOGIN
+            sendLine(out, "AUTH LOGIN");
+            assertThat(in.readLine()).isEqualTo("334 VXNlcm5hbWU6");
+            sendLine(out, Base64.getEncoder().encodeToString("authlogin".getBytes(StandardCharsets.UTF_8)));
+            assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+            sendLine(out, Base64.getEncoder().encodeToString("wrongpass".getBytes(StandardCharsets.UTF_8)));
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // Failed XOAUTH2
+            sendLine(out, "AUTH XOAUTH2 " + badXoauth2);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // Sending without succeeding AUTH must deliver with null AuthenticationState.
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<authuser@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: unauthenticated\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // Subsequent valid AUTH succeeds and attaches AuthenticationState.
+            sendLine(out, "AUTH PLAIN " + goodPlain);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<authuser@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: authenticated\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
+        assertThat(capturedAuthStates).hasSize(2);
+        assertThat(capturedAuthStates.get(0)).isNull();
+        assertThat(capturedAuthStates.get(1)).isInstanceOf(UsernameAuthentication.class);
+        assertThat(((UsernameAuthentication) capturedAuthStates.get(1)).getUsername()).isEqualTo("authlogin");
+    }
+
+    @Test
+    public void startTlsClearsAuthenticationState() throws Exception {
+        greenMail.getUserManager().createUser("user1@localhost", "user1", "pass1");
+        greenMail.getUserManager().createUser("user2@localhost", "user2", "pass2");
+        List<AuthenticationState> capturedAuthStates = new ArrayList<>();
+        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
+            capturedAuthStates.add(msg.getAuthenticationState());
+            return greenMail.getUserManager().getUser("user1");
+        });
+
+        String user1Plain = Base64.getEncoder().encodeToString(
+            "\u0000user1\u0000pass1".getBytes(StandardCharsets.UTF_8));
+        String user2Plain = Base64.getEncoder().encodeToString(
+            "\u0000user2\u0000pass2".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket plainSocket = new Socket(hostAddress, port)) {
+            OutputStream plainOut = plainSocket.getOutputStream();
+            BufferedReader plainIn = new BufferedReader(
+                new InputStreamReader(plainSocket.getInputStream(), StandardCharsets.UTF_8));
+            assertThat(plainIn.readLine()).startsWith("220 ");
+
+            sendLine(plainOut, "EHLO client.example");
+            readMultiLineResponse(plainIn);
+
+            sendLine(plainOut, "AUTH PLAIN " + user1Plain);
+            assertThat(plainIn.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(plainOut, "STARTTLS");
+            assertThat(plainIn.readLine()).startsWith("220 ");
+
+            try (Socket tlsSocket = DummySSLSocketFactory.getDefault().createSocket(
+                    plainSocket, hostAddress, port, true);
+                 OutputStream tlsOut = tlsSocket.getOutputStream();
+                 BufferedReader tlsIn = new BufferedReader(
+                     new InputStreamReader(tlsSocket.getInputStream(), StandardCharsets.UTF_8))) {
+                sendLine(tlsOut, "EHLO tls.example");
+                readMultiLineResponse(tlsIn);
+
+                // Message sent over TLS before re-authenticating must have null AuthenticationState.
+                sendLine(tlsOut, "MAIL FROM:<sender@localhost>");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+                sendLine(tlsOut, "RCPT TO:<user1@localhost>");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+                sendLine(tlsOut, "DATA");
+                assertThat(tlsIn.readLine()).startsWith("354 ");
+                sendLine(tlsOut, "Subject: post-starttls unauth\r\n\r\nbody\r\n.");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+
+                // Re-authenticating over TLS must succeed and replace the authentication state.
+                sendLine(tlsOut, "AUTH PLAIN " + user2Plain);
+                assertThat(tlsIn.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+                sendLine(tlsOut, "MAIL FROM:<sender@localhost>");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+                sendLine(tlsOut, "RCPT TO:<user1@localhost>");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+                sendLine(tlsOut, "DATA");
+                assertThat(tlsIn.readLine()).startsWith("354 ");
+                sendLine(tlsOut, "Subject: post-starttls auth\r\n\r\nbody\r\n.");
+                assertThat(tlsIn.readLine()).isEqualTo("250 OK");
+
+                sendLine(tlsOut, "QUIT");
+            }
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
+        assertThat(capturedAuthStates).hasSize(2);
+        assertThat(capturedAuthStates.get(0)).isNull();
+        assertThat(capturedAuthStates.get(1)).isInstanceOf(UsernameAuthentication.class);
+        assertThat(((UsernameAuthentication) capturedAuthStates.get(1)).getUsername()).isEqualTo("user2");
+    }
+
+    @Test
+    public void nullReversePathTransactionDeliversWithEmptyReturnPath() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO bounce.example");
+            readMultiLineResponse(in);
+
+            sendLine(out, "MAIL FROM:<>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "RCPT TO:<recipient@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: bounce\r\n\r\nDelivery Status Notification\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getHeader("Return-Path")).containsExactly("<>");
+        assertThat(messages[0].getHeader("Received")[0]).contains("(HELO bounce.example)");
+        assertThat(messages[0].getSubject()).isEqualTo("bounce");
+    }
+
+    @Test
+    public void authRejectedDuringMailTransaction() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+        String authPlainPayload = Base64.getEncoder().encodeToString(
+            "\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // RFC 4954 §4: AUTH is not permitted during a mail transaction.
+            sendLine(out, "AUTH PLAIN " + authPlainPayload);
+            assertThat(in.readLine()).startsWith("503 ");
+
+            // Rejected AUTH must not disrupt the active mail transaction.
+            sendLine(out, "RCPT TO:<authuser@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: after rejected auth\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // Once the transaction finishes, AUTH is permitted again.
+            sendLine(out, "AUTH PLAIN " + authPlainPayload);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(out, "QUIT");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        assertThat(greenMail.getReceivedMessages()).hasSize(1);
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();

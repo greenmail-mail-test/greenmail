@@ -24,28 +24,39 @@ import java.nio.charset.StandardCharsets;
  */
 public class DataCommand extends SmtpCommand {
     @Override
+    public String checkState(SmtpState state) {
+        if (!state.isMailTransactionActive()) {
+            return "503 MAIL command required";
+        }
+
+        if (!state.hasRecipients()) {
+            return "503 RCPT command(s) required";
+        }
+
+        return null;
+    }
+
+    @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine)
         throws IOException {
+        String stateError = checkState(state);
+        if (stateError != null) {
+            conn.send(stateError);
+            return;
+        }
+
         MovingMessage msg = state.getMessage();
-
-        if (msg.getReturnPath() == null) {
-            conn.send("503 MAIL command required");
-            return;
-        }
-
-        if (msg.getToAddresses().isEmpty()) {
-            conn.send("503 RCPT command(s) required");
-            return;
-        }
 
         conn.send("354 Start mail input; end with <CRLF>.<CRLF>");
 
         // The HELO argument and the MAIL FROM return path are client-supplied and must not
         // carry CR or LF; otherwise they split this trace header block and inject extra
         // header lines into the stored message.
-        String returnPath = stripLineBreaks(String.valueOf(msg.getReturnPath()));
-        String heloName = stripLineBreaks(conn.getHeloName());
+        String returnPath = msg.getReturnPath() != null
+            ? stripLineBreaks(String.valueOf(msg.getReturnPath()))
+            : "";
+        String heloName = stripLineBreaks(state.getHeloName());
         String initialContent = "Return-Path: <" + returnPath +
             ">\r\n" + "Received: from " +
             conn.getClientAddress() + " (HELO " +
