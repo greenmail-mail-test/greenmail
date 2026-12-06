@@ -34,6 +34,7 @@ public class AuthCommand
         extends Pop3Command {
 
     public static final String CONTINUATION = "+ ";
+    static final int MAX_CONTINUATION_LINE_LENGTH = 12288;
 
     @Override
     public boolean isValidForState(Pop3State state) {
@@ -145,13 +146,17 @@ public class AuthCommand
             conn.println(CONTINUATION);
             final String line;
             try {
-                line = conn.readLine();
+                line = conn.readLine(MAX_CONTINUATION_LINE_LENGTH);
             } catch (IOException e) {
                 conn.quit();
                 return null;
             }
             if (line == null) {
                 conn.quit();
+                return null;
+            }
+            if (line.length() > MAX_CONTINUATION_LINE_LENGTH) {
+                conn.println("-ERR Authentication response too long");
                 return null;
             }
             if ("*".equals(line)) {
@@ -171,7 +176,9 @@ public class AuthCommand
                                   String authzid) {
         GreenMailUser user;
         try {
-            user = state.getUser(username);
+            user = state.isAuthRequired()
+                ? state.getUser(username)
+                : state.findOrCreateUser(username);
         } catch (UserException e) {
             log.error("Can not get user <{}>", username, e);
             conn.println("-ERR Authentication failed: " + e.getMessage() /* GreenMail is just a test server */);

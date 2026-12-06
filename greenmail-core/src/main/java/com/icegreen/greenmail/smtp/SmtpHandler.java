@@ -19,8 +19,8 @@ import java.util.Locale;
 
 public class SmtpHandler extends AbstractSocketProtocolHandler {
 
-    //RF821/2821 limit, extended for usage of XOAUTH2
-    public static final int LINE_LENGHT_LIMIT = 4096;
+    // RFC 4954 §4: servers supporting AUTH must accept command lines of at least 12288 octets
+    public static final int LINE_LENGHT_LIMIT = 12288;
 
     // protocol and configuration global stuff
     protected SmtpCommandRegistry registry;

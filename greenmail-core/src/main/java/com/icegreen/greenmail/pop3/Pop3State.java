@@ -66,8 +66,9 @@ public class Pop3State {
     }
 
     public GreenMailUser findOrCreateUser(String username) throws UserException {
-        if (manager.hasUser(username)) {
-            return manager.getUser(username);
+        GreenMailUser existing = manager.getUser(username);
+        if (existing != null) {
+            return existing;
         }
         if (!manager.isAuthRequired()) {
             return manager.getOrCreateUser(username, username, username);

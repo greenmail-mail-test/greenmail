@@ -117,6 +117,40 @@ public class Pop3Connection {
         return in.readLine();
     }
 
+    /**
+     * Reads a single line while buffering at most {@code maxLength + 1} characters and
+     * draining any remaining characters through the line terminator.
+     *
+     * @param maxLength maximum expected line length
+     * @return the line (truncated to {@code maxLength + 1} characters if longer), or {@code null} on EOF
+     * @throws IOException if reading fails
+     */
+    public String readLine(int maxLength) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        boolean readAny = false;
+        while (true) {
+            int c = in.read();
+            if (c < 0) {
+                return readAny ? sb.toString() : null;
+            }
+            readAny = true;
+            if (c == '\n') {
+                return sb.toString();
+            }
+            if (c == '\r') {
+                in.mark(1);
+                int next = in.read();
+                if (next != '\n' && next >= 0) {
+                    in.reset();
+                }
+                return sb.toString();
+            }
+            if (sb.length() <= maxLength) {
+                sb.append((char) c);
+            }
+        }
+    }
+
     public String getClientAddress() {
         return clientAddress.toString();
     }

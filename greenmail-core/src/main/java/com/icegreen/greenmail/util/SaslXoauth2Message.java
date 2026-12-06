@@ -84,6 +84,7 @@ public class SaslXoauth2Message {
             || !parts[0].startsWith("user=")
             || parts[0].length() == 5
             || !parts[1].startsWith("auth=Bearer ")
+            || parts[1].length() == 12
             || !parts[2].isEmpty()
             || !parts[3].isEmpty()) {
             throw new IllegalArgumentException("Invalid authentication string format");

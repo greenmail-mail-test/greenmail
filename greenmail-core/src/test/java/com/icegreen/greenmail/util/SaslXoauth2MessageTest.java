@@ -44,11 +44,13 @@ public class SaslXoauth2MessageTest {
     }
 
     @Test
-    public void testParseRejectsNullAndEmptyUsername() {
+    public void testParseRejectsNullEmptyUsernameAndEmptyToken() {
         assertThrows(IllegalArgumentException.class, () -> SaslXoauth2Message.parse(null));
         assertThrows(IllegalArgumentException.class, () -> SaslXoauth2Message.parseBase64Encoded(null));
         assertThrows(IllegalArgumentException.class,
             () -> SaslXoauth2Message.parse("user=\u0001auth=Bearer token\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class,
+            () -> SaslXoauth2Message.parse("user=testUser\u0001auth=Bearer \u0001\u0001"));
     }
 
     @Test

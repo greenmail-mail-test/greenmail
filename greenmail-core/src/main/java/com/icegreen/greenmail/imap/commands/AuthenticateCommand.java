@@ -31,6 +31,7 @@ class AuthenticateCommand extends NonAuthenticatedStateCommand {
     public static final String NAME = "AUTHENTICATE";
     public static final String ARGS = "<auth_type> *(CRLF base64)";
     public static final String CAPABILITY = "SASL-IR" + SP + "AUTH=XOAUTH2";
+    static final int MAX_CONTINUATION_LINE_LENGTH = 12288;
 
     AuthenticateCommand() {
         super(NAME, ARGS);
@@ -109,13 +110,22 @@ class AuthenticateCommand extends NonAuthenticatedStateCommand {
 
     private String readContinuationLine(ImapRequestLineReader request) throws ProtocolException {
         StringBuilder sb = new StringBuilder();
+        boolean tooLong = false;
         char next = request.nextChar();
         while (next != '\r' && next != '\n') {
-            sb.append(next);
+            if (sb.length() < MAX_CONTINUATION_LINE_LENGTH) {
+                sb.append(next);
+            } else {
+                tooLong = true;
+            }
             request.consume();
             next = request.nextChar();
         }
         parser.endLine(request);
+        if (tooLong) {
+            throw new ProtocolException("SASL continuation line exceeds maximum length of "
+                + MAX_CONTINUATION_LINE_LENGTH + " characters.");
+        }
         return sb.toString();
     }
 }
