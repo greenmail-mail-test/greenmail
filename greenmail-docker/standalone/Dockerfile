@@ -34,8 +34,7 @@ RUN groupadd -r greenmail && useradd --no-log-init -r -g greenmail greenmail
 # Note: If using Dockerfile without Maven, you must manually copy the JAR
 COPY --chown=greenmail:greenmail target/greenmail-standalone.jar /home/greenmail/greenmail-standalone.jar
 COPY --chown=greenmail:greenmail target/greenmail.p12 /home/greenmail/greenmail.p12
-COPY --chown=greenmail:greenmail run_greenmail.sh /home/greenmail/run_greenmail.sh
-RUN chmod +x /home/greenmail/run_greenmail.sh
+COPY --chown=greenmail:greenmail --chmod=755 run_greenmail.sh /home/greenmail/run_greenmail.sh
 USER greenmail
 WORKDIR /home/greenmail
 # Run GreenMail Standalone with test setup and disabled authentication
