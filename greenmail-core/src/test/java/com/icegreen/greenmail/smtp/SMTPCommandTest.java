@@ -872,6 +872,123 @@ public class SMTPCommandTest {
         assertThat(messages[0].getHeader("Received")[0]).contains("(HELO policy.example)");
     }
 
+    @Test
+    public void authContinuationCanceledWithAsteriskReturns501AndKeepsSessionSynced() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+        String goodPlain = Base64.getEncoder().encodeToString(
+            "\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Cancel AUTH PLAIN continuation with "*"
+            sendLine(out, "AUTH PLAIN");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
+            sendLine(out, "*");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CANCELED);
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // Cancel AUTH LOGIN at username prompt with "*" (must NOT emit password prompt)
+            sendLine(out, "AUTH LOGIN");
+            assertThat(in.readLine()).isEqualTo("334 VXNlcm5hbWU6");
+            sendLine(out, "*");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CANCELED);
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // Cancel AUTH LOGIN at password prompt with "*"
+            sendLine(out, "AUTH LOGIN");
+            assertThat(in.readLine()).isEqualTo("334 VXNlcm5hbWU6");
+            sendLine(out, Base64.getEncoder().encodeToString("authlogin".getBytes(StandardCharsets.UTF_8)));
+            assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+            sendLine(out, "*");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CANCELED);
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // Session remains unauthenticated and subsequent valid AUTH succeeds
+            sendLine(out, "AUTH PLAIN " + goodPlain);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
+    @Test
+    public void authContinuationHandlesClientEofCleanly() throws Exception {
+        // Test EOF during AUTH PLAIN continuation, AUTH LOGIN username prompt, and AUTH LOGIN password prompt.
+        assertAuthContinuationEofClosesCleanly(
+            "AUTH PLAIN",
+            AuthCommand.SMTP_SERVER_CONTINUATION,
+            null
+        );
+        assertAuthContinuationEofClosesCleanly(
+            "AUTH LOGIN",
+            "334 VXNlcm5hbWU6",
+            null
+        );
+        assertAuthContinuationEofClosesCleanly(
+            "AUTH LOGIN",
+            "334 VXNlcm5hbWU6",
+            Base64.getEncoder().encodeToString("authlogin".getBytes(StandardCharsets.UTF_8))
+        );
+    }
+
+    private void assertAuthContinuationEofClosesCleanly(String authCommand,
+                                                        String expectedFirstChallenge,
+                                                        String optionalFirstResponse) throws Exception {
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        greenMail.getManagers().getSmtpManager(),
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+
+                sendLine(out, "EHLO client.example");
+                readMultiLineResponse(in);
+
+                sendLine(out, authCommand);
+                assertThat(in.readLine()).isEqualTo(expectedFirstChallenge);
+
+                if (optionalFirstResponse != null) {
+                    sendLine(out, optionalFirstResponse);
+                    assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+                }
+                // Close client socket without sending continuation response (EOF).
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
