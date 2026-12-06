@@ -989,6 +989,60 @@ public class SMTPCommandTest {
         assertThat(handlerError.get()).isNull();
     }
 
+    @Test
+    public void startTlsRejectsParametersAndActiveMailTransaction() throws Exception {
+        try (Socket plainSocket = new Socket(hostAddress, port)) {
+            OutputStream plainOut = plainSocket.getOutputStream();
+            BufferedReader plainIn = new BufferedReader(
+                new InputStreamReader(plainSocket.getInputStream(), StandardCharsets.UTF_8));
+            assertThat(plainIn.readLine()).startsWith("220 ");
+
+            sendLine(plainOut, "EHLO client.example");
+            readMultiLineResponse(plainIn);
+
+            // RFC 3207 §4: STARTTLS takes no parameters.
+            sendLine(plainOut, "STARTTLS extra");
+            assertThat(plainIn.readLine()).isEqualTo("501 Syntax error (no parameters allowed)");
+            sendLine(plainOut, "STARTTLS ");
+            assertThat(plainIn.readLine()).isEqualTo("501 Syntax error (no parameters allowed)");
+
+            // Rejected STARTTLS must not clear greeting state; MAIL proceeds normally.
+            sendLine(plainOut, "MAIL FROM:<sender@localhost>");
+            assertThat(plainIn.readLine()).isEqualTo("250 OK");
+
+            // STARTTLS is rejected during an active mail transaction without disrupting it.
+            sendLine(plainOut, "STARTTLS");
+            assertThat(plainIn.readLine()).isEqualTo("503 STARTTLS not permitted during mail transaction");
+
+            sendLine(plainOut, "RCPT TO:<recipient@localhost>");
+            assertThat(plainIn.readLine()).isEqualTo("250 OK");
+            sendLine(plainOut, "DATA");
+            assertThat(plainIn.readLine()).startsWith("354 ");
+            sendLine(plainOut, "Subject: before starttls\r\n\r\nbody\r\n.");
+            assertThat(plainIn.readLine()).isEqualTo("250 OK");
+
+            // Once the transaction ends, bare STARTTLS succeeds and upgrades to TLS.
+            sendLine(plainOut, "STARTTLS");
+            assertThat(plainIn.readLine()).startsWith("220 ");
+
+            try (Socket tlsSocket = DummySSLSocketFactory.getDefault().createSocket(
+                    plainSocket, hostAddress, port, true);
+                 OutputStream tlsOut = tlsSocket.getOutputStream();
+                 BufferedReader tlsIn = new BufferedReader(
+                     new InputStreamReader(tlsSocket.getInputStream(), StandardCharsets.UTF_8))) {
+                sendLine(tlsOut, "EHLO tls.example");
+                readMultiLineResponse(tlsIn);
+                sendLine(tlsOut, "QUIT");
+                assertThat(tlsIn.readLine()).startsWith("221 ");
+            }
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getSubject()).isEqualTo("before starttls");
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();

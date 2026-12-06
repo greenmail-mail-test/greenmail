@@ -17,7 +17,24 @@ import java.io.IOException;
  */
 public class StartTlsCommand extends SmtpCommand {
     @Override
+    public String checkState(SmtpState state) {
+        if (state.isMailTransactionActive()) {
+            return "503 STARTTLS not permitted during mail transaction";
+        }
+        return null;
+    }
+
+    @Override
     public void execute(SmtpConnection conn, SmtpState state, SmtpManager manager, String commandLine) throws IOException {
+        String stateError = checkState(state);
+        if (stateError != null) {
+            conn.send(stateError);
+            return;
+        }
+        if (!"STARTTLS".equalsIgnoreCase(commandLine)) {
+            conn.send("501 Syntax error (no parameters allowed)");
+            return;
+        }
         if (conn.isSecure()) {
             conn.send("554 TLS already active");
             return;
