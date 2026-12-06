@@ -21,12 +21,45 @@ import java.nio.charset.StandardCharsets;
 public class SmtpConnection {
     private static final Logger log = LoggerFactory.getLogger(SmtpConnection.class);
 
+    /**
+     * Maximum number of bytes buffered per SMTP command line.
+     * Any UTF-8 sequence of more than {@code LINE_LENGHT_LIMIT * 3} bytes decodes to
+     * strictly more than {@code LINE_LENGHT_LIMIT} UTF-16 {@code char}s, so buffering
+     * past this bound is unnecessary and would waste memory.
+     */
+    static final int MAX_LINE_BYTES = (SmtpHandler.LINE_LENGHT_LIMIT * 3) + 1;
+
+    /**
+     * Default maximum number of bytes accepted in a single {@code DATA} payload (64 MiB).
+     */
+    public static final int DEFAULT_MAX_DATA_SIZE = 64 * 1024 * 1024;
+
+    /**
+     * Thrown when an SMTP {@code DATA} payload exceeds the configured maximum size.
+     */
+    public static class DataSizeLimitExceededException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        public DataSizeLimitExceededException(String message) {
+            super(message);
+        }
+    }
+
+    private enum DataReadState {
+        AT_LINE_START,
+        AFTER_LEADING_DOT,
+        AFTER_LEADING_DOT_CR,
+        IN_LINE,
+        IN_LINE_CR
+    }
+
     // networking/io stuff
     Socket sock;
     InetAddress clientAddress;
     InternetPrintWriter out;
     BufferedInputStream in;
     SmtpHandler handler;
+    private int maxDataSize = DEFAULT_MAX_DATA_SIZE;
 
     public SmtpConnection(SmtpHandler handler, Socket sock)
         throws IOException {
@@ -50,39 +83,213 @@ public class SmtpConnection {
         this.handler = handler;
     }
 
+    SmtpConnection(InputStream is, OutputStream os) {
+        this.in = new BufferedInputStream(is);
+        this.out = InternetPrintWriter.createForEncoding(os, true, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+    }
+
+    public int getMaxDataSize() {
+        return maxDataSize;
+    }
+
+    public void setMaxDataSize(int maxDataSize) {
+        if (maxDataSize < 0) {
+            throw new IllegalArgumentException("maxDataSize must not be negative: " + maxDataSize);
+        }
+        this.maxDataSize = maxDataSize;
+    }
+
     public void send(String line) {
         out.println(line);
     }
 
     public String readLine() throws IOException {
+        return readLine(MAX_LINE_BYTES);
+    }
+
+    String readLine(int maxBytes) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream(256);
+        boolean prevCr = false;
         while (true) {
             int b = in.read();
-            if (b < 0) { // End
-                if (log.isDebugEnabled()) {
-                    log.debug("Unexpected end of stream, read {} bytes: {}", bos.size(), bos);
+            if (b < 0) { // End of stream before CRLF
+                if (log.isDebugEnabled() && (bos.size() > 0 || prevCr)) {
+                    log.debug("Unexpected end of stream before CRLF, read {} bytes", bos.size() + (prevCr ? 1 : 0));
                 }
-                if (bos.size() > 0) {
-                    // Best effort?
-                    return bos.toString(StandardCharsets.UTF_8.name());
-                } else {
-                    return null; // No input received
-                }
+                return null;
             }
-            if (b == '\r') { // CRLF ?
-                b = in.read();
+            if (prevCr) {
                 if (b == '\n') {
                     return bos.toString(StandardCharsets.UTF_8.name());
-                } else {
+                }
+                if (bos.size() < maxBytes) {
                     bos.write('\r');
                 }
+                prevCr = false;
             }
-            bos.write(b);
+            if (b == '\r') {
+                prevCr = true;
+            } else if (bos.size() < maxBytes) {
+                bos.write(b);
+            }
         }
     }
 
-    private static final int CR_LF_DOT = '\r' << 16 | '\n' << 8 | '.';
-    private static final int CR_LF_DOT_CR = '\r' << 24 | '\n' << 16 | '.' << 8 | '\r';
+    /**
+     * Reads the contents of the SMTP {@code DATA} stream until
+     * {@code <CRLF>.<CRLF>} is encountered, performing RFC 5321 §4.5.2 dot-unstuffing.
+     *
+     * @param initialContent initial content prepended before the message data
+     * @return an input stream of the message bytes, or {@code null} on premature EOF
+     * @throws DataSizeLimitExceededException if the message exceeds {@link #getMaxDataSize()}
+     * @throws IOException                    if reading from the underlying stream fails (including timeouts)
+     */
+    public InputStream readData(byte[] initialContent) throws IOException {
+        return readData(initialContent, maxDataSize);
+    }
+
+    InputStream readData(byte[] initialContent, int maxDataBytes) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(1024);
+        int initialLength = 0;
+        if (initialContent != null && initialContent.length > 0) {
+            bos.write(initialContent); // Insert initial prefix content
+            initialLength = initialContent.length;
+        }
+
+        long dataBytes = 0;
+        boolean sizeExceeded = false;
+        DataReadState state = DataReadState.AT_LINE_START;
+
+        while (true) {
+            int b = in.read();
+            if (b < 0) {
+                if (log.isDebugEnabled()) {
+                    log.debug("Unexpected end of stream during DATA after {} bytes", dataBytes);
+                }
+                return null;
+            }
+
+            switch (state) {
+                case AT_LINE_START:
+                    if (b == '.') {
+                        state = DataReadState.AFTER_LEADING_DOT;
+                    } else if (b == '\r') {
+                        state = DataReadState.IN_LINE_CR;
+                    } else {
+                        if (!sizeExceeded && dataBytes < maxDataBytes) {
+                            bos.write(b);
+                        } else {
+                            sizeExceeded = true;
+                        }
+                        dataBytes++;
+                        state = DataReadState.IN_LINE;
+                    }
+                    break;
+
+                case AFTER_LEADING_DOT:
+                    if (b == '\r') {
+                        state = DataReadState.AFTER_LEADING_DOT_CR;
+                    } else {
+                        // RFC 5321 §4.5.2:
+                        // If the first character is a period and there are other characters
+                        // on the line, the first character is deleted.
+                        if (!sizeExceeded && dataBytes < maxDataBytes) {
+                            bos.write(b);
+                        } else {
+                            sizeExceeded = true;
+                        }
+                        dataBytes++;
+                        state = DataReadState.IN_LINE;
+                    }
+                    break;
+
+                case AFTER_LEADING_DOT_CR:
+                    if (b == '\n') { // End of DATA: <CRLF>.<CRLF>
+                        if (sizeExceeded) {
+                            throw new DataSizeLimitExceededException(
+                                "DATA exceeds maximum allowed size of " + maxDataBytes + " bytes");
+                        }
+                        byte[] buf = bos.toByteArray();
+                        int len = buf.length;
+                        // Strip the <CRLF> immediately preceding the terminating "." line,
+                        // without ever truncating initialContent (e.g. on empty DATA ".\r\n").
+                        if (len >= initialLength + 2
+                            && buf[len - 2] == '\r'
+                            && buf[len - 1] == '\n') {
+                            len -= 2;
+                        }
+                        return new ByteArrayInputStream(buf, 0, len);
+                    }
+                    // Not the end-of-data marker: delete leading '.' per RFC 5321 §4.5.2
+                    // and keep the deferred '\r' plus the current byte.
+                    if (!sizeExceeded && dataBytes < maxDataBytes) {
+                        bos.write('\r');
+                    } else {
+                        sizeExceeded = true;
+                    }
+                    dataBytes++;
+                    if (b == '\r') {
+                        state = DataReadState.IN_LINE_CR;
+                    } else {
+                        if (!sizeExceeded && dataBytes < maxDataBytes) {
+                            bos.write(b);
+                        } else {
+                            sizeExceeded = true;
+                        }
+                        dataBytes++;
+                        state = DataReadState.IN_LINE;
+                    }
+                    break;
+
+                case IN_LINE:
+                    if (b == '\r') {
+                        state = DataReadState.IN_LINE_CR;
+                    } else {
+                        if (!sizeExceeded && dataBytes < maxDataBytes) {
+                            bos.write(b);
+                        } else {
+                            sizeExceeded = true;
+                        }
+                        dataBytes++;
+                    }
+                    break;
+
+                case IN_LINE_CR:
+                    if (b == '\n') {
+                        if (!sizeExceeded && dataBytes + 2 <= maxDataBytes) {
+                            bos.write('\r');
+                            bos.write('\n');
+                        } else {
+                            sizeExceeded = true;
+                        }
+                        dataBytes += 2;
+                        state = DataReadState.AT_LINE_START;
+                    } else {
+                        if (!sizeExceeded && dataBytes < maxDataBytes) {
+                            bos.write('\r');
+                        } else {
+                            sizeExceeded = true;
+                        }
+                        dataBytes++;
+                        if (b == '\r') {
+                            state = DataReadState.IN_LINE_CR;
+                        } else {
+                            if (!sizeExceeded && dataBytes < maxDataBytes) {
+                                bos.write(b);
+                            } else {
+                                sizeExceeded = true;
+                            }
+                            dataBytes++;
+                            state = DataReadState.IN_LINE;
+                        }
+                    }
+                    break;
+
+                default:
+                    throw new IllegalStateException("Unexpected DATA read state: " + state);
+            }
+        }
+    }
 
     /**
      * Reads the contents of the stream until
@@ -92,35 +299,14 @@ public class SmtpConnection {
      * @return a limited input stream.
      */
     public InputStream dotLimitedInputStream(byte[] initialContent) {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream(1024);
         try {
-            bos.write(initialContent); // Insert initial prefix content
-
-            int cbuf = '\r' << 8 | '\n'; // Caches current last 4 bytes. Initialize with CRLF as we are at the start of a line.
-            while (true) {
-                int b = in.read();
-                if (b < 0) {
-                    throw new IllegalStateException("Unexpected end of stream, read " + bos.size() + " bytes: " + bos);
-                }
-
-                if (cbuf == CR_LF_DOT_CR && b == '\n') { // CRLF-DOT-CRLF
-                    final byte[] buf = bos.toByteArray();
-                    int maxLen = Math.min(bos.size(), bos.size() - 4 /* CR + LF + DOT + CR */);
-                    return new ByteArrayInputStream(buf, 0, maxLen);
-                } else if ((cbuf & 0xffffff) == CR_LF_DOT && b == '.') { // CR_LF_DOT and DOT => Skip dot once
-                    // https://tools.ietf.org/html/rfc5321#section-4.5.2 :
-                    // When a line of mail text is received by the SMTP server, it checks
-                    // the line.  If the line is composed of a single period, it is
-                    // treated as the end of mail indicator.  If the first character is a
-                    // period and there are other characters on the line, the first
-                    // character is deleted.
-                } else {
-                    bos.write(b);
-                }
-                cbuf = (cbuf << 8) | b;
+            InputStream is = readData(initialContent);
+            if (is == null) {
+                throw new IllegalStateException("Unexpected end of stream during DATA");
             }
+            return is;
         } catch (IOException ex) {
-            throw new IllegalStateException("Can not read line, read " + bos.size() + " bytes: " + bos, ex);
+            throw new IllegalStateException("Can not read DATA stream", ex);
         }
     }
 
