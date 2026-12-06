@@ -109,7 +109,7 @@ public class SMTPCommandTest {
             assertThat(smtpTransport.isConnected()).isTrue();
 
             // Should fail, as user does not exist
-            smtpTransport.issueCommand("AUTH LOGIN ", 334);
+            smtpTransport.issueCommand("AUTH LOGIN", 334);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 VXNlcm5hbWU6" /* Username: */);
             smtpTransport.issueCommand(Base64.getEncoder().encodeToString("test".getBytes(StandardCharsets.US_ASCII)), -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 UGFzc3dvcmQ6" /* Password: */);
@@ -118,7 +118,7 @@ public class SMTPCommandTest {
 
             // Try again but create user
             greenMail.getUserManager().createUser("test@localhost", "test", "testpass");
-            smtpTransport.issueCommand("AUTH LOGIN ", 334);
+            smtpTransport.issueCommand("AUTH LOGIN", 334);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 VXNlcm5hbWU6" /* Username: */);
             smtpTransport.issueCommand(Base64.getEncoder().encodeToString("test".getBytes(StandardCharsets.US_ASCII)), -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 UGFzc3dvcmQ6" /* Password: */);
@@ -1390,20 +1390,28 @@ public class SMTPCommandTest {
             sendLine(out, "EHLO client.example");
             readMultiLineResponse(in);
 
-            // Missing mechanism
+            // Missing mechanism -> 501 (RFC 4954 §4)
             sendLine(out, "AUTH");
             String missingMechReply = in.readLine();
-            assertThat(missingMechReply).startsWith(AuthCommand.SMTP_SYNTAX_ERROR);
+            assertThat(missingMechReply).startsWith(AuthCommand.AUTH_SYNTAX_ERROR);
             sendLine(out, "NOOP");
             assertThat(in.readLine()).isEqualTo("250 Is that all?");
 
-            // Unsupported mechanism carrying bare LF/CR must not forge a second SMTP reply line
+            // Unsupported mechanism carrying bare LF/CR -> 504 (RFC 4954 §4) without forging a second line
             sendLine(out, "AUTH UNKNOWN\n235 2.7.0 Forged");
             String unsupportedMechReply = in.readLine();
             assertThat(unsupportedMechReply)
-                .startsWith(AuthCommand.SMTP_SYNTAX_ERROR)
+                .startsWith(AuthCommand.AUTH_UNRECOGNIZED_MECHANISM)
                 .doesNotContain("UNKNOWN")
                 .doesNotContain("Forged");
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // AUTH PLAIN with trailing extra tokens -> 501 (must not silently ignore trailing args)
+            String goodPlain = Base64.getEncoder().encodeToString(
+                "\u0000user\u0000pass".getBytes(StandardCharsets.UTF_8));
+            sendLine(out, "AUTH PLAIN " + goodPlain + " extra");
+            assertThat(in.readLine()).startsWith(AuthCommand.AUTH_SYNTAX_ERROR);
             sendLine(out, "NOOP");
             assertThat(in.readLine()).isEqualTo("250 Is that all?");
 
@@ -1411,7 +1419,7 @@ public class SMTPCommandTest {
             sendLine(out, "AUTH LOGIN secretUser secretPass\n235 2.7.0 Forged");
             String loginReply = in.readLine();
             assertThat(loginReply)
-                .startsWith(AuthCommand.SMTP_SYNTAX_ERROR)
+                .startsWith(AuthCommand.AUTH_SYNTAX_ERROR)
                 .doesNotContain("secretUser")
                 .doesNotContain("secretPass")
                 .doesNotContain("Forged");
@@ -1422,11 +1430,213 @@ public class SMTPCommandTest {
             sendLine(out, "AUTH XOAUTH2 secretBearerToken extra\n235 2.7.0 Forged");
             String xoauthReply = in.readLine();
             assertThat(xoauthReply)
-                .startsWith(AuthCommand.SMTP_SYNTAX_ERROR)
+                .startsWith(AuthCommand.AUTH_SYNTAX_ERROR)
                 .doesNotContain("secretBearerToken")
                 .doesNotContain("Forged");
             sendLine(out, "NOOP");
             assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
+    @Test
+    public void authLoginSupportsInitialResponseAndXoauth2SupportsContinuation() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+
+        String userB64 = Base64.getEncoder().encodeToString("authlogin".getBytes(StandardCharsets.UTF_8));
+        String passB64 = Base64.getEncoder().encodeToString("authpass".getBytes(StandardCharsets.UTF_8));
+        String xoauthB64 = Base64.getEncoder().encodeToString(
+            "user=authlogin\u0001auth=Bearer authpass\u0001\u0001".getBytes(StandardCharsets.UTF_8));
+
+        // AUTH LOGIN with initial-response carrying base64 username (RFC 4954 §4)
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Cancel at password prompt after initial-response
+            sendLine(out, "AUTH LOGIN " + userB64);
+            assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+            sendLine(out, "*");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CANCELED);
+
+            // Succeed with initial-response
+            sendLine(out, "AUTH LOGIN " + userB64);
+            assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+            sendLine(out, passB64);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        // AUTH XOAUTH2 without initial-response (continuation via 334)
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Cancel continuation with "*"
+            sendLine(out, "AUTH XOAUTH2");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
+            sendLine(out, "*");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CANCELED);
+
+            // Succeed via continuation
+            sendLine(out, "AUTH XOAUTH2");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
+            sendLine(out, xoauthB64);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
+    @Test
+    public void authContinuationEnforcesLineLengthLimit() throws Exception {
+        String oversized = "A".repeat(SmtpHandler.LINE_LENGHT_LIMIT + 100);
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Oversized AUTH PLAIN continuation
+            sendLine(out, "AUTH PLAIN");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
+            sendLine(out, oversized);
+            assertThat(in.readLine()).startsWith("500 Command too long.");
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // Oversized AUTH XOAUTH2 continuation
+            sendLine(out, "AUTH XOAUTH2");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
+            sendLine(out, oversized);
+            assertThat(in.readLine()).startsWith("500 Command too long.");
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
+    @Test
+    public void authPlainValidatesAuthzidAndSupportsEmptyPassword() throws Exception {
+        greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
+        greenMail.getUserManager().createUser("nopass@localhost", "nopass", "");
+
+        String mismatchedAuthzid = Base64.getEncoder().encodeToString(
+            "someoneelse@localhost\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+        String emailAuthzid = Base64.getEncoder().encodeToString(
+            "authuser@localhost\u0000authlogin\u0000authpass".getBytes(StandardCharsets.UTF_8));
+        String emptyPass = Base64.getEncoder().encodeToString(
+            "\u0000nopass\u0000".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Impersonating another user via authzid must fail with 535 (RFC 4616 §2)
+            sendLine(out, "AUTH PLAIN " + mismatchedAuthzid);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // Matching authzid (user's email for their login) succeeds
+            sendLine(out, "AUTH PLAIN " + emailAuthzid);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        // Empty password in AUTH PLAIN succeeds for user with empty password
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            sendLine(out, "AUTH PLAIN " + emptyPass);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
+    @Test
+    public void authRejectsTrailingSpacesAndInvalidLoginCredentials() throws Exception {
+        greenMail.getUserManager().setAuthRequired(false);
+
+        String goodPlain = Base64.getEncoder().encodeToString(
+            "\u0000user\u0000pass".getBytes(StandardCharsets.UTF_8));
+        String userB64 = Base64.getEncoder().encodeToString("user".getBytes(StandardCharsets.UTF_8));
+        String passB64 = Base64.getEncoder().encodeToString("pass".getBytes(StandardCharsets.UTF_8));
+        String crlfUserB64 = Base64.getEncoder().encodeToString("bad\r\nuser".getBytes(StandardCharsets.UTF_8));
+        String crlfPassB64 = Base64.getEncoder().encodeToString("bad\npass".getBytes(StandardCharsets.UTF_8));
+        String xoauthB64 = Base64.getEncoder().encodeToString(
+            "user=user\u0001auth=Bearer tok\u0001\u0001".getBytes(StandardCharsets.UTF_8));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Trailing spaces after mechanism or initial-response must be rejected with 501 (RFC 4954 §4)
+            for (String trailingSpaceCmd : new String[]{
+                "AUTH ",
+                "AUTH PLAIN ",
+                "AUTH LOGIN ",
+                "AUTH XOAUTH2 ",
+                "AUTH PLAIN " + goodPlain + " ",
+                "AUTH LOGIN " + userB64 + " ",
+                "AUTH XOAUTH2 " + xoauthB64 + " "
+            }) {
+                sendLine(out, trailingSpaceCmd);
+                assertThat(in.readLine()).startsWith(AuthCommand.AUTH_SYNTAX_ERROR);
+            }
+
+            // AUTH LOGIN with empty username ("=" initial-response) must fail even with authRequired=false
+            sendLine(out, "AUTH LOGIN =");
+            assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+            sendLine(out, passB64);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // AUTH LOGIN with CR/LF in decoded username or password must fail with 535
+            sendLine(out, "AUTH LOGIN " + crlfUserB64);
+            assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+            sendLine(out, passB64);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            sendLine(out, "AUTH LOGIN " + userB64);
+            assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+            sendLine(out, crlfPassB64);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // None of the rejected attempts should have auto-created a user
+            assertThat(greenMail.getUserManager().listUser()).isEmpty();
 
             sendLine(out, "QUIT");
             assertThat(in.readLine()).startsWith("221 ");

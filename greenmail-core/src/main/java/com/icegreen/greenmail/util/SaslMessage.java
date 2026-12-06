@@ -43,6 +43,9 @@ public class SaslMessage {
      * @param message the SASL message
      */
     public static SaslMessage parse(String message) {
+        if (message == null) {
+            throw new IllegalArgumentException("Invalid SASL message: message must not be null");
+        }
         // The decoded authzid/authcid/passwd are echoed back verbatim in line-oriented
         // POP3/SMTP error responses (e.g. the POP3 "-ERR Authentication failed: User <...>"
         // line), so a field carrying CR or LF would forge additional response lines. The
@@ -51,10 +54,10 @@ public class SaslMessage {
         if (containsLineBreak(message)) {
             throw new IllegalArgumentException("Invalid SASL message: CR and LF are not allowed");
         }
-        String[] parts = message.split("\u0000");
-        if (parts.length != 3) {
+        String[] parts = message.split("\u0000", -1);
+        if (parts.length != 3 || parts[1].isEmpty()) {
             throw new IllegalArgumentException(
-                    "Expected authorization-id\\0authentication-id\\0passwd but got only " + parts.length + " parts : " + message);
+                    "Expected authorization-id\\0authentication-id\\0passwd with non-empty authentication-id");
         }
         return new SaslMessage(parts[0], parts[1], parts[2]);
     }

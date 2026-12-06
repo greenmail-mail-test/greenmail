@@ -7,12 +7,14 @@
 package com.icegreen.greenmail.smtp.commands;
 
 import com.icegreen.greenmail.smtp.SmtpConnection;
+import com.icegreen.greenmail.smtp.SmtpHandler;
 import com.icegreen.greenmail.smtp.SmtpManager;
 import com.icegreen.greenmail.smtp.SmtpState;
 import com.icegreen.greenmail.smtp.auth.AuthenticationState;
 import com.icegreen.greenmail.smtp.auth.LoginAuthenticationState;
 import com.icegreen.greenmail.smtp.auth.PlainAuthenticationState;
 import com.icegreen.greenmail.smtp.auth.XOAuth2AuthenticationState;
+import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.EncodingUtil;
 import com.icegreen.greenmail.util.SaslMessage;
@@ -25,13 +27,12 @@ import java.util.Arrays;
  * AUTH command.
  * <p>
  * <pre>
- * Supported: PLAIN, LOGIN
+ * Supported: PLAIN, LOGIN, XOAUTH2
  * AUTH mechanism [initial-response]
- * or
- * AUTH LOGIN [initial-response]
  * </pre>
  * <a href="https://tools.ietf.org/html/rfc4954">RFC4954</a>
  * <a href="https://tools.ietf.org/html/rfc2554">RFC2554</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc7628">RFC7628</a>
  * <a href="http://www.iana.org/assignments/sasl-mechanisms/sasl-mechanisms.xhtml">SASL mechanisms</a>
  * <a href="https://datatracker.ietf.org/doc/draft-murchison-sasl-login/">SASL LOGIN</a>
  */
@@ -40,6 +41,12 @@ public class AuthCommand extends SmtpCommand {
     public static final String AUTH_CREDENTIALS_INVALID = "535 5.7.8  Authentication credentials invalid";
     public static final String AUTH_ALREADY_AUTHENTICATED = "503 already authenticated";
     public static final String AUTH_CANCELED = "501 Authentication cancelled";
+    public static final String AUTH_SYNTAX_ERROR = "501 5.5.2 Syntax error in parameters or arguments";
+    public static final String AUTH_UNRECOGNIZED_MECHANISM = "504 5.5.4 Unrecognized authentication type";
+    /**
+     * @deprecated Use {@link #AUTH_SYNTAX_ERROR} or {@link #AUTH_UNRECOGNIZED_MECHANISM}.
+     */
+    @Deprecated
     public static final String SMTP_SYNTAX_ERROR = "500 syntax error";
     public static final String SMTP_SERVER_CONTINUATION = "334 "; /* with space !!! */
 
@@ -75,10 +82,10 @@ public class AuthCommand extends SmtpCommand {
         }
 
         //  AUTH mechanism [initial-response]
-        final String[] commandParts = commandLine.split(" ");
+        final String[] commandParts = commandLine.split(" ", -1);
 
-        if (commandParts.length < 2) {
-            conn.send(SMTP_SYNTAX_ERROR + " : expected auth mechanism");
+        if (commandParts.length < 2 || commandParts[1].isEmpty()) {
+            conn.send(AUTH_SYNTAX_ERROR);
             return;
         }
 
@@ -91,12 +98,17 @@ public class AuthCommand extends SmtpCommand {
         } else if (AuthMechanism.XOAUTH2.name().equalsIgnoreCase(authMechanismValue)) {
             authXOAuth2(conn, state, manager, commandParts);
         } else {
-            conn.send(SMTP_SYNTAX_ERROR + " : Unsupported auth mechanism. Only auth mechanisms " +
+            conn.send(AUTH_UNRECOGNIZED_MECHANISM + ". Only auth mechanisms " +
                 Arrays.toString(AuthMechanism.values()) + " supported.");
         }
     }
 
     private void authPlain(SmtpConnection conn, SmtpState state, SmtpManager manager, String[] commandParts) throws IOException {
+        if (hasInvalidParameterShape(commandParts)) {
+            conn.send(AUTH_SYNTAX_ERROR);
+            return;
+        }
+
         // Continuation?
         String initialResponse;
         if (commandParts.length == 2) {
@@ -106,7 +118,7 @@ public class AuthCommand extends SmtpCommand {
                 return;
             }
         } else {
-            initialResponse = commandParts[2];
+            initialResponse = "=".equals(commandParts[2]) ? "" : commandParts[2];
         }
 
         // decodeBase64 and SaslMessage.parse reject malformed input (invalid base64,
@@ -135,80 +147,117 @@ public class AuthCommand extends SmtpCommand {
     private void authLogin(SmtpConnection conn, SmtpState state, SmtpManager manager,
             String[] commandParts) throws IOException {
         // https://www.samlogic.net/articles/smtp-commands-reference-auth.htm
-        if (commandParts.length != 2) {
-            conn.send(SMTP_SYNTAX_ERROR + " : Unexpected parameters for AUTH LOGIN");
-        } else {
+        // RFC 4954 §4: AUTH LOGIN supports an optional initial-response carrying the base64 username.
+        if (hasInvalidParameterShape(commandParts)) {
+            conn.send(AUTH_SYNTAX_ERROR);
+            return;
+        }
+
+        String username;
+        if (commandParts.length == 2) {
             conn.send(SMTP_SERVER_CONTINUATION + "VXNlcm5hbWU6"); // "Username:"
-            String username = readContinuationResponse(conn);
+            username = readContinuationResponse(conn);
             if (username == null) {
                 return;
             }
-            conn.send(SMTP_SERVER_CONTINUATION + "UGFzc3dvcmQ6"); // "Password:"
-            String pwd = readContinuationResponse(conn);
-            if (pwd == null) {
+        } else {
+            username = "=".equals(commandParts[2]) ? "" : commandParts[2];
+        }
+
+        conn.send(SMTP_SERVER_CONTINUATION + "UGFzc3dvcmQ6"); // "Password:"
+        String pwd = readContinuationResponse(conn);
+        if (pwd == null) {
+            return;
+        }
+        try {
+            String plainUsername = EncodingUtil.decodeBase64(username);
+            String plainPwd = EncodingUtil.decodeBase64(pwd);
+            if (plainUsername.isEmpty() || containsLineBreak(plainUsername) || containsLineBreak(plainPwd)) {
+                conn.send(AUTH_CREDENTIALS_INVALID);
                 return;
             }
-            try {
-                String plainUsername = EncodingUtil.decodeBase64(username);
-                String plainPwd = EncodingUtil.decodeBase64(pwd);
-                if (manager.getUserManager().test(plainUsername, plainPwd)) {
-                    AuthenticationState authenticationContext = new LoginAuthenticationState(plainUsername, plainPwd);
-                    state.setAuthenticationState(authenticationContext);
-                    conn.send(AUTH_SUCCEDED);
-                } else {
-                    conn.send(AUTH_CREDENTIALS_INVALID);
-                }
-            } catch (IllegalArgumentException ex) {
-                // Not valid base64: fail the attempt with 535 instead of closing the connection.
-                if(log.isDebugEnabled()) {
-                    log.debug("Expected base64 encoded user name and password for AUTH LOGIN", ex);
-                }
-                log.warn("Invalid AUTH LOGIN authentication response. Enable debug logging for details.");
+            if (manager.getUserManager().test(plainUsername, plainPwd)) {
+                AuthenticationState authenticationContext = new LoginAuthenticationState(plainUsername, plainPwd);
+                state.setAuthenticationState(authenticationContext);
+                conn.send(AUTH_SUCCEDED);
+            } else {
                 conn.send(AUTH_CREDENTIALS_INVALID);
             }
+        } catch (IllegalArgumentException ex) {
+            // Not valid base64: fail the attempt with 535 instead of closing the connection.
+            if(log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded user name and password for AUTH LOGIN", ex);
+            }
+            log.warn("Invalid AUTH LOGIN authentication response. Enable debug logging for details.");
+            conn.send(AUTH_CREDENTIALS_INVALID);
         }
     }
 
-    private void authXOAuth2(SmtpConnection conn, SmtpState state, SmtpManager manager, String[] commandParts) {
-        if (commandParts.length != 3) {
-            conn.send(SMTP_SYNTAX_ERROR + " : Expected initial response for AUTH XOAUTH2");
-        } else {
-            try {
-                XOAuth2AuthenticationState authenticationContext = new XOAuth2AuthenticationState(
-                    SaslXoauth2Message.parseBase64Encoded(commandParts[2]));
+    private void authXOAuth2(SmtpConnection conn, SmtpState state, SmtpManager manager,
+            String[] commandParts) throws IOException {
+        if (hasInvalidParameterShape(commandParts)) {
+            conn.send(AUTH_SYNTAX_ERROR);
+            return;
+        }
 
-                if (manager.getUserManager().test(authenticationContext.getUsername(),
-                    authenticationContext.getAccessToken())) {
-                    state.setAuthenticationState(authenticationContext);
-                    conn.send(AUTH_SUCCEDED);
-                } else {
-                    conn.send(AUTH_CREDENTIALS_INVALID);
-                }
-            } catch (IllegalArgumentException ex) {
-                // Not valid base64 or malformed XOAUTH2 message: fail the attempt with
-                // 535 instead of closing the connection.
-                if(log.isDebugEnabled()) {
-                    log.debug("Expected base64 encoded XOAUTH2 message", ex);
-                }
-                log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
+        String initialResponse;
+        if (commandParts.length == 2) {
+            conn.send(SMTP_SERVER_CONTINUATION);
+            initialResponse = readContinuationResponse(conn);
+            if (initialResponse == null) {
+                return;
+            }
+        } else {
+            initialResponse = "=".equals(commandParts[2]) ? "" : commandParts[2];
+        }
+
+        try {
+            XOAuth2AuthenticationState authenticationContext = new XOAuth2AuthenticationState(
+                SaslXoauth2Message.parseBase64Encoded(initialResponse));
+
+            if (manager.getUserManager().test(authenticationContext.getUsername(),
+                authenticationContext.getAccessToken())) {
+                state.setAuthenticationState(authenticationContext);
+                conn.send(AUTH_SUCCEDED);
+            } else {
                 conn.send(AUTH_CREDENTIALS_INVALID);
             }
+        } catch (IllegalArgumentException ex) {
+            // Not valid base64 or malformed XOAUTH2 message: fail the attempt with
+            // 535 instead of closing the connection.
+            if(log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded XOAUTH2 message", ex);
+            }
+            log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
+            conn.send(AUTH_CREDENTIALS_INVALID);
         }
+    }
+
+    private static boolean hasInvalidParameterShape(String[] commandParts) {
+        return commandParts.length > 3 || (commandParts.length == 3 && commandParts[2].isEmpty());
+    }
+
+    private static boolean containsLineBreak(String value) {
+        return value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0;
     }
 
     /**
      * Reads a client continuation response line during a SASL exchange.
-     * Closes the connection on EOF and replies {@code 501} if the client cancels
-     * the exchange with {@code "*"} (RFC 4954 §4).
+     * Closes the connection on EOF, rejects lines exceeding {@link SmtpHandler#LINE_LENGHT_LIMIT},
+     * and replies {@code 501} if the client cancels the exchange with {@code "*"} (RFC 4954 §4).
      *
      * @param conn the SMTP connection
-     * @return the response line, or {@code null} if the exchange terminated (EOF or cancel)
+     * @return the response line, or {@code null} if the exchange terminated (EOF, oversize, or cancel)
      * @throws IOException if reading fails
      */
     private String readContinuationResponse(SmtpConnection conn) throws IOException {
         String response = conn.readLine();
         if (response == null) {
             conn.quit();
+            return null;
+        }
+        if (response.length() > SmtpHandler.LINE_LENGHT_LIMIT) {
+            conn.send("500 Command too long.  " + SmtpHandler.LINE_LENGHT_LIMIT + " character maximum.");
             return null;
         }
         if ("*".equals(response)) {
@@ -219,7 +268,19 @@ public class AuthCommand extends SmtpCommand {
     }
 
     private boolean authenticate(UserManager userManager, SaslMessage saslMessage) {
-        return userManager.test(saslMessage.getAuthcid(), saslMessage.getPasswd());
+        if (!userManager.test(saslMessage.getAuthcid(), saslMessage.getPasswd())) {
+            return false;
+        }
+        String authzid = saslMessage.getAuthzid();
+        if (authzid == null || authzid.isEmpty() || !userManager.isAuthRequired()) {
+            return true;
+        }
+        if (authzid.equalsIgnoreCase(saslMessage.getAuthcid())) {
+            return true;
+        }
+        GreenMailUser user = userManager.getUser(saslMessage.getAuthcid());
+        return user != null
+            && (authzid.equalsIgnoreCase(user.getLogin()) || authzid.equalsIgnoreCase(user.getEmail()));
     }
 
     private SaslMessage parseInitialResponse(String initialResponse) {
