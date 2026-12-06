@@ -349,4 +349,79 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void authSupportsCancelEqualsInitialResponseAndTrailingSpaceValidation() throws Exception {
+        greenMail.getUserManager().createUser("test@localhost", "test", "testpass");
+        String validPlain = base64("\u0000test\u0000testpass");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // Missing mechanism must not echo client input
+            printStream.print("AUTH" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: AUTH mechanism [initial-response]");
+
+            // Trailing spaces must be rejected
+            printStream.print("AUTH PLAIN " + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Invalid syntax");
+            printStream.print("AUTH PLAIN " + validPlain + " " + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Invalid syntax");
+
+            // Cancel AUTH PLAIN continuation with "*" (RFC 5034 §4)
+            printStream.print("AUTH PLAIN" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.CONTINUATION);
+            printStream.print("*" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication cancelled");
+
+            // Cancel AUTH XOAUTH2 continuation with "*" (RFC 5034 §4)
+            printStream.print("AUTH XOAUTH2" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.CONTINUATION);
+            printStream.print("*" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication cancelled");
+
+            // "=" is a zero-length initial response (RFC 5034 §4), NOT a continuation prompt
+            printStream.print("AUTH PLAIN =" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+            printStream.print("AUTH XOAUTH2 =" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+
+            // Session remains synchronized and valid auth succeeds
+            printStream.print("AUTH PLAIN " + validPlain + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
+    @Test
+    public void authPlainValidatesAuthzid() throws Exception {
+        greenMail.getUserManager().createUser("test@localhost", "test", "testpass");
+        String mismatchedAuthzid = base64("other@localhost\u0000test\u0000testpass");
+        String emailAuthzid = base64("test@localhost\u0000test\u0000testpass");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // Mismatched authzid must be rejected without authenticating
+            printStream.print("AUTH PLAIN " + mismatchedAuthzid + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+
+            // Matching email authzid succeeds
+            printStream.print("AUTH PLAIN " + emailAuthzid + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
+    @Test
+    public void authContinuationHandlesClientEofCleanly() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream printStream = new PrintStream(socket.getOutputStream());
+             BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH PLAIN" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.CONTINUATION);
+            // Close without sending continuation line (EOF)
+            socket.shutdownOutput();
+            assertThat(reader.readLine()).isNull();
+        }
+    }
+
 }

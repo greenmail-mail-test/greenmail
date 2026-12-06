@@ -46,6 +46,10 @@ public class Pop3State {
         return inbox != null;
     }
 
+    public boolean isAuthRequired() {
+        return manager.isAuthRequired();
+    }
+
     public void authenticate(String pass)
             throws UserException, FolderException {
         if (user == null)
