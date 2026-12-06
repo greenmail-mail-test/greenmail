@@ -78,21 +78,21 @@ public class AuthCommand extends SmtpCommand {
         final String[] commandParts = commandLine.split(" ");
 
         if (commandParts.length < 2) {
-            conn.send(SMTP_SYNTAX_ERROR + " : expected mechanism but received <" + commandLine + ">");
+            conn.send(SMTP_SYNTAX_ERROR + " : expected auth mechanism");
             return;
         }
 
         // Check auth mechanism
         final String authMechanismValue = commandParts[1];
         if (AuthMechanism.LOGIN.name().equalsIgnoreCase(authMechanismValue)) {
-            authLogin(conn, state, manager, commandLine, commandParts, authMechanismValue);
+            authLogin(conn, state, manager, commandParts);
         } else if (AuthMechanism.PLAIN.name().equalsIgnoreCase(authMechanismValue)) {
             authPlain(conn, state, manager, commandParts);
         } else if (AuthMechanism.XOAUTH2.name().equalsIgnoreCase(authMechanismValue)) {
-          authXOAuth2(conn, state, manager, commandParts);
+            authXOAuth2(conn, state, manager, commandParts);
         } else {
-            conn.send(SMTP_SYNTAX_ERROR + " : Unsupported auth mechanism " + authMechanismValue +
-                ". Only auth mechanism <" + Arrays.toString(AuthMechanism.values()) + "> supported.");
+            conn.send(SMTP_SYNTAX_ERROR + " : Unsupported auth mechanism. Only auth mechanisms " +
+                Arrays.toString(AuthMechanism.values()) + " supported.");
         }
     }
 
@@ -132,12 +132,11 @@ public class AuthCommand extends SmtpCommand {
         }
     }
 
-    private void authLogin(SmtpConnection conn, SmtpState state, SmtpManager manager, String commandLine,
-            String[] commandParts, String authMechanismValue) throws IOException {
+    private void authLogin(SmtpConnection conn, SmtpState state, SmtpManager manager,
+            String[] commandParts) throws IOException {
         // https://www.samlogic.net/articles/smtp-commands-reference-auth.htm
         if (commandParts.length != 2) {
-            conn.send(SMTP_SYNTAX_ERROR + " : Unsupported auth mechanism " + authMechanismValue +
-                " with unexpected values. Line is: <" + commandLine + ">");
+            conn.send(SMTP_SYNTAX_ERROR + " : Unexpected parameters for AUTH LOGIN");
         } else {
             conn.send(SMTP_SERVER_CONTINUATION + "VXNlcm5hbWU6"); // "Username:"
             String username = readContinuationResponse(conn);
@@ -172,8 +171,7 @@ public class AuthCommand extends SmtpCommand {
 
     private void authXOAuth2(SmtpConnection conn, SmtpState state, SmtpManager manager, String[] commandParts) {
         if (commandParts.length != 3) {
-            conn.send(SMTP_SYNTAX_ERROR +
-                " : Unsupported auth mechanism with unexpected values. Line is: <" + Arrays.toString(commandParts) + ">");
+            conn.send(SMTP_SYNTAX_ERROR + " : Expected initial response for AUTH XOAUTH2");
         } else {
             try {
                 XOAuth2AuthenticationState authenticationContext = new XOAuth2AuthenticationState(
