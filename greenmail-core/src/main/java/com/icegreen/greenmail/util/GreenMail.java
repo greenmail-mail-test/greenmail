@@ -14,6 +14,7 @@ import com.icegreen.greenmail.imap.ImapServer;
 import com.icegreen.greenmail.pop3.Pop3Server;
 import com.icegreen.greenmail.server.AbstractServer;
 import com.icegreen.greenmail.server.BuildInfo;
+import com.icegreen.greenmail.smtp.SmtpManager;
 import com.icegreen.greenmail.smtp.SmtpServer;
 import com.icegreen.greenmail.store.*;
 import com.icegreen.greenmail.user.GreenMailUser;
@@ -255,20 +256,25 @@ public class GreenMail extends ConfiguredGreenMail {
     //~ Convenience Methods, often needed while testing ---------------------------------------------------------------
     @Override
     public boolean waitForIncomingEmail(long timeout, int emailCount) {
-        final CountDownLatch waitObject = getManagers().getSmtpManager().createAndAddNewWaitObject(emailCount);
-        final long endTime = System.currentTimeMillis() + timeout;
-        while (waitObject.getCount() > 0) {
-            final long waitTime = endTime - System.currentTimeMillis();
-            if (waitTime < 0L) {
-                return waitObject.getCount() == 0;
+        final SmtpManager smtpManager = getManagers().getSmtpManager();
+        final CountDownLatch waitObject = smtpManager.createAndAddNewWaitObject(emailCount);
+        try {
+            final long endTime = System.currentTimeMillis() + timeout;
+            while (waitObject.getCount() > 0) {
+                final long waitTime = endTime - System.currentTimeMillis();
+                if (waitTime < 0L) {
+                    return waitObject.getCount() == 0;
+                }
+                try {
+                    waitObject.await(waitTime, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    // Continue loop, in case of pre-mature interruption
+                }
             }
-            try {
-                waitObject.await(waitTime, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                // Continue loop, in case of pre-mature interruption
-            }
+            return waitObject.getCount() == 0;
+        } finally {
+            smtpManager.removeWaitObject(waitObject);
         }
-        return waitObject.getCount() == 0;
     }
 
     @Override
