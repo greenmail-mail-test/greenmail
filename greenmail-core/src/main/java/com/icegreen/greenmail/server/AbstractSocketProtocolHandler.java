@@ -20,7 +20,7 @@ public abstract class AbstractSocketProtocolHandler implements ProtocolHandler {
      * The TCP/IP socket over which the protocol interaction
      * is occurring
      */
-    protected Socket socket;
+    protected volatile Socket socket;
     protected volatile boolean quitting = false; // Signal that shutdown is initiated
     protected final Object closeMonitor = new Object();
 
@@ -57,16 +57,21 @@ public abstract class AbstractSocketProtocolHandler implements ProtocolHandler {
      * @throws IOException if the upgrade fails.
      */
     public Socket upgradeToSsl() throws IOException {
-        DummySSLSocketFactory factory = DummySSLSocketFactory.getDefault();
-        SSLSocket sslSocket = (SSLSocket) factory.createSocket(
-            socket,
-            socket.getInetAddress().getHostAddress(),
-            socket.getPort(),
-            true
-        );
-        sslSocket.setUseClientMode(false);
-        socket = sslSocket;
-        return socket;
+        synchronized (closeMonitor) {
+            if (isQuitting() || socket.isClosed()) {
+                throw new SocketException("Socket is closed");
+            }
+            DummySSLSocketFactory factory = DummySSLSocketFactory.getDefault();
+            SSLSocket sslSocket = (SSLSocket) factory.createSocket(
+                socket,
+                socket.getInetAddress().getHostAddress(),
+                socket.getPort(),
+                true
+            );
+            sslSocket.setUseClientMode(false);
+            socket = sslSocket;
+            return sslSocket;
+        }
     }
 
     /**
@@ -94,21 +99,23 @@ public abstract class AbstractSocketProtocolHandler implements ProtocolHandler {
     public void close() {
         setQuitting(true);
 
-        if (log.isTraceEnabled()) {
-            log.trace("Closing handler connection {}:{}",
-                socket.getInetAddress() ,socket.getPort());
-        }
-
-        // Use monitor to avoid race between external close and handler thread run()
+        // Use monitor to avoid race between external close, STARTTLS upgrade, and handler thread run()
         synchronized (closeMonitor) {
-            // Close and clear streams, sockets etc.
-            if (!socket.isClosed()) {
-                try {
-                    // Terminates thread blocking on socket read
-                    // and automatically closed depending streams
-                    socket.close();
-                } catch (IOException e) {
-                    log.warn("Can not close socket", e);
+            final Socket currentSocket = socket;
+            if (currentSocket != null) {
+                if (log.isTraceEnabled()) {
+                    log.trace("Closing handler connection {}:{}",
+                        currentSocket.getInetAddress(), currentSocket.getPort());
+                }
+                // Close and clear streams, sockets etc.
+                if (!currentSocket.isClosed()) {
+                    try {
+                        // Terminates thread blocking on socket read
+                        // and automatically closed depending streams
+                        currentSocket.close();
+                    } catch (IOException e) {
+                        log.warn("Can not close socket", e);
+                    }
                 }
             }
         }
