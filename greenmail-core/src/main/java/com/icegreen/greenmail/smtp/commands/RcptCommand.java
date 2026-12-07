@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
  */
 public class RcptCommand
         extends SmtpCommand {
-    static Pattern param = Pattern.compile("RCPT TO:\\s?<([^>]*)>.*",
+    static final Pattern param = Pattern.compile("RCPT TO:\\s?<([^>]+)>.*",
             Pattern.CASE_INSENSITIVE);
 
     @Override
@@ -50,6 +50,10 @@ public class RcptCommand
 
         if (m.matches()) {
             String to = m.group(1);
+            if (to.trim().isEmpty()) {
+                conn.send("501 Required syntax: 'RCPT TO:<email@host>'");
+                return;
+            }
 
             MailAddress toAddr = new MailAddress(to);
 
