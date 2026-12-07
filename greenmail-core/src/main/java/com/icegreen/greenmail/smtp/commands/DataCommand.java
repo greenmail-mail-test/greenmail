@@ -16,6 +16,9 @@ import jakarta.mail.internet.MimeMessage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 
 /**
  * DATA command.
@@ -24,6 +27,9 @@ import java.nio.charset.StandardCharsets;
  * https://tools.ietf.org/html/rfc2821.html#section-4.1.1.4</a>.
  */
 public class DataCommand extends SmtpCommand {
+    private static final DateTimeFormatter RFC_5322_DATE_TIME =
+        DateTimeFormatter.ofPattern("EEE, d MMM yyyy HH:mm:ss Z", Locale.US);
+
     @Override
     public String checkState(SmtpState state) {
         if (!state.isMailTransactionActive()) {
@@ -65,9 +71,10 @@ public class DataCommand extends SmtpCommand {
             String heloName = stripLineBreaks(state.getHeloName());
             String initialContent = "Return-Path: <" + returnPath +
                 ">\r\n" + "Received: from " +
-                conn.getClientAddress() + " (HELO " +
-                heloName + "); " +
-                new java.util.Date() + "\r\n";
+                conn.getClientAddressLiteral() + " (HELO " +
+                heloName + ") by " +
+                conn.getServerGreetingsName() + "; " +
+                RFC_5322_DATE_TIME.format(ZonedDateTime.now()) + "\r\n";
 
             try (final InputStream messageIs = conn.readData(initialContent.getBytes(StandardCharsets.UTF_8))) {
                 if (messageIs == null) {

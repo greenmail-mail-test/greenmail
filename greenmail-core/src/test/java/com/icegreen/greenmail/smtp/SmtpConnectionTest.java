@@ -9,6 +9,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -221,6 +223,30 @@ public class SmtpConnectionTest {
 
         assertThat(closed.get()).isTrue();
         assertThat(handler.isQuitting()).isTrue();
+    }
+
+    @Test
+    public void formatAddressLiteralHandlesIpv4Ipv6ScopeAndNull() throws Exception {
+        InetAddress ipv4 = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
+        assertThat(SmtpConnection.formatAddressLiteral(ipv4)).isEqualTo("[127.0.0.1]");
+
+        byte[] ipv6Loopback = new byte[16];
+        ipv6Loopback[15] = 1;
+        InetAddress ipv6 = InetAddress.getByAddress(ipv6Loopback);
+        assertThat(SmtpConnection.formatAddressLiteral(ipv6)).isEqualTo("[IPv6:0:0:0:0:0:0:0:1]");
+
+        byte[] ipv6LinkLocal = new byte[16];
+        ipv6LinkLocal[0] = (byte) 0xfe;
+        ipv6LinkLocal[1] = (byte) 0x80;
+        ipv6LinkLocal[15] = 1;
+        Inet6Address scopedIpv6 = Inet6Address.getByAddress(null, ipv6LinkLocal, 4);
+        assertThat(SmtpConnection.formatAddressLiteral(scopedIpv6)).isEqualTo("[IPv6:fe80:0:0:0:0:0:0:1]");
+
+        assertThat(SmtpConnection.formatAddressLiteral(null)).isEqualTo("localhost");
+
+        SmtpConnection noSocketConn = connectionFor("");
+        assertThat(noSocketConn.getServerGreetingsName()).isEqualTo("localhost");
+        assertThat(noSocketConn.getClientAddressLiteral()).isEqualTo("localhost");
     }
 
     private static SmtpConnection connectionFor(String input) {
