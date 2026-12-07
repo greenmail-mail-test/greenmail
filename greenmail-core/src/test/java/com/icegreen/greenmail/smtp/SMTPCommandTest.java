@@ -1770,6 +1770,157 @@ public class SMTPCommandTest {
         }
     }
 
+    @Test
+    public void mailAndRcptValidateParametersAndQuotedPaths() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Missing space before parameters, trailing space, whitespace-only path -> 501
+            sendLine(out, "MAIL FROM:<sender@localhost>GARBAGE");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> ");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "MAIL FROM:<   >");
+            assertThat(in.readLine()).startsWith("501 ");
+
+            // Invalid/duplicate parameter values -> 501; unrecognized ESMTP parameters -> 555
+            sendLine(out, "MAIL FROM:<sender@localhost> BODY=INVALID");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> SMTPUTF8=yes");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> BODY=7BIT BODY=8BITMIME");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> FOOBAR=123");
+            assertThat(in.readLine()).startsWith("555 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> NOTSMTPUTF8");
+            assertThat(in.readLine()).startsWith("555 ");
+
+            // Valid MAIL with quoted '>' in local-part and valid ESMTP parameters -> 250
+            sendLine(out, "MAIL FROM:<\"a>b\"@localhost> BODY=8BITMIME SMTPUTF8 AUTH=<>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // RCPT missing space before params, trailing space, invalid/unsupported params
+            sendLine(out, "RCPT TO:<rcpt@localhost>GARBAGE");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "RCPT TO:<rcpt@localhost> ");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "RCPT TO:<rcpt@localhost> FOOBAR=123");
+            assertThat(in.readLine()).startsWith("555 ");
+
+            // Valid RCPT with quoted '>' in local-part and DSN parameters -> 250
+            sendLine(out, "RCPT TO:<\"c>d\"@localhost> NOTIFY=NEVER ORCPT=rfc822;c@localhost");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: quoted path\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getHeader("Return-Path")).containsExactly("<\"a>b\"@localhost>");
+        assertThat(messages[0].getSubject()).isEqualTo("quoted path");
+    }
+
+    @Test
+    public void nullReversePathInvokesCheckSenderAndAuthValueDoesNotSetSmtpUtf8() throws Exception {
+        AtomicInteger checkSenderCalls = new AtomicInteger();
+        List<Boolean> smtpUtf8Flags = new ArrayList<>();
+        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
+            smtpUtf8Flags.add(msg.isSmtpUtf8());
+            return greenMail.getUserManager().getOrCreateUser(
+                mailAddress.getEmail(), mailAddress.getEmail(), mailAddress.getEmail());
+        });
+
+        SmtpManager checkingManager = new SmtpManager(
+            greenMail.getManagers().getImapHostManager(),
+            greenMail.getUserManager()
+        ) {
+            @Override
+            public String checkSender(SmtpState state, com.icegreen.greenmail.mail.MailAddress sender) {
+                int call = checkSenderCalls.incrementAndGet();
+                if (call == 1 && sender == null) {
+                    return "550 Null sender not allowed";
+                }
+                return null;
+            }
+        };
+
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        checkingManager,
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+                sendLine(out, "EHLO check.example");
+                readMultiLineResponse(in);
+
+                // First MAIL FROM:<> must invoke checkSender(state, null) and be rejected
+                sendLine(out, "MAIL FROM:<>");
+                assertThat(in.readLine()).isEqualTo("550 Null sender not allowed");
+
+                // AUTH=SMTPUTF8 must NOT falsely set smtpUtf8=true
+                sendLine(out, "MAIL FROM:<sender@localhost> AUTH=SMTPUTF8");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: auth param\r\n\r\nbody\r\n.");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+
+                // Standalone SMTPUTF8 parameter sets smtpUtf8=true
+                sendLine(out, "MAIL FROM:<sender@localhost> SMTPUTF8");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: utf8 param\r\n\r\nbody\r\n.");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+
+                sendLine(out, "QUIT");
+                assertThat(in.readLine()).startsWith("221 ");
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+        assertThat(checkSenderCalls.get()).isEqualTo(3);
+        assertThat(smtpUtf8Flags).containsExactly(false, true);
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
