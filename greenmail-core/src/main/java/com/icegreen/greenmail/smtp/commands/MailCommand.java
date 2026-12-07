@@ -35,6 +35,9 @@ public class MailCommand
         if (!state.isGreeted()) {
             return "503 Send HELO/EHLO first";
         }
+        if (state.isMailTransactionActive()) {
+            return "503 Nested MAIL command";
+        }
         return null;
     }
 

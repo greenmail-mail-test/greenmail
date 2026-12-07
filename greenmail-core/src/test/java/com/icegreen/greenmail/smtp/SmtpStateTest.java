@@ -114,6 +114,7 @@ public class SmtpStateTest {
         state.startMailTransaction();
         assertThat(startTlsCommand.checkState(state)).isEqualTo("503 STARTTLS not permitted during mail transaction");
         assertThat(authCommand.checkState(state)).isEqualTo("503 AUTH not permitted during mail transaction");
+        assertThat(mailCommand.checkState(state)).isEqualTo("503 Nested MAIL command");
         assertThat(rcptCommand.checkState(state)).isNull();
         assertThat(dataCommand.checkState(state)).isEqualTo("503 RCPT command(s) required");
 
@@ -121,6 +122,7 @@ public class SmtpStateTest {
         state.getMessage().addRecipient(new MailAddress("rcpt@example.com"));
         assertThat(startTlsCommand.checkState(state)).isEqualTo("503 STARTTLS not permitted during mail transaction");
         assertThat(authCommand.checkState(state)).isEqualTo("503 AUTH not permitted during mail transaction");
+        assertThat(mailCommand.checkState(state)).isEqualTo("503 Nested MAIL command");
         assertThat(rcptCommand.checkState(state)).isNull();
         assertThat(dataCommand.checkState(state)).isNull();
 
@@ -128,6 +130,7 @@ public class SmtpStateTest {
         state.clearMessage();
         assertThat(startTlsCommand.checkState(state)).isNull();
         assertThat(authCommand.checkState(state)).isNull();
+        assertThat(mailCommand.checkState(state)).isNull();
         state.setAuthenticationState(new LoginAuthenticationState("alice", "secret"));
         assertThat(authCommand.checkState(state)).isEqualTo(AuthCommand.AUTH_ALREADY_AUTHENTICATED);
 

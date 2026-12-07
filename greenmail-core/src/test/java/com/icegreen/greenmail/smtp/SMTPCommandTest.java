@@ -1643,6 +1643,66 @@ public class SMTPCommandTest {
         }
     }
 
+    @Test
+    public void nestedMailRejectedWithoutDisruptingActiveTransaction() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            // Start a transaction with MAIL FROM
+            sendLine(out, "MAIL FROM:<first@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // RFC 5321 §4.1.4: nested MAIL during an active transaction must return 503
+            sendLine(out, "MAIL FROM:<second@localhost>");
+            assertThat(in.readLine()).isEqualTo("503 Nested MAIL command");
+
+            // Original transaction remains intact through RCPT and another nested MAIL attempt
+            sendLine(out, "RCPT TO:<recipient@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "MAIL FROM:<>");
+            assertThat(in.readLine()).isEqualTo("503 Nested MAIL command");
+
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: first tx\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // After DATA completes, a new transaction (including null reverse-path) is allowed,
+            // and a nested MAIL after MAIL FROM:<> is also rejected until RSET clears it.
+            sendLine(out, "MAIL FROM:<>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "MAIL FROM:<second@localhost>");
+            assertThat(in.readLine()).isEqualTo("503 Nested MAIL command");
+
+            sendLine(out, "RSET");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "MAIL FROM:<second@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<recipient@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: second tx\r\n\r\nbody 2\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(2);
+        assertThat(messages[0].getHeader("Return-Path")).containsExactly("<first@localhost>");
+        assertThat(messages[0].getSubject()).isEqualTo("first tx");
+        assertThat(messages[1].getHeader("Return-Path")).containsExactly("<second@localhost>");
+        assertThat(messages[1].getSubject()).isEqualTo("second tx");
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
