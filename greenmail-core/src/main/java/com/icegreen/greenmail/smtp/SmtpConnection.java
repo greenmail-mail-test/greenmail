@@ -6,7 +6,6 @@
  */
 package com.icegreen.greenmail.smtp;
 
-import com.icegreen.greenmail.util.EncodingUtil;
 import com.icegreen.greenmail.util.InternetPrintWriter;
 import com.icegreen.greenmail.util.LoggingInputStream;
 import com.icegreen.greenmail.util.LoggingOutputStream;
@@ -68,10 +67,10 @@ public class SmtpConnection {
 
         // Output
         OutputStream o = sock.getOutputStream();
-        if(log.isDebugEnabled()) {
+        if (log.isDebugEnabled()) {
             o = new LoggingOutputStream(o, "S: ");
         }
-        out = InternetPrintWriter.createForEncoding(o, true, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+        out = InternetPrintWriter.createForEncoding(o, true, StandardCharsets.UTF_8);
 
         // Input
         InputStream is = sock.getInputStream();
@@ -84,8 +83,13 @@ public class SmtpConnection {
     }
 
     SmtpConnection(InputStream is, OutputStream os) {
+        this(null, is, os);
+    }
+
+    SmtpConnection(SmtpHandler handler, InputStream is, OutputStream os) {
+        this.handler = handler;
         this.in = new BufferedInputStream(is);
-        this.out = InternetPrintWriter.createForEncoding(os, true, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+        this.out = InternetPrintWriter.createForEncoding(os, true, StandardCharsets.UTF_8);
     }
 
     public int getMaxDataSize() {
@@ -101,6 +105,12 @@ public class SmtpConnection {
 
     public void send(String line) {
         out.println(line);
+        if (out.checkError()) {
+            log.debug("Write error on SMTP connection, closing handler");
+            if (handler != null) {
+                handler.close();
+            }
+        }
     }
 
     public String readLine() throws IOException {
@@ -354,7 +364,7 @@ public class SmtpConnection {
         if (log.isDebugEnabled()) {
             o = new LoggingOutputStream(o, "S: ");
         }
-        out = InternetPrintWriter.createForEncoding(o, true, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+        out = InternetPrintWriter.createForEncoding(o, true, StandardCharsets.UTF_8);
 
         // Input
         InputStream is = sock.getInputStream();

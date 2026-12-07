@@ -12,8 +12,10 @@ import com.icegreen.greenmail.smtp.commands.SmtpCommand;
 import com.icegreen.greenmail.smtp.commands.SmtpCommandRegistry;
 import com.icegreen.greenmail.util.ServerSetup;
 
+import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.Locale;
 
@@ -52,9 +54,19 @@ public class SmtpHandler extends AbstractSocketProtocolHandler {
                 handleCommand();
             }
         } catch (SocketTimeoutException ste) {
-            conn.send("421 Service shutting down and closing transmission channel " +
-                "(socket timeout, SO_TIMEOUT: " + getSoTimeout() + "ms)");
-            conn.quit();
+            if (conn != null) {
+                conn.send("421 Service shutting down and closing transmission channel " +
+                    "(socket timeout, SO_TIMEOUT: " + getSoTimeout() + "ms)");
+                conn.quit();
+            }
+        } catch (SSLException e) {
+            if (!isQuitting()) {
+                log.debug("TLS handshake or transport failed for SMTP connection", e);
+            }
+        } catch (SocketException e) {
+            if (!isQuitting()) {
+                log.debug("Client disconnected abruptly from SMTP connection", e);
+            }
         } catch (Exception e) {
             // Closing socket on blocked read
             if (!isQuitting()) {

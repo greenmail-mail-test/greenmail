@@ -1,13 +1,18 @@
 package com.icegreen.greenmail.smtp;
 
+import com.icegreen.greenmail.smtp.commands.SmtpCommandRegistry;
+import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -181,6 +186,41 @@ public class SmtpConnectionTest {
 
         // Stream must remain synchronized on the command right after <CRLF>.<CRLF>.
         assertThat(conn.readLine()).isEqualTo("NOOP");
+    }
+
+    @Test
+    public void sendWritesUtf8WithCrLf() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        SmtpConnection conn = new SmtpConnection(new ByteArrayInputStream(new byte[0]), out);
+
+        conn.send("550 Réjected — naïve");
+
+        assertThat(new String(out.toByteArray(), StandardCharsets.UTF_8))
+            .isEqualTo("550 Réjected — naïve\r\n");
+    }
+
+    @Test
+    public void sendClosesHandlerOnWriteError() {
+        AtomicBoolean closed = new AtomicBoolean();
+        SmtpHandler handler = new SmtpHandler(new SmtpCommandRegistry(), null, new Socket(), ServerSetupTest.SMTP) {
+            @Override
+            public void close() {
+                closed.set(true);
+                super.close();
+            }
+        };
+        OutputStream failingOut = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("broken pipe");
+            }
+        };
+        SmtpConnection conn = new SmtpConnection(handler, new ByteArrayInputStream(new byte[0]), failingOut);
+
+        conn.send("250 OK");
+
+        assertThat(closed.get()).isTrue();
+        assertThat(handler.isQuitting()).isTrue();
     }
 
     private static SmtpConnection connectionFor(String input) {
