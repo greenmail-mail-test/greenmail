@@ -11,6 +11,7 @@ import com.icegreen.greenmail.smtp.SmtpConnection;
 import com.icegreen.greenmail.smtp.SmtpManager;
 import com.icegreen.greenmail.smtp.SmtpState;
 import com.icegreen.greenmail.util.GreenMailUtil;
+import jakarta.mail.internet.MimeMessage;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -73,10 +74,14 @@ public class DataCommand extends SmtpCommand {
                     conn.quit();
                     return;
                 }
-                msg.setMimeMessage(GreenMailUtil.newMimeMessage(messageIs));
+                msg.setMimeMessage(parseMimeMessage(messageIs));
             } catch (SmtpConnection.DataSizeLimitExceededException ex) {
                 log.warn("Rejecting oversized DATA message: {}", ex.getMessage());
                 conn.send("552 5.3.4 Message size exceeds fixed maximum message size");
+                return;
+            } catch (IllegalArgumentException ex) {
+                log.error("Can not parse DATA message, aborted.", ex);
+                conn.send("451 Requested action aborted: local error in processing");
                 return;
             }
 
@@ -90,12 +95,16 @@ public class DataCommand extends SmtpCommand {
                 manager.send(state);
                 conn.send("250 OK");
             } catch (Exception je) {
-                log.error("Can not send state '250 OK', aborted.", je);
+                log.error("Can not deliver message, aborted.", je);
                 conn.send("451 Requested action aborted: local error in processing");
             }
         } finally {
             state.clearMessage();
         }
+    }
+
+    protected MimeMessage parseMimeMessage(InputStream messageIs) {
+        return GreenMailUtil.newMimeMessage(messageIs);
     }
 
     private static String stripLineBreaks(String value) {

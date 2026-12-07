@@ -65,7 +65,7 @@ public class GreenMailUtil {
         try {
             final Properties props = new Properties();
             props.setProperty("mail.mime.allowutf8", System.getProperty("mail.mime.allowutf8","true"));
-            return new MimeMessage(Session.getDefaultInstance(props), inputStream);
+            return new MimeMessage(Session.getInstance(props), inputStream);
         } catch (MessagingException e) {
             throw new IllegalArgumentException("Can not generate mime message for input stream " + inputStream, e);
         }
