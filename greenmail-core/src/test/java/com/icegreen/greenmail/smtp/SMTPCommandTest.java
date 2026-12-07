@@ -2010,6 +2010,77 @@ public class SMTPCommandTest {
         assertThat(messages[0].getSubject()).isEqualTo("recovered");
     }
 
+    @Test
+    public void handlerClosesCleanlyOnFailedStartTlsHandshakeAndAbruptReset() throws Exception {
+        // 1. Failed STARTTLS handshake (non-TLS plaintext sent after 220 Ready to start TLS)
+        AtomicReference<Throwable> tlsHandlerError = new AtomicReference<>();
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        greenMail.getManagers().getSmtpManager(),
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    tlsHandlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+                sendLine(out, "EHLO badtls.example");
+                readMultiLineResponse(in);
+                sendLine(out, "STARTTLS");
+                assertThat(in.readLine()).startsWith("220 ");
+                // Send invalid non-TLS bytes to trigger SSLException on the server
+                sendLine(out, "NOT_A_TLS_CLIENT_HELLO");
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+        assertThat(tlsHandlerError.get()).isNull();
+
+        // 2. Abrupt TCP reset (SO_LINGER=0) while handler is waiting for commands
+        AtomicReference<Throwable> resetHandlerError = new AtomicReference<>();
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        greenMail.getManagers().getSmtpManager(),
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    resetHandlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+                socket.setSoLinger(true, 0);
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+        assertThat(resetHandlerError.get()).isNull();
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
