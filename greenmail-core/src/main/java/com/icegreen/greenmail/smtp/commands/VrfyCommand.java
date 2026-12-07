@@ -13,14 +13,20 @@ import com.icegreen.greenmail.smtp.SmtpState;
 /**
  * VRFY command.
  * <p>
- * <a href="http://asg.web.cmu.edu/rfc/rfc2821.html#sec-4.1.1.6">
- * http://asg.web.cmu.edu/rfc/rfc2821.html#sec-4.1.1.6</a>.
+ * <a href="https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.6">
+ * RFC 5321 Section 4.1.1.6</a>.
  */
 public class VrfyCommand
         extends SmtpCommand {
     @Override
     public void execute(SmtpConnection conn, SmtpState state,
                         SmtpManager manager, String commandLine) {
+        if (commandLine == null || commandLine.length() <= 5
+                || commandLine.charAt(4) != ' '
+                || commandLine.substring(5).trim().isEmpty()) {
+            conn.send("501 Syntax: VRFY address");
+            return;
+        }
         conn.send("252 Cannot VRFY user, but will accept message and attempt delivery");
     }
 }

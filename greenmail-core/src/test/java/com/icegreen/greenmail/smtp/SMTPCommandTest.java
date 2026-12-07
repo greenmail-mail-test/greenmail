@@ -1703,6 +1703,73 @@ public class SMTPCommandTest {
         assertThat(messages[1].getSubject()).isEqualTo("second tx");
     }
 
+    @Test
+    public void rcptRejectsEmptyAndBlankForwardPath() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // RFC 5321 §4.1.1.3: empty/blank forward-path is not valid in RCPT TO
+            sendLine(out, "RCPT TO:<>");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "RCPT TO:<   >");
+            assertThat(in.readLine()).startsWith("501 ");
+
+            // No recipient was added, so DATA must still fail with 503
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).isEqualTo("503 RCPT command(s) required");
+
+            // Valid recipient still succeeds in the same transaction
+            sendLine(out, "RCPT TO:<recipient@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: valid rcpt\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getSubject()).isEqualTo("valid rcpt");
+    }
+
+    @Test
+    public void vrfyRequiresArgument() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            // RFC 5321 §4.1.1.6: VRFY requires SP String
+            sendLine(out, "VRFY");
+            assertThat(in.readLine()).isEqualTo("501 Syntax: VRFY address");
+            sendLine(out, "VRFY ");
+            assertThat(in.readLine()).isEqualTo("501 Syntax: VRFY address");
+            sendLine(out, "VRFY   ");
+            assertThat(in.readLine()).isEqualTo("501 Syntax: VRFY address");
+
+            sendLine(out, "VRFY user@localhost");
+            assertThat(in.readLine()).startsWith("252 ");
+            sendLine(out, "vrfy postmaster");
+            assertThat(in.readLine()).startsWith("252 ");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
