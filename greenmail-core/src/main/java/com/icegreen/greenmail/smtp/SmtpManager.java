@@ -37,6 +37,13 @@ public class SmtpManager {
     }
 
 
+    /**
+     * Checks whether the given reverse-path sender is acceptable.
+     *
+     * @param state  the current SMTP session state
+     * @param sender the reverse-path address, or {@code null} for the null reverse-path ({@code MAIL FROM:<>})
+     * @return {@code null} if accepted, or an SMTP error reply line
+     */
     public String checkSender(SmtpState state, MailAddress sender) {
         //always ok
         return null;
