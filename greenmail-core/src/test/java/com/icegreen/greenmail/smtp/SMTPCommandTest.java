@@ -1921,6 +1921,95 @@ public class SMTPCommandTest {
         assertThat(smtpUtf8Flags).containsExactly(false, true);
     }
 
+    @Test
+    public void dataMimeParseFailureReplies451ClearsTransactionAndKeepsSessionSynced() throws Exception {
+        AtomicInteger parseAttempts = new AtomicInteger();
+        com.icegreen.greenmail.smtp.commands.DataCommand failingOnceData =
+            new com.icegreen.greenmail.smtp.commands.DataCommand() {
+                @Override
+                protected MimeMessage parseMimeMessage(java.io.InputStream messageIs) {
+                    if (parseAttempts.incrementAndGet() == 1) {
+                        throw new IllegalArgumentException("simulated MIME parse error");
+                    }
+                    return super.parseMimeMessage(messageIs);
+                }
+            };
+
+        SmtpCommandRegistry customRegistry = new SmtpCommandRegistry() {
+            @Override
+            public com.icegreen.greenmail.smtp.commands.SmtpCommand getCommand(String name) {
+                if ("DATA".equals(name)) {
+                    return failingOnceData;
+                }
+                return super.getCommand(name);
+            }
+        };
+
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        customRegistry,
+                        greenMail.getManagers().getSmtpManager(),
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+                sendLine(out, "EHLO parseerr.example");
+                readMultiLineResponse(in);
+
+                // First DATA fails MIME parsing -> 451, transaction cleared, session remains open
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: bad\r\n\r\nbody\r\n.");
+                assertThat(in.readLine()).isEqualTo("451 Requested action aborted: local error in processing");
+
+                // Transaction must have been cleared
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).isEqualTo("503 MAIL command required");
+
+                // Subsequent transaction on the same connection succeeds
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: recovered\r\n\r\nbody\r\n.");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+
+                sendLine(out, "QUIT");
+                assertThat(in.readLine()).startsWith("221 ");
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+        assertThat(parseAttempts.get()).isEqualTo(2);
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getSubject()).isEqualTo("recovered");
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();

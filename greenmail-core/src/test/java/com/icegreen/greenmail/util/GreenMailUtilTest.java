@@ -13,12 +13,16 @@ import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Quota;
+import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -31,6 +35,21 @@ public class GreenMailUtilTest {
     public void testMimeMessageLoading() throws MessagingException {
         MimeMessage message = GreenMailUtil.newMimeMessage(SAMPLE_EMAIL);
         assertThat(message.getSubject()).isEqualTo("wassup");
+    }
+
+    @Test
+    public void testNewMimeMessageUsesIsolatedSessionIgnoringDefaultSession() throws MessagingException {
+        // Initialize the JVM default Session without mail.mime.allowutf8
+        Properties defaultProps = new Properties();
+        defaultProps.setProperty("mail.mime.allowutf8", "false");
+        Session defaultSession = Session.getDefaultInstance(defaultProps);
+
+        byte[] utf8Raw = "From: <tést@localhost>\r\nSubject: utf8\r\n\r\nbody".getBytes(StandardCharsets.UTF_8);
+        MimeMessage message = GreenMailUtil.newMimeMessage(new ByteArrayInputStream(utf8Raw));
+
+        assertThat(message.getSession()).isNotSameAs(defaultSession);
+        assertThat(message.getSession().getProperty("mail.mime.allowutf8")).isEqualTo("true");
+        assertThat(message.getFrom()[0].toString()).contains("tést@localhost");
     }
 
     @Test
