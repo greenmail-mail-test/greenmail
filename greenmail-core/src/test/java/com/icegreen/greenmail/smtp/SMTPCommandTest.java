@@ -13,6 +13,7 @@ import org.eclipse.angus.mail.smtp.SMTPTransport;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.URLName;
+import jakarta.mail.internet.MailDateFormat;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.Before;
 import org.junit.Rule;
@@ -26,6 +27,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -2079,6 +2081,55 @@ public class SMTPCommandTest {
             assertThat(handlerThread.isAlive()).isFalse();
         }
         assertThat(resetHandlerError.get()).isNull();
+    }
+
+    @Test
+    public void testGreetingAndReceivedHeaderUseRfcCompliantFormat() throws Exception {
+        String expectedServerLiteral = "[" + hostAddress + "]";
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            String greeting = in.readLine();
+            assertThat(greeting)
+                .startsWith("220 " + expectedServerLiteral + " GreenMail SMTP Service ")
+                .doesNotContain("220 /");
+
+            sendLine(out, "HELO trace.example");
+            assertThat(in.readLine()).isEqualTo("250 " + expectedServerLiteral);
+
+            sendLine(out, "EHLO trace.example");
+            List<String> ehloLines = readMultiLineResponse(in);
+            assertThat(ehloLines.get(0)).isEqualTo("250-" + expectedServerLiteral);
+
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<rcpt@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: trace header test");
+            sendLine(out, "");
+            sendLine(out, "body");
+            sendLine(out, ".");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine())
+                .isEqualTo("221 " + expectedServerLiteral + " Service closing transmission channel");
+        }
+
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        String[] receivedHeaders = messages[0].getHeader("Received");
+        assertThat(receivedHeaders).hasSize(1);
+        String received = receivedHeaders[0];
+        String expectedPrefix = "from [" + hostAddress + "] (HELO trace.example) by " + expectedServerLiteral + "; ";
+        assertThat(received).startsWith(expectedPrefix);
+
+        String datePart = received.substring(expectedPrefix.length());
+        assertThat(new MailDateFormat().parse(datePart)).isNotNull();
+        assertThat(DateTimeFormatter.RFC_1123_DATE_TIME.parse(datePart)).isNotNull();
     }
 
     private static void sendLine(OutputStream out, String line) throws IOException {

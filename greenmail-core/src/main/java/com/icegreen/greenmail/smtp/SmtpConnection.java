@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -324,16 +325,37 @@ public class SmtpConnection {
         return clientAddress.getHostAddress();
     }
 
+    /**
+     * Returns the client IP formatted as an RFC 5321 §4.1.3 address literal
+     * (e.g. {@code [127.0.0.1]} or {@code [IPv6:::1]}).
+     *
+     * @return the RFC 5321 address literal, or {@code "localhost"} if no client address is available
+     */
+    public String getClientAddressLiteral() {
+        return formatAddressLiteral(clientAddress);
+    }
+
     public InetAddress getServerAddress() {
-        return sock.getLocalAddress();
+        return sock != null ? sock.getLocalAddress() : null;
     }
 
     public String getServerGreetingsName() {
-        InetAddress address = getServerAddress();
-        if (address != null)
-            return address.toString();
-        else
-            return System.getProperty("user.name");
+        return formatAddressLiteral(getServerAddress());
+    }
+
+    static String formatAddressLiteral(InetAddress address) {
+        if (address == null) {
+            return "localhost";
+        }
+        String hostAddress = address.getHostAddress();
+        if (address instanceof Inet6Address) {
+            int scopeIdx = hostAddress.indexOf('%');
+            if (scopeIdx >= 0) {
+                hostAddress = hostAddress.substring(0, scopeIdx);
+            }
+            return "[IPv6:" + hostAddress + "]";
+        }
+        return "[" + hostAddress + "]";
     }
 
     public SmtpHandler getHandler() {
