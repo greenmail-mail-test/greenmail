@@ -90,7 +90,7 @@ public class SmtpManagerTest {
     }
 
     @Test
-    public void partialDeliveryFailureStillNotifiesWaitersForDeliveredRecipients() {
+    public void partialDeliveryFailureDeliversRemainingRecipientsAndNotifiesWaiters() {
         SmtpManager smtpManager = greenMail.getManagers().getSmtpManager();
         AtomicInteger attempts = new AtomicInteger();
         greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
@@ -101,19 +101,43 @@ public class SmtpManagerTest {
                 mailAddress.getEmail(), mailAddress.getEmail(), mailAddress.getEmail());
         });
 
-        CountDownLatch latch = smtpManager.createAndAddNewWaitObject(1);
+        CountDownLatch latch = smtpManager.createAndAddNewWaitObject(2);
         assertThat(smtpManager.notifyList).hasSize(1);
 
         SmtpState state = new SmtpState();
         state.getMessage().setMimeMessage(GreenMailUtil.newMimeMessage("Subject: partial\r\n\r\nbody"));
         state.getMessage().addRecipient(new MailAddress("first@localhost"));
         state.getMessage().addRecipient(new MailAddress("second@localhost"));
+        state.getMessage().addRecipient(new MailAddress("third@localhost"));
 
-        assertThatThrownBy(() -> smtpManager.send(state))
-            .isInstanceOf(IllegalStateException.class);
+        smtpManager.send(state);
 
+        assertThat(attempts.get()).isEqualTo(3);
         assertThat(latch.getCount()).isZero();
         assertThat(smtpManager.notifyList).isEmpty();
-        assertThat(greenMail.getReceivedMessages()).hasSize(1);
+        assertThat(greenMail.getReceivedMessages()).hasSize(2);
+    }
+
+    @Test
+    public void allRecipientsDeliveryFailureThrowsAndDoesNotNotifyWaiters() {
+        SmtpManager smtpManager = greenMail.getManagers().getSmtpManager();
+        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
+            throw new RuntimeException("simulated delivery failure for " + mailAddress.getEmail());
+        });
+
+        CountDownLatch latch = smtpManager.createAndAddNewWaitObject(1);
+        assertThat(smtpManager.notifyList).hasSize(1);
+
+        SmtpState state = new SmtpState();
+        state.getMessage().setMimeMessage(GreenMailUtil.newMimeMessage("Subject: allfail\r\n\r\nbody"));
+        state.getMessage().addRecipient(new MailAddress("first@localhost"));
+        state.getMessage().addRecipient(new MailAddress("second@localhost"));
+
+        assertThatThrownBy(() -> smtpManager.send(state))
+            .isInstanceOf(IllegalStateException.class)
+            .satisfies(ex -> assertThat(ex.getSuppressed()).hasSize(1));
+
+        assertThat(latch.getCount()).isEqualTo(1);
+        assertThat(greenMail.getReceivedMessages()).isEmpty();
     }
 }

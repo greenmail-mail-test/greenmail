@@ -61,16 +61,29 @@ public class SmtpManager {
 
     public synchronized void send(SmtpState state) {
         int delivered = 0;
+        IllegalStateException firstFailure = null;
         MovingMessage msg = state.getMessage();
         try {
             for (MailAddress address : msg.getToAddresses()) {
-                incomingQueue.handle(msg, address);
-                delivered++;
+                try {
+                    incomingQueue.handle(msg, address);
+                    delivered++;
+                } catch (IllegalStateException e) {
+                    log.error("Can not deliver message {} to {}", msg, address, e);
+                    if (firstFailure == null) {
+                        firstFailure = e;
+                    } else {
+                        firstFailure.addSuppressed(e);
+                    }
+                }
             }
         } finally {
             if (delivered > 0) {
                 notifyWaiters(delivered);
             }
+        }
+        if (delivered == 0 && firstFailure != null) {
+            throw firstFailure;
         }
     }
 
