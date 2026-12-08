@@ -41,6 +41,7 @@ import java.util.Properties;
  * <li>greenmail.hostname : The default hostname to bind to, eg localhost or 0.0.0.0</li>
  * <li>greenmail.verbose : Enables verbose mode including debug output</li>
  * <li>greenmail.setup.starttlsenabled : Enables STARTTLS support for all configured setups</li>
+ * <li>greenmail.setup.maxdatasize : Maximum SMTP DATA payload size in bytes (defaults to {@link ServerSetup#DEFAULT_MAX_DATA_SIZE})</li>
  * </ul>
  */
 public class PropertiesBasedServerSetupBuilder {
@@ -52,6 +53,7 @@ public class PropertiesBasedServerSetupBuilder {
     public static final String GREENMAIL_SETUP_ALL = "greenmail.setup.all";
     public static final String GREENMAIL_SETUP_TEST_ALL = "greenmail.setup.test.all";
     public static final String GREENMAIL_SETUP_STARTTLS_ENABLED = "greenmail.setup.starttlsenabled";
+    public static final String GREENMAIL_SETUP_MAX_DATA_SIZE = "greenmail.setup.maxdatasize";
     public static final String GREENMAIL_HOSTNAME = "greenmail.hostname";
 
     /**
@@ -92,6 +94,12 @@ public class PropertiesBasedServerSetupBuilder {
             }
             if (serverStartupTimeout >= 0L) {
                 setup.setServerStartupTimeout(serverStartupTimeout);
+            }
+            if (properties.containsKey(GREENMAIL_SETUP_MAX_DATA_SIZE)) {
+                String maxDataSizeValue = properties.getProperty(GREENMAIL_SETUP_MAX_DATA_SIZE);
+                if (maxDataSizeValue != null && !maxDataSizeValue.isEmpty()) {
+                    setup.setMaxDataSize(Integer.parseInt(maxDataSizeValue));
+                }
             }
         }
 
