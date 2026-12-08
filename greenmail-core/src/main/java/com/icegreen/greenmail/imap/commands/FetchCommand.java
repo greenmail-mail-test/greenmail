@@ -15,10 +15,12 @@ import jakarta.mail.Flags;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Multipart;
 import jakarta.mail.Part;
+import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -193,15 +195,15 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             addLiteral(bytes, response);
         } else if ("HEADER".equalsIgnoreCase(sectionSpecifier)) {
             Enumeration<?> inum = mimeMessage.getAllHeaderLines();
-            addHeaders(inum, response, partial);
+            addHeaders(inum, headerCharset(mimeMessage), response, partial);
         } else if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS_NOT)) {
             String[] excludeNames = parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS_NOT.length());
             Enumeration<?> inum = mimeMessage.getNonMatchingHeaderLines(excludeNames);
-            addHeaders(inum, response, partial);
+            addHeaders(inum, headerCharset(mimeMessage), response, partial);
         } else if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS)) {
             String[] includeNames = parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS.length());
             Enumeration<?> inum = mimeMessage.getMatchingHeaderLines(includeNames);
-            addHeaders(inum, response, partial);
+            addHeaders(inum, headerCharset(mimeMessage), response, partial);
         } else if ("TEXT".equalsIgnoreCase(sectionSpecifier)) {
             handleBodyFetchForText(mimeMessage, partial, response);
         } else {
@@ -577,7 +579,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         return pos;
     }
 
-    private void addHeaders(Enumeration<?> inum, StringBuilder response, Partial partial) {
+    private void addHeaders(Enumeration<?> inum, Charset charset, StringBuilder response, Partial partial) {
         StringBuilder buf = new StringBuilder();
         while (inum.hasMoreElements()) {
             String line = (String) inum.nextElement();
@@ -586,9 +588,33 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         // RFC 3501 §6.4.5 & §7.4.2: header responses always include the delimiting blank line.
         buf.append("\r\n");
 
-        byte[] bytes = buf.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = buf.toString().getBytes(charset);
         bytes = doPartial(partial, bytes, response);
         addLiteral(bytes, response);
+    }
+
+    /**
+     * Matches Jakarta Mail's {@code MimeMessage.initConfiguration()} / {@code LineOutputStream}
+     * charset selection so header lines are serialized with the same encoding used when
+     * {@code MimeMessage} parsed them: UTF-8 when {@code mail.mime.allowutf8} is enabled,
+     * and ISO-8859-1 (preserving raw 8-bit octets) otherwise.
+     */
+    private static Charset headerCharset(MimeMessage mimeMessage) {
+        Session session = mimeMessage.getSession();
+        Properties props = session != null ? session.getProperties() : System.getProperties();
+        Object value = props.get("mail.mime.allowutf8");
+        if (value == null) {
+            value = props.getProperty("mail.mime.allowutf8");
+        }
+        boolean allowUtf8;
+        if (value instanceof Boolean) {
+            allowUtf8 = (Boolean) value;
+        } else if (value instanceof String) {
+            allowUtf8 = "true".equalsIgnoreCase((String) value);
+        } else {
+            allowUtf8 = false;
+        }
+        return allowUtf8 ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
     }
 
     private static class FetchCommandParser extends CommandParser {

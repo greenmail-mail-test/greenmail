@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -357,6 +358,56 @@ public class ImapProtocolTest {
                 folder, uid, "BODY.PEEK[HEADER.FIELDS (Subject)]<0.20>");
             assertThat(partialSubjectBytes).hasSize(20);
             assertThat(partialSubjectBytes).isEqualTo(java.util.Arrays.copyOf(expectedUtf8Bytes, 20));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testFetchHeadersPreserveRawUtf8OctetsWhenAllowUtf8Disabled() throws MessagingException {
+        String rawHeaders =
+            "From: sender@example.com\r\n" +
+            "To: test@\u0420aypal.com\r\n" +
+            "Subject: ümläut\r\n" +
+            "Message-ID: <utf8-test@example.com>\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: text/plain; charset=UTF-8\r\n";
+        byte[] rawUtf8Msg = (rawHeaders + "\r\nBody\r\n").getBytes(StandardCharsets.UTF_8);
+
+        // Parse with a session that does NOT enable mail.mime.allowutf8 (the Jakarta Mail default,
+        // as used by GreenMail.loadEmails() and callers creating MimeMessage with default Session).
+        Session session = Session.getInstance(new Properties());
+        user.deliver(new MimeMessage(session, new ByteArrayInputStream(rawUtf8Msg)));
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+            long uid = folder.getUID(folder.getMessage(11));
+
+            byte[] expectedFullHeaders = (rawHeaders + "\r\n").getBytes(StandardCharsets.UTF_8);
+            assertThat(fetchBodySectionBytes(folder, uid, "BODY.PEEK[HEADER]"))
+                .isEqualTo(expectedFullHeaders);
+
+            byte[] expectedToAndSubject = ("To: test@\u0420aypal.com\r\nSubject: ümläut\r\n\r\n")
+                .getBytes(StandardCharsets.UTF_8);
+            assertThat(fetchBodySectionBytes(folder, uid, "BODY.PEEK[HEADER.FIELDS (TO SUBJECT)]"))
+                .isEqualTo(expectedToAndSubject);
+
+            byte[] notFromBytes = fetchBodySectionBytes(folder, uid, "BODY.PEEK[HEADER.FIELDS.NOT (FROM)]");
+            assertThat(new String(notFromBytes, StandardCharsets.UTF_8))
+                .doesNotContain("From:")
+                .contains("To: test@\u0420aypal.com\r\n")
+                .contains("Subject: ümläut\r\n")
+                .endsWith("\r\n\r\n");
+
+            Response[] rfc822HeaderRet = (Response[]) folder.doCommand(
+                protocol -> protocol.command("UID FETCH " + uid + " (RFC822.HEADER)", null));
+            assertThat(rfc822HeaderRet[rfc822HeaderRet.length - 1].isOK()).isTrue();
+            RFC822DATA rfc822Header = ((FetchResponse) rfc822HeaderRet[0]).getItem(RFC822DATA.class);
+            assertThat(rfc822Header.getByteArray().getNewBytes()).isEqualTo(expectedFullHeaders);
+
+            assertThat(fetchBodySectionBytes(folder, uid, "BODY.PEEK[]")).isEqualTo(rawUtf8Msg);
         } finally {
             store.close();
         }

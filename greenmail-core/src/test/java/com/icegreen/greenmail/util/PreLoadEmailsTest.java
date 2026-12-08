@@ -8,12 +8,20 @@ import com.icegreen.greenmail.user.GreenMailUser;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
+import org.eclipse.angus.mail.iap.Response;
+import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.eclipse.angus.mail.imap.IMAPStore;
+import org.eclipse.angus.mail.imap.protocol.BODY;
+import org.eclipse.angus.mail.imap.protocol.FetchResponse;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Optional;
 
@@ -22,6 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class PreLoadEmailsTest {
     @Rule
     public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    @Rule
+    public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     @Test
     public void testPreloadFromDirectory() throws IOException, MessagingException, FolderException {
@@ -124,5 +134,53 @@ public class PreLoadEmailsTest {
                 assertThat(messages[0].getSubject()).isEqualTo("test-5");
             }
         }
+    }
+
+    @Test
+    public void testPreloadPreservesRawUtf8HeaderOctetsInImapFetch()
+        throws IOException, MessagingException, FolderException {
+        Path inboxDir = temporaryFolder.getRoot().toPath()
+            .resolve("user@localhost")
+            .resolve(ImapConstants.INBOX_NAME);
+        Files.createDirectories(inboxDir);
+
+        String rawHeaders =
+            "From: sender@example.com\r\n" +
+            "To: test@\u0420aypal.com\r\n" +
+            "Subject: ümläut\r\n" +
+            "Message-ID: <utf8-test@example.com>\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: text/plain; charset=UTF-8\r\n";
+        byte[] rawEml = (rawHeaders + "\r\nBody\r\n").getBytes(StandardCharsets.UTF_8);
+        Files.write(inboxDir.resolve("utf8.eml"), rawEml);
+
+        greenMail.loadEmails(temporaryFolder.getRoot().toPath());
+
+        final ImapServer imap = greenMail.getImap();
+        try (IMAPStore store = imap.createStore()) {
+            store.connect("user@localhost", "user@localhost");
+            try (IMAPFolder inbox = (IMAPFolder) store.getFolder(ImapConstants.INBOX_NAME)) {
+                inbox.open(Folder.READ_ONLY);
+
+                assertThat(fetchBodySectionBytes(inbox, "BODY.PEEK[HEADER.FIELDS (TO SUBJECT)]"))
+                    .isEqualTo(("To: test@\u0420aypal.com\r\nSubject: ümläut\r\n\r\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                assertThat(fetchBodySectionBytes(inbox, "BODY.PEEK[HEADER]"))
+                    .isEqualTo((rawHeaders + "\r\n").getBytes(StandardCharsets.UTF_8));
+                assertThat(fetchBodySectionBytes(inbox, "BODY.PEEK[]"))
+                    .isEqualTo(rawEml);
+            }
+        }
+    }
+
+    private static byte[] fetchBodySectionBytes(IMAPFolder folder, String section) throws MessagingException {
+        Response[] responses = (Response[]) folder.doCommand(
+            protocol -> protocol.command("FETCH 1 (" + section + ")", null));
+        assertThat(responses).isNotEmpty();
+        assertThat(responses[responses.length - 1].isOK()).isTrue();
+        FetchResponse fetchResponse = (FetchResponse) responses[0];
+        BODY body = fetchResponse.getItem(BODY.class);
+        assertThat(body).isNotNull();
+        return body.getByteArray().getNewBytes();
     }
 }
