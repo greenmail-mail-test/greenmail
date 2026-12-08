@@ -71,6 +71,10 @@ public class ServerSetup {
      * Default server startup timeout in milliseconds.
      */
     public static final long SERVER_STARTUP_TIMEOUT = 2000L;
+    /**
+     * Default maximum number of bytes accepted in a single SMTP {@code DATA} payload (64 MiB).
+     */
+    public static final int DEFAULT_MAX_DATA_SIZE = 64 * 1024 * 1024;
 
     private static final String MAIL_DOT = "mail.";
 
@@ -82,6 +86,7 @@ public class ServerSetup {
     private long writeTimeout = -1L;
     private boolean verbose = false;
     private boolean startTlsEnabled = true;
+    private int maxDataSize = DEFAULT_MAX_DATA_SIZE;
 
     /**
      * Timeout when GreenMail starts a server, in milliseconds.
@@ -151,6 +156,39 @@ public class ServerSetup {
      */
     public ServerSetup startTlsEnabled(boolean startTlsEnabled) {
         return createCopy().setStartTlsEnabled(startTlsEnabled);
+    }
+
+    /**
+     * Returns the maximum number of bytes accepted in a single SMTP {@code DATA} payload.
+     *
+     * @return maximum data size in bytes
+     */
+    public int getMaxDataSize() {
+        return maxDataSize;
+    }
+
+    /**
+     * Sets the maximum number of bytes accepted in a single SMTP {@code DATA} payload.
+     *
+     * @param maxDataSize maximum data size in bytes (must be {@code >= 0})
+     * @return this setup
+     */
+    public ServerSetup setMaxDataSize(int maxDataSize) {
+        if (maxDataSize < 0) {
+            throw new IllegalArgumentException("maxDataSize must not be negative: " + maxDataSize);
+        }
+        this.maxDataSize = maxDataSize;
+        return this;
+    }
+
+    /**
+     * Creates a deep copy with the given maximum SMTP {@code DATA} payload size.
+     *
+     * @param maxDataSize maximum data size in bytes (must be {@code >= 0})
+     * @return a deep copy with the configured maximum data size
+     */
+    public ServerSetup maxDataSize(int maxDataSize) {
+        return createCopy().setMaxDataSize(maxDataSize);
     }
 
     public String getProtocol() {
@@ -369,6 +407,7 @@ public class ServerSetup {
             writeTimeout == that.writeTimeout &&
             verbose == that.verbose &&
             startTlsEnabled == that.startTlsEnabled &&
+            maxDataSize == that.maxDataSize &&
             serverStartupTimeout == that.serverStartupTimeout &&
             bindAddress.equals(that.bindAddress) &&
             protocol.equals(that.protocol) &&
@@ -377,7 +416,7 @@ public class ServerSetup {
 
     @Override
     public int hashCode() {
-        return Objects.hash(port, bindAddress, protocol, readTimeout, connectionTimeout, writeTimeout, verbose, startTlsEnabled, serverStartupTimeout, mailSessionProperties);
+        return Objects.hash(port, bindAddress, protocol, readTimeout, connectionTimeout, writeTimeout, verbose, startTlsEnabled, maxDataSize, serverStartupTimeout, mailSessionProperties);
     }
 
     @Override
@@ -391,6 +430,7 @@ public class ServerSetup {
             ", writeTimeout=" + writeTimeout +
             ", verbose=" + verbose +
             ", startTlsEnabled=" + startTlsEnabled +
+            ", maxDataSize=" + maxDataSize +
             ", serverStartupTimeout=" + serverStartupTimeout +
             ", mailProperties=" + mailSessionProperties +
             '}';
@@ -432,6 +472,7 @@ public class ServerSetup {
         setup.setWriteTimeout(getWriteTimeout());
         setup.setVerbose(isVerbose());
         setup.setStartTlsEnabled(isStartTlsEnabled());
+        setup.setMaxDataSize(getMaxDataSize());
         setup.mailSessionProperties.putAll(mailSessionProperties);
 
         return setup;

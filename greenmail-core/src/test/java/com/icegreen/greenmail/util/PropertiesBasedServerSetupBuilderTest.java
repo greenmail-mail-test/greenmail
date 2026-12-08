@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 public class PropertiesBasedServerSetupBuilderTest {
@@ -39,6 +40,26 @@ public class PropertiesBasedServerSetupBuilderTest {
         assertThat(setups)
             .hasSize(3)
             .allMatch(s-> !s.isStartTlsEnabled());
+    }
+
+    @Test
+    public void testMaxDataSize() {
+        Properties properties = new Properties();
+        properties.setProperty("greenmail.setup.test.smtp", "");
+        PropertiesBasedServerSetupBuilder setupBuilder = new PropertiesBasedServerSetupBuilder();
+
+        ServerSetup[] setups = setupBuilder.build(properties);
+        assertThat(setups).hasSize(1);
+        assertThat(setups[0].getMaxDataSize()).isEqualTo(ServerSetup.DEFAULT_MAX_DATA_SIZE);
+
+        properties.setProperty(PropertiesBasedServerSetupBuilder.GREENMAIL_SETUP_MAX_DATA_SIZE, "1024");
+        setups = setupBuilder.build(properties);
+        assertThat(setups).hasSize(1);
+        assertThat(setups[0].getMaxDataSize()).isEqualTo(1024);
+        assertThat(setups[0]).isEqualTo(ServerSetupTest.SMTP.maxDataSize(1024));
+
+        assertThatThrownBy(() -> ServerSetupTest.SMTP.maxDataSize(-1))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

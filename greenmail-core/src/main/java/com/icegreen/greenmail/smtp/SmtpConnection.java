@@ -9,6 +9,7 @@ package com.icegreen.greenmail.smtp;
 import com.icegreen.greenmail.util.InternetPrintWriter;
 import com.icegreen.greenmail.util.LoggingInputStream;
 import com.icegreen.greenmail.util.LoggingOutputStream;
+import com.icegreen.greenmail.util.ServerSetup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -32,7 +33,7 @@ public class SmtpConnection {
     /**
      * Default maximum number of bytes accepted in a single {@code DATA} payload (64 MiB).
      */
-    public static final int DEFAULT_MAX_DATA_SIZE = 64 * 1024 * 1024;
+    public static final int DEFAULT_MAX_DATA_SIZE = ServerSetup.DEFAULT_MAX_DATA_SIZE;
 
     /**
      * Thrown when an SMTP {@code DATA} payload exceeds the configured maximum size.
@@ -81,6 +82,9 @@ public class SmtpConnection {
         in = new BufferedInputStream(is);
 
         this.handler = handler;
+        if (handler != null && handler.getServerSetup() != null) {
+            this.maxDataSize = handler.getServerSetup().getMaxDataSize();
+        }
     }
 
     SmtpConnection(InputStream is, OutputStream os) {
@@ -89,6 +93,9 @@ public class SmtpConnection {
 
     SmtpConnection(SmtpHandler handler, InputStream is, OutputStream os) {
         this.handler = handler;
+        if (handler != null && handler.getServerSetup() != null) {
+            this.maxDataSize = handler.getServerSetup().getMaxDataSize();
+        }
         this.in = new BufferedInputStream(is);
         this.out = InternetPrintWriter.createForEncoding(os, true, StandardCharsets.UTF_8);
     }

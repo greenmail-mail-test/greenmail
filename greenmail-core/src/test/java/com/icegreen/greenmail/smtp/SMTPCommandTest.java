@@ -239,11 +239,12 @@ public class SMTPCommandTest {
 
             sendLine(out, "ehlo client.example");
             List<String> lines = readMultiLineResponse(in);
-            assertThat(lines).hasSize(5);
+            assertThat(lines).hasSize(6);
             assertThat(lines.get(0)).startsWith("250-");
             assertThat(lines.subList(1, lines.size())).containsExactly(
                 "250-STARTTLS",
                 "250-AUTH " + AuthCommand.SUPPORTED_AUTH_MECHANISM,
+                "250-SIZE " + SmtpConnection.DEFAULT_MAX_DATA_SIZE,
                 "250-8BITMIME",
                 "250 SMTPUTF8"
             );
@@ -265,6 +266,7 @@ public class SMTPCommandTest {
             List<String> lines = readMultiLineResponse(in);
             assertThat(lines.subList(1, lines.size())).containsExactly(
                 "250-AUTH " + AuthCommand.SUPPORTED_AUTH_MECHANISM,
+                "250-SIZE " + SmtpConnection.DEFAULT_MAX_DATA_SIZE,
                 "250-8BITMIME",
                 "250 SMTPUTF8"
             );
@@ -289,6 +291,7 @@ public class SMTPCommandTest {
             List<String> lines = readMultiLineResponse(in);
             assertThat(lines.subList(1, lines.size())).containsExactly(
                 "250-AUTH " + AuthCommand.SUPPORTED_AUTH_MECHANISM,
+                "250-SIZE " + SmtpConnection.DEFAULT_MAX_DATA_SIZE,
                 "250-8BITMIME",
                 "250 SMTPUTF8"
             );
@@ -2205,6 +2208,73 @@ public class SMTPCommandTest {
         MimeMessage[] messages = greenMail.getReceivedMessages();
         assertThat(messages).hasSize(1);
         assertThat(messages[0].getSubject()).isEqualTo("after runtime error");
+    }
+
+    @Test
+    public void sizeExtensionAdvertisesConfiguredLimitAndEnforcesMailAndDataLimits() throws Exception {
+        GreenMail limitedServer = new GreenMail(ServerSetupTest.SMTP.dynamicPort().maxDataSize(128));
+        limitedServer.start();
+        try (Socket socket = new Socket(limitedServer.getSmtp().getBindTo(), limitedServer.getSmtp().getPort());
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO size.example");
+            List<String> ehloLines = readMultiLineResponse(in);
+            assertThat(ehloLines).contains("250-SIZE 128");
+
+            // Invalid SIZE syntax
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=abc");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=-5");
+            assertThat(in.readLine()).startsWith("501 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=123456789012345678901");
+            assertThat(in.readLine()).startsWith("501 ");
+
+            // Declared SIZE exceeding configured limit (including 20-digit value overflowing long)
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=129");
+            assertThat(in.readLine()).startsWith("552 5.3.4 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=99999999999999999999");
+            assertThat(in.readLine()).startsWith("552 5.3.4 ");
+
+            // Declared SIZE within limit, but actual DATA exceeds configured 128-byte limit
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=128");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<rcpt@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: too big");
+            sendLine(out, "");
+            sendLine(out, "A".repeat(200));
+            sendLine(out, ".");
+            assertThat(in.readLine()).startsWith("552 5.3.4 ");
+
+            // Declared SIZE and actual DATA both within configured limit
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=30");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<rcpt@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: fits");
+            sendLine(out, "");
+            sendLine(out, "ok");
+            sendLine(out, ".");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+
+            MimeMessage[] messages = limitedServer.getReceivedMessages();
+            assertThat(messages).hasSize(1);
+            assertThat(messages[0].getSubject()).isEqualTo("fits");
+        } finally {
+            limitedServer.stop();
+        }
     }
 
     private static void sendLine(OutputStream out, String line) throws IOException {

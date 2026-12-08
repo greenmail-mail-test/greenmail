@@ -22,6 +22,7 @@ import java.util.Set;
  * <p>
  * <a href="https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.2">
  * RFC 5321 Section 4.1.1.2</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc1870">RFC 1870 (SIZE)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc6152">RFC 6152 (8BITMIME)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531 (SMTPUTF8)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc4954#section-5">RFC 4954 Section 5 (AUTH)</a>.
@@ -114,6 +115,15 @@ public class MailCommand
                         conn.send("501 5.5.4 AUTH parameter requires a value");
                         return;
                     }
+                } else if ("SIZE".equals(keyword)) {
+                    if (!isValidSizeValue(value)) {
+                        conn.send("501 5.5.4 Invalid SIZE parameter value");
+                        return;
+                    }
+                    if (exceedsMaxDataSize(value, conn.getMaxDataSize())) {
+                        conn.send("552 5.3.4 Message size exceeds fixed maximum message size");
+                        return;
+                    }
                 } else {
                     conn.send("555 5.5.4 Unsupported MAIL parameter");
                     return;
@@ -139,5 +149,30 @@ public class MailCommand
         }
 
         conn.send("250 OK");
+    }
+
+    /**
+     * Checks RFC 1870 §3 {@code size-value ::= 1*20DIGIT}.
+     */
+    private static boolean isValidSizeValue(String value) {
+        if (value == null || value.isEmpty() || value.length() > 20) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean exceedsMaxDataSize(String value, int maxDataSize) {
+        try {
+            return Long.parseLong(value) > maxDataSize;
+        } catch (NumberFormatException ex) {
+            // Valid 1..20 digit decimal string that overflows long (> Long.MAX_VALUE > maxDataSize)
+            return true;
+        }
     }
 }
