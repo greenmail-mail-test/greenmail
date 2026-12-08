@@ -2277,6 +2277,61 @@ public class SMTPCommandTest {
         }
     }
 
+    @Test
+    public void partialMultiRecipientDeliveryReplies250AndTotalFailureReplies451() throws Exception {
+        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
+            if ("fail@localhost".equals(mailAddress.getEmail())) {
+                throw new RuntimeException("simulated delivery failure");
+            }
+            return greenMail.getUserManager().getOrCreateUser(
+                mailAddress.getEmail(), mailAddress.getEmail(), mailAddress.getEmail());
+        });
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "HELO multi.example");
+            assertThat(in.readLine()).startsWith("250 ");
+
+            // 1. Partial failure (2 of 3 succeed) -> 250 OK (no client retry/duplicates)
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<first@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<fail@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<third@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: partial delivery");
+            sendLine(out, "");
+            sendLine(out, "body");
+            sendLine(out, ".");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            // 2. Total failure (0 of 1 succeed) -> 451
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<fail@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: total failure");
+            sendLine(out, "");
+            sendLine(out, "body");
+            sendLine(out, ".");
+            assertThat(in.readLine()).isEqualTo("451 Requested action aborted: local error in processing");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        assertThat(greenMail.getReceivedMessages()).hasSize(2);
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
