@@ -120,7 +120,15 @@ public class SmtpHandler extends AbstractSocketProtocolHandler {
             return;
         }
 
-        command.execute(conn, state, manager, currentLine);
+        try {
+            command.execute(conn, state, manager, currentLine);
+        } catch (RuntimeException e) {
+            if (isQuitting()) {
+                return;
+            }
+            log.error("Unexpected error executing SMTP command {}", commandName.toUpperCase(Locale.ROOT), e);
+            conn.send("451 Requested action aborted: local error in processing");
+        }
     }
 
     protected boolean commandLegalSize() {

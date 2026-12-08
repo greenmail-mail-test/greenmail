@@ -2132,6 +2132,81 @@ public class SMTPCommandTest {
         assertThat(DateTimeFormatter.RFC_1123_DATE_TIME.parse(datePart)).isNotNull();
     }
 
+    @Test
+    public void unexpectedRuntimeExceptionInCommandReplies451AndKeepsSessionOpen() throws Exception {
+        com.icegreen.greenmail.user.UserManager failingAuthUserManager =
+            new com.icegreen.greenmail.user.UserManager(greenMail.getManagers().getImapHostManager()) {
+                @Override
+                public boolean test(String userId, String password) {
+                    throw new IllegalStateException("Failed to create user with userid=" + userId);
+                }
+            };
+        SmtpManager customManager = new SmtpManager(
+            greenMail.getManagers().getImapHostManager(),
+            failingAuthUserManager
+        );
+
+        AtomicReference<Throwable> handlerError = new AtomicReference<>();
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread handlerThread = new Thread(() -> {
+                try (Socket accepted = serverSocket.accept()) {
+                    SmtpHandler handler = new SmtpHandler(
+                        new SmtpCommandRegistry(),
+                        customManager,
+                        accepted,
+                        greenMail.getSmtp().getServerSetup()
+                    );
+                    handler.run();
+                } catch (Throwable t) {
+                    handlerError.set(t);
+                }
+            });
+            handlerThread.setDaemon(true);
+            handlerThread.start();
+
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), serverSocket.getLocalPort());
+                 OutputStream out = socket.getOutputStream();
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+                assertThat(in.readLine()).startsWith("220 ");
+
+                sendLine(out, "EHLO client.example");
+                assertThat(readMultiLineResponse(in)).isNotEmpty();
+
+                String plainToken = Base64.getEncoder().encodeToString("\0user\0secret".getBytes(StandardCharsets.UTF_8));
+                sendLine(out, "AUTH PLAIN " + plainToken);
+                assertThat(in.readLine()).isEqualTo("451 Requested action aborted: local error in processing");
+
+                // Session must remain open and usable after the failed command.
+                sendLine(out, "NOOP");
+                assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+                sendLine(out, "MAIL FROM:<sender@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "RCPT TO:<recipient@localhost>");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+                sendLine(out, "DATA");
+                assertThat(in.readLine()).startsWith("354 ");
+                sendLine(out, "Subject: after runtime error");
+                sendLine(out, "");
+                sendLine(out, "still works");
+                sendLine(out, ".");
+                assertThat(in.readLine()).isEqualTo("250 OK");
+
+                sendLine(out, "QUIT");
+                assertThat(in.readLine()).startsWith("221 ");
+            }
+
+            handlerThread.join(5000);
+            assertThat(handlerThread.isAlive()).isFalse();
+        }
+
+        assertThat(handlerError.get()).isNull();
+        MimeMessage[] messages = greenMail.getReceivedMessages();
+        assertThat(messages).hasSize(1);
+        assertThat(messages[0].getSubject()).isEqualTo("after runtime error");
+    }
+
     private static void sendLine(OutputStream out, String line) throws IOException {
         out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
