@@ -1,6 +1,7 @@
 package com.icegreen.greenmail;
 
 import com.icegreen.greenmail.util.DummySSLServerSocketFactory;
+import com.icegreen.greenmail.util.DummySSLSocketFactory;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.Extension;
@@ -18,6 +19,8 @@ import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -53,6 +56,21 @@ public class DummySSLServerSocketFactoryTest {
         DummySSLServerSocketFactory factory = new DummySSLServerSocketFactory();
         KeyStore ks = factory.getKeyStore();
         assertThat(ks.containsAlias("greenmail")).isTrue();
+    }
+
+    @Test
+    public void testOnlySupportedCipherSuitesAreEnabled() throws IOException {
+        DummySSLServerSocketFactory factory = new DummySSLServerSocketFactory();
+        try (SSLServerSocket socket = (SSLServerSocket) factory.createServerSocket()) {
+            assertThat(socket.getSupportedCipherSuites()).contains(socket.getEnabledCipherSuites());
+        }
+    }
+
+    @Test
+    public void testOnlySupportedCipherSuitesAreEnabledForClientSocket() throws IOException {
+        try (SSLSocket socket = (SSLSocket) DummySSLSocketFactory.getDefault().createSocket()) {
+            assertThat(socket.getSupportedCipherSuites()).contains(socket.getEnabledCipherSuites());
+        }
     }
 
     @Test

@@ -50,7 +50,8 @@ public class DummySSLSocketFactory extends SSLSocketFactory {
 
     private Socket addAnonCipher(Socket socket) {
         SSLSocket ssl = (SSLSocket) socket;
-        ssl.setEnabledCipherSuites(DummySSLServerSocketFactory.addAnonCiphers(ssl.getEnabledCipherSuites()));
+        ssl.setEnabledCipherSuites(
+            DummySSLServerSocketFactory.addAnonCiphers(ssl.getEnabledCipherSuites(), ssl.getSupportedCipherSuites()));
         return ssl;
     }
 
