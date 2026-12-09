@@ -18,6 +18,10 @@ import java.nio.file.Files;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateException;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * DummySSLServerSocketFactory - NOT SECURE
@@ -52,6 +56,7 @@ public class DummySSLServerSocketFactory extends SSLServerSocketFactory {
     private final KeyStore ks;
 
     // From https://docs.oracle.com/javase/8/docs/technotes/guides/security/SunProviders.html#SupportedCipherSuites
+    // Only enabled if supported by the JSSE provider
     static final String[] ANONYMOUS_CIPHERS = {
         "SSL_DH_anon_EXPORT_WITH_DES40_CBC_SHA",
         "SSL_DH_anon_EXPORT_WITH_RC4_40_MD5",
@@ -150,15 +155,19 @@ public class DummySSLServerSocketFactory extends SSLServerSocketFactory {
 
     private SSLServerSocket addAnonCipher(ServerSocket socket) {
         SSLServerSocket ssl = (SSLServerSocket) socket;
-        ssl.setEnabledCipherSuites(addAnonCiphers(ssl.getEnabledCipherSuites()));
+        ssl.setEnabledCipherSuites(addAnonCiphers(ssl.getEnabledCipherSuites(), ssl.getSupportedCipherSuites()));
         return ssl;
     }
 
-    static String[] addAnonCiphers(String[] ciphers) {
-        final String[] newCiphers = new String[ciphers.length + ANONYMOUS_CIPHERS.length];
-        System.arraycopy(ciphers, 0, newCiphers, 0, ciphers.length);
-        System.arraycopy(ANONYMOUS_CIPHERS, 0, newCiphers, ciphers.length, ANONYMOUS_CIPHERS.length);
-        return newCiphers;
+    static String[] addAnonCiphers(String[] enabledCiphers, String[] supportedCiphers) {
+        final Set<String> ciphers = new LinkedHashSet<>(Arrays.asList(enabledCiphers));
+        final List<String> supported = Arrays.asList(supportedCiphers);
+        for (String anonCipher : ANONYMOUS_CIPHERS) {
+            if (supported.contains(anonCipher)) {
+                ciphers.add(anonCipher);
+            }
+        }
+        return ciphers.toArray(new String[0]);
     }
 
     private enum Holder {
