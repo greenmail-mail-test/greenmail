@@ -9,24 +9,18 @@ package com.icegreen.greenmail.mail;
 import java.io.UnsupportedEncodingException;
 import java.util.Objects;
 
-import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeUtility;
 
 public class MailAddress {
-    final String host;
-    final String user;
-    final String email;
-    final String name;
+    private final String host;
+    private final String user;
+    private final String email;
 
     public MailAddress(String str) {
+        Objects.requireNonNull(str, "Mail address must not be null");
         // Decoding the mail address in
         // case it contains non us-ascii characters
-        String decoded = decodeStr(str);
-
-        InternetAddress address = new InternetAddress();
-        address.setAddress(decoded);
-        email = address.getAddress();
-        name = address.getPersonal();
+        email = decodeStr(str);
 
         int atIndex = email.lastIndexOf('@');
         if (atIndex != -1) {
@@ -36,10 +30,6 @@ public class MailAddress {
             user = email;
             host = "";
         }
-    }
-
-    public String getName() {
-        return name;
     }
 
     public String getHost() {
@@ -69,7 +59,7 @@ public class MailAddress {
      * or the same string if it doesn't or the passed value in case
      * of an UnsupportedEncodingException.
      */
-    private String decodeStr(String str) {
+    private static String decodeStr(String str) {
         try {
             return MimeUtility.decodeText(str);
         } catch (UnsupportedEncodingException e) {
@@ -120,10 +110,9 @@ public class MailAddress {
      */
     private static int caseInsensitiveHash(String str) {
         int hash = 0;
-        for (int i = 0; i < str.length(); ) {
-            int c = str.codePointAt(i);
+        for (int i = 0; i < str.length(); i++) {
+            char c = str.charAt(i);
             hash = 31 * hash + Character.toLowerCase(Character.toUpperCase(c));
-            i += Character.charCount(c);
         }
         return hash;
     }
