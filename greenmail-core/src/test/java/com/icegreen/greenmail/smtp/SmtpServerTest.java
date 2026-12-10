@@ -27,6 +27,7 @@ import java.util.Properties;
 
 import static com.icegreen.greenmail.util.GreenMailUtil.createTextEmail;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * @author Wael Chatila
@@ -193,11 +194,9 @@ public class SmtpServerTest {
         final MimeMessage message = GreenMailUtil.createTextEmail("test@localhost", "from@localhost",
                 subject, body, greenMail.getSmtp().getServerSetup());
         Transport.send(message);
-        try {
-            Transport.send(message, "foo", "bar");
-        } catch (AuthenticationFailedException ex) {
-            assertThat(ex.getMessage()).contains(AuthCommand.AUTH_CREDENTIALS_INVALID);
-        }
+        assertThatThrownBy(() -> Transport.send(message, "foo", "bar"))
+            .isInstanceOf(AuthenticationFailedException.class)
+            .hasMessageContaining(AuthCommand.AUTH_CREDENTIALS_INVALID);
         greenMail.setUser("foo", "bar");
         Transport.send(message, "foo", "bar");
 
