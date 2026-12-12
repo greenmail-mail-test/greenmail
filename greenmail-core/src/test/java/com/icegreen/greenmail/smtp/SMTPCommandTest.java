@@ -239,13 +239,14 @@ public class SMTPCommandTest {
 
             sendLine(out, "ehlo client.example");
             List<String> lines = readMultiLineResponse(in);
-            assertThat(lines).hasSize(6);
+            assertThat(lines).hasSize(7);
             assertThat(lines.get(0)).startsWith("250-");
             assertThat(lines.subList(1, lines.size())).containsExactly(
                 "250-STARTTLS",
                 "250-AUTH " + AuthCommand.SUPPORTED_AUTH_MECHANISM,
                 "250-SIZE " + SmtpConnection.DEFAULT_MAX_DATA_SIZE,
                 "250-8BITMIME",
+                "250-DSN",
                 "250 SMTPUTF8"
             );
 
@@ -268,6 +269,7 @@ public class SMTPCommandTest {
                 "250-AUTH " + AuthCommand.SUPPORTED_AUTH_MECHANISM,
                 "250-SIZE " + SmtpConnection.DEFAULT_MAX_DATA_SIZE,
                 "250-8BITMIME",
+                "250-DSN",
                 "250 SMTPUTF8"
             );
 
@@ -293,6 +295,7 @@ public class SMTPCommandTest {
                 "250-AUTH " + AuthCommand.SUPPORTED_AUTH_MECHANISM,
                 "250-SIZE " + SmtpConnection.DEFAULT_MAX_DATA_SIZE,
                 "250-8BITMIME",
+                "250-DSN",
                 "250 SMTPUTF8"
             );
 
@@ -2360,7 +2363,12 @@ public class SMTPCommandTest {
             assertThat(in.readLine()).startsWith("221 ");
         }
 
-        assertThat(greenMail.getReceivedMessages()).hasSize(2);
+        // 2 delivered messages (first@localhost, third@localhost) + 1 RFC 3464 failure DSN to sender@localhost
+        // (no DSN for the 451-rejected second transaction per RFC 3461 §5.2.1)
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(3);
+        assertThat(received[2].getContentType()).contains("multipart/report").contains("report-type=delivery-status");
+        assertThat(received[2].getHeader("Return-Path")).containsExactly("<>");
     }
 
     private static void sendLine(OutputStream out, String line) throws IOException {

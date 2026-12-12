@@ -11,7 +11,10 @@ import com.icegreen.greenmail.smtp.auth.LoginAuthenticationState;
 import com.icegreen.greenmail.smtp.auth.PlainAuthenticationState;
 import jakarta.mail.internet.MimeMessage;
 
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 
@@ -24,6 +27,9 @@ public class MovingMessage {
     private final Set<MailAddress> toAddresses = new HashSet<>();
     private MimeMessage message;
     private boolean smtpUtf8;
+    private DsnRet dsnRet;
+    private String dsnEnvid;
+    private final Map<MailAddress, DsnRecipientParameters> dsnRecipients = new HashMap<>();
 
     /**
      * Retrieves the state object with the data used for authentication. Currently
@@ -104,6 +110,7 @@ public class MovingMessage {
      */
     public void removeRecipient(MailAddress s) {
         toAddresses.remove(s);
+        dsnRecipients.remove(s);
     }
 
     /**
@@ -121,6 +128,59 @@ public class MovingMessage {
 
     public void setSmtpUtf8(boolean smtputf8) {
         this.smtpUtf8 = smtputf8;
+    }
+
+    /**
+     * Returns the RFC 3461 {@code RET} parameter ({@code FULL} or {@code HDRS}), or {@code null} if omitted.
+     */
+    public DsnRet getDsnRet() {
+        return dsnRet;
+    }
+
+    /**
+     * Sets the RFC 3461 {@code RET} parameter.
+     */
+    public void setDsnRet(DsnRet dsnRet) {
+        this.dsnRet = dsnRet;
+    }
+
+    /**
+     * Returns the RFC 3461 {@code ENVID} parameter value (in {@code xtext} form), or {@code null} if omitted.
+     */
+    public String getDsnEnvid() {
+        return dsnEnvid;
+    }
+
+    /**
+     * Sets the RFC 3461 {@code ENVID} parameter value (in {@code xtext} form).
+     */
+    public void setDsnEnvid(String dsnEnvid) {
+        this.dsnEnvid = dsnEnvid;
+    }
+
+    /**
+     * Returns the RFC 3461 per-recipient DSN parameters for the given recipient, or {@code null} if none were supplied.
+     */
+    public DsnRecipientParameters getDsnRecipientParameters(MailAddress recipient) {
+        return dsnRecipients.get(recipient);
+    }
+
+    /**
+     * Associates RFC 3461 per-recipient DSN parameters with the given recipient.
+     */
+    public void setDsnRecipientParameters(MailAddress recipient, DsnRecipientParameters params) {
+        if (params == null) {
+            dsnRecipients.remove(recipient);
+        } else {
+            dsnRecipients.put(recipient, params);
+        }
+    }
+
+    /**
+     * Returns an unmodifiable view of all per-recipient DSN parameters on this message.
+     */
+    public Map<MailAddress, DsnRecipientParameters> getDsnRecipients() {
+        return Collections.unmodifiableMap(dsnRecipients);
     }
 
     @Override

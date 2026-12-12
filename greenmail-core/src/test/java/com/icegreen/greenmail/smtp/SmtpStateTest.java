@@ -24,6 +24,7 @@ public class SmtpStateTest {
         SmtpState state = new SmtpState();
 
         assertThat(state.isGreeted()).isFalse();
+        assertThat(state.isEhlo()).isFalse();
         assertThat(state.getHeloName()).isNull();
         assertThat(state.isAuthenticated()).isFalse();
         assertThat(state.getAuthenticationState()).isNull();
@@ -38,6 +39,7 @@ public class SmtpStateTest {
         SmtpState state = new SmtpState();
         AuthenticationState auth = new LoginAuthenticationState("alice", "secret");
         state.setHeloName("client.example");
+        state.setEhlo(true);
         state.setAuthenticationState(auth);
         state.startMailTransaction();
         state.getMessage().setReturnPath(new MailAddress("sender@example.com"));
@@ -52,6 +54,7 @@ public class SmtpStateTest {
         state.clearMessage();
 
         assertThat(state.isGreeted()).isTrue();
+        assertThat(state.isEhlo()).isTrue();
         assertThat(state.getHeloName()).isEqualTo("client.example");
         assertThat(state.isAuthenticated()).isTrue();
         assertThat(state.getAuthenticationState()).isSameAs(auth);
@@ -64,6 +67,7 @@ public class SmtpStateTest {
     public void resetSessionClearsAllState() {
         SmtpState state = new SmtpState();
         state.setHeloName("client.example");
+        state.setEhlo(true);
         state.setAuthenticationState(new LoginAuthenticationState("alice", "secret"));
         state.startMailTransaction();
         state.getMessage().addRecipient(new MailAddress("rcpt@example.com"));
@@ -71,6 +75,7 @@ public class SmtpStateTest {
         state.resetSession();
 
         assertThat(state.isGreeted()).isFalse();
+        assertThat(state.isEhlo()).isFalse();
         assertThat(state.getHeloName()).isNull();
         assertThat(state.isAuthenticated()).isFalse();
         assertThat(state.getAuthenticationState()).isNull();
