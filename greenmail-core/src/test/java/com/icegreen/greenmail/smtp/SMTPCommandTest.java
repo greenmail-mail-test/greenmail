@@ -2312,6 +2312,40 @@ public class SMTPCommandTest {
     }
 
     @Test
+    public void mailEsmtpParametersRejectedAfterHeloAndAcceptedAfterEhlo() throws Exception {
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            // Plain HELO does not negotiate ESMTP extensions
+            sendLine(out, "HELO plain.example");
+            assertThat(in.readLine()).startsWith("250 ");
+
+            sendLine(out, "MAIL FROM:<sender@localhost> BODY=8BITMIME");
+            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> SMTPUTF8");
+            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=10");
+            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> AUTH=<>");
+            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> AUTH <>");
+            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+
+            // Upgrading to EHLO enables ESMTP MAIL parameters
+            sendLine(out, "EHLO esmtp.example");
+            readMultiLineResponse(in);
+            sendLine(out, "MAIL FROM:<sender@localhost> BODY=8BITMIME SMTPUTF8 SIZE=10 AUTH=<>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+    }
+
+    @Test
     public void partialMultiRecipientDeliveryReplies250AndTotalFailureReplies451() throws Exception {
         greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
             if ("fail@localhost".equals(mailAddress.getEmail())) {
