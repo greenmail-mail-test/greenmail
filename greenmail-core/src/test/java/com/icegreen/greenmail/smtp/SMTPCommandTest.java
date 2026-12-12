@@ -2278,6 +2278,37 @@ public class SMTPCommandTest {
     }
 
     @Test
+    public void sizeParameterRejectedWhenMaxDataSizeIsZeroAndSizeNotAdvertised() throws Exception {
+        GreenMail zeroLimitServer = new GreenMail(ServerSetupTest.SMTP.dynamicPort().maxDataSize(0));
+        zeroLimitServer.start();
+        try (Socket socket = new Socket(zeroLimitServer.getSmtp().getBindTo(), zeroLimitServer.getSmtp().getPort());
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+
+            sendLine(out, "EHLO nosize.example");
+            List<String> ehloLines = readMultiLineResponse(in);
+            assertThat(ehloLines).noneMatch(line -> line.contains("SIZE"));
+
+            // SIZE is not advertised when maxDataSize == 0, so MAIL SIZE parameter must be rejected with 555
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=0");
+            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+            sendLine(out, "MAIL FROM:<sender@localhost> SIZE=10");
+            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+
+            // MAIL without SIZE parameter is still accepted
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        } finally {
+            zeroLimitServer.stop();
+        }
+    }
+
+    @Test
     public void partialMultiRecipientDeliveryReplies250AndTotalFailureReplies451() throws Exception {
         greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
             if ("fail@localhost".equals(mailAddress.getEmail())) {
