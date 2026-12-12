@@ -137,33 +137,52 @@ public class SMTPCommandTest {
             smtpTransport.connect(smtpSocket);
             assertThat(smtpTransport.isConnected()).isTrue();
 
-            // Undecodable base64: answer 535 and keep the connection open.
+            // Undecodable base64: answer 501 5.5.2 (RFC 4954 §4) and keep the connection open.
             smtpTransport.issueCommand("AUTH PLAIN !!!not-base64!!!", -1);
-            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_CREDENTIALS_INVALID);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_SYNTAX_ERROR);
             smtpTransport.issueCommand("NOOP", -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
 
-            // A decoded PLAIN message carrying CR/LF is rejected by the SASL parser; same reply.
+            // A decoded PLAIN message carrying CR/LF is rejected by the SASL parser with 535.
             smtpTransport.issueCommand("AUTH PLAIN " + Base64.getEncoder().encodeToString(
                 "\u0000crlf\r\nuser\u0000pwd".getBytes(StandardCharsets.UTF_8)), -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_CREDENTIALS_INVALID);
             smtpTransport.issueCommand("NOOP", -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
 
-            // XOAUTH2 initial response without the required parts: same reply.
+            // Undecodable base64 in XOAUTH2: answer 501 5.5.2 and keep the connection open.
+            smtpTransport.issueCommand("AUTH XOAUTH2 !!!not-base64!!!", -1);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_SYNTAX_ERROR);
+            smtpTransport.issueCommand("NOOP", -1);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
+
+            // XOAUTH2 initial response without the required parts: answer 535.
             smtpTransport.issueCommand("AUTH XOAUTH2 " + Base64.getEncoder().encodeToString(
                 "user=x".getBytes(StandardCharsets.UTF_8)), -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_CREDENTIALS_INVALID);
             smtpTransport.issueCommand("NOOP", -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
 
-            // LOGIN exchange with an undecodable base64 user name/password: same reply.
+            // LOGIN exchange with an undecodable base64 user name/password: answer 501 5.5.2.
             smtpTransport.issueCommand("AUTH LOGIN", 334);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 VXNlcm5hbWU6" /* Username: */);
             smtpTransport.issueCommand("!!!baduser!!!", -1);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_SYNTAX_ERROR);
+            smtpTransport.issueCommand("NOOP", -1);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
+
+            smtpTransport.issueCommand("AUTH LOGIN", 334);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 VXNlcm5hbWU6" /* Username: */);
+            smtpTransport.issueCommand(Base64.getEncoder().encodeToString("test".getBytes(StandardCharsets.US_ASCII)), -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 UGFzc3dvcmQ6" /* Password: */);
             smtpTransport.issueCommand("!!!badpass!!!", -1);
-            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_CREDENTIALS_INVALID);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_SYNTAX_ERROR);
+            smtpTransport.issueCommand("NOOP", -1);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
+
+            // Undecodable AUTH LOGIN initial username: answer 501 before prompting for a password.
+            smtpTransport.issueCommand("AUTH LOGIN !!!not-base64!!!", -1);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_SYNTAX_ERROR);
             smtpTransport.issueCommand("NOOP", -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
         }
@@ -1406,7 +1425,7 @@ public class SMTPCommandTest {
             assertThat(in.readLine()).isEqualTo("250 Is that all?");
 
             // Unsupported mechanism carrying bare LF/CR -> 504 (RFC 4954 §4) without forging a second line
-            sendLine(out, "AUTH UNKNOWN\n235 2.7.0 Forged");
+            sendLine(out, "AUTH UNKNOWN\n235-Forged");
             String unsupportedMechReply = in.readLine();
             assertThat(unsupportedMechReply)
                 .startsWith(AuthCommand.AUTH_UNRECOGNIZED_MECHANISM)
@@ -1525,7 +1544,15 @@ public class SMTPCommandTest {
             sendLine(out, "AUTH PLAIN");
             assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
             sendLine(out, oversized);
-            assertThat(in.readLine()).startsWith("500 Command too long.");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_EXCHANGE_LINE_TOO_LONG);
+            sendLine(out, "NOOP");
+            assertThat(in.readLine()).isEqualTo("250 Is that all?");
+
+            // Oversized AUTH LOGIN continuation
+            sendLine(out, "AUTH LOGIN");
+            assertThat(in.readLine()).isEqualTo("334 VXNlcm5hbWU6");
+            sendLine(out, oversized);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_EXCHANGE_LINE_TOO_LONG);
             sendLine(out, "NOOP");
             assertThat(in.readLine()).isEqualTo("250 Is that all?");
 
@@ -1533,7 +1560,7 @@ public class SMTPCommandTest {
             sendLine(out, "AUTH XOAUTH2");
             assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
             sendLine(out, oversized);
-            assertThat(in.readLine()).startsWith("500 Command too long.");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_EXCHANGE_LINE_TOO_LONG);
             sendLine(out, "NOOP");
             assertThat(in.readLine()).isEqualTo("250 Is that all?");
 
@@ -1612,17 +1639,19 @@ public class SMTPCommandTest {
             sendLine(out, "EHLO client.example");
             readMultiLineResponse(in);
 
-            // Trailing spaces after mechanism or initial-response must be rejected with 501 (RFC 4954 §4)
-            for (String trailingSpaceCmd : new String[]{
+            // Trailing spaces or extra arguments (even with unknown mechanism) must be rejected with 501 (RFC 4954 §4)
+            for (String invalidShapeCmd : new String[]{
                 "AUTH ",
                 "AUTH PLAIN ",
                 "AUTH LOGIN ",
                 "AUTH XOAUTH2 ",
+                "AUTH UNKNOWN ",
+                "AUTH UNKNOWN extra1 extra2",
                 "AUTH PLAIN " + goodPlain + " ",
                 "AUTH LOGIN " + userB64 + " ",
                 "AUTH XOAUTH2 " + xoauthB64 + " "
             }) {
-                sendLine(out, trailingSpaceCmd);
+                sendLine(out, invalidShapeCmd);
                 assertThat(in.readLine()).startsWith(AuthCommand.AUTH_SYNTAX_ERROR);
             }
 
@@ -1630,6 +1659,24 @@ public class SMTPCommandTest {
             sendLine(out, "AUTH LOGIN =");
             assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
             sendLine(out, passB64);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // Whitespace-only usernames must fail across all mechanisms even with authRequired=false
+            String blankPlain = Base64.getEncoder().encodeToString(
+                "\u0000   \u0000pass".getBytes(StandardCharsets.UTF_8));
+            String blankUserB64 = Base64.getEncoder().encodeToString("   ".getBytes(StandardCharsets.UTF_8));
+            String blankXoauth = Base64.getEncoder().encodeToString(
+                "user=   \u0001auth=Bearer tok\u0001\u0001".getBytes(StandardCharsets.UTF_8));
+
+            sendLine(out, "AUTH PLAIN " + blankPlain);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            sendLine(out, "AUTH LOGIN " + blankUserB64);
+            assertThat(in.readLine()).isEqualTo("334 UGFzc3dvcmQ6");
+            sendLine(out, passB64);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            sendLine(out, "AUTH XOAUTH2 " + blankXoauth);
             assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
 
             // AUTH LOGIN with CR/LF in decoded username or password must fail with 535
