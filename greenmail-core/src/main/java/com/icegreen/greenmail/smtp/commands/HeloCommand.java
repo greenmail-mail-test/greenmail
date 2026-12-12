@@ -19,6 +19,7 @@ import com.icegreen.greenmail.smtp.SmtpState;
  * <a href="https://www.rfc-editor.org/rfc/rfc4954">RFC 4954 (AUTH)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc3207">RFC 3207 (STARTTLS)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc6152">RFC 6152 (8BITMIME)</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3461">RFC 3461 (DSN)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531 (SMTPUTF8)</a>
  */
 public class HeloCommand
@@ -34,6 +35,7 @@ public class HeloCommand
         }
 
         state.setHeloName(heloName);
+        state.setEhlo(isEhlo);
         state.clearMessage();
 
         if (isEhlo) {
@@ -46,6 +48,7 @@ public class HeloCommand
                 conn.send("250-SIZE " + conn.getMaxDataSize());
             }
             conn.send("250-8BITMIME");
+            conn.send("250-DSN");
             conn.send("250 SMTPUTF8");
         } else {
             conn.send("250 " + conn.getServerGreetingsName());

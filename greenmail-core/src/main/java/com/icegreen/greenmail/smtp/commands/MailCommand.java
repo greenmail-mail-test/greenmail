@@ -6,6 +6,7 @@
  */
 package com.icegreen.greenmail.smtp.commands;
 
+import com.icegreen.greenmail.mail.DsnRet;
 import com.icegreen.greenmail.mail.MailAddress;
 import com.icegreen.greenmail.mail.MovingMessage;
 import com.icegreen.greenmail.smtp.SmtpConnection;
@@ -25,6 +26,7 @@ import java.util.Set;
  * <a href="https://www.rfc-editor.org/rfc/rfc1870">RFC 1870 (SIZE)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc6152">RFC 6152 (8BITMIME)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531 (SMTPUTF8)</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3461">RFC 3461 (DSN)</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc4954#section-5">RFC 4954 Section 5 (AUTH)</a>.
  */
 public class MailCommand
@@ -63,6 +65,8 @@ public class MailCommand
         }
 
         boolean smtpUtf8 = false;
+        DsnRet dsnRet = null;
+        String dsnEnvid = null;
         String parameters = parsed.getParameters();
         if (!parameters.isEmpty()) {
             String[] tokens = parameters.split(" ", -1);
@@ -124,6 +128,18 @@ public class MailCommand
                         conn.send("552 5.3.4 Message size exceeds fixed maximum message size");
                         return;
                     }
+                } else if ("RET".equals(keyword) && state.isEhlo()) {
+                    dsnRet = DsnParameterParser.parseRet(value);
+                    if (dsnRet == null) {
+                        conn.send("501 5.5.4 Invalid RET parameter value");
+                        return;
+                    }
+                } else if ("ENVID".equals(keyword) && state.isEhlo()) {
+                    if (!DsnParameterParser.isValidEnvid(value)) {
+                        conn.send("501 5.5.4 Invalid ENVID parameter value");
+                        return;
+                    }
+                    dsnEnvid = value;
                 } else {
                     conn.send("555 5.5.4 Unsupported MAIL parameter");
                     return;
@@ -146,6 +162,12 @@ public class MailCommand
         }
         if (smtpUtf8) {
             msg.setSmtpUtf8(true);
+        }
+        if (dsnRet != null) {
+            msg.setDsnRet(dsnRet);
+        }
+        if (dsnEnvid != null) {
+            msg.setDsnEnvid(dsnEnvid);
         }
 
         conn.send("250 OK");

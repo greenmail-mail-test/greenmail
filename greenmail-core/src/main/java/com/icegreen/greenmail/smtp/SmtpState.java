@@ -12,6 +12,7 @@ import com.icegreen.greenmail.smtp.auth.AuthenticationState;
 public class SmtpState {
     MovingMessage currentMessage;
     private String heloName;
+    private boolean ehlo;
     private AuthenticationState authenticationState;
     private boolean mailTransactionActive;
 
@@ -50,6 +51,24 @@ public class SmtpState {
      */
     public boolean isGreeted() {
         return heloName != null;
+    }
+
+    /**
+     * Returns whether the client greeted with {@code EHLO} (Extended SMTP) rather than {@code HELO}.
+     *
+     * @return {@code true} if the current session greeting was {@code EHLO}
+     */
+    public boolean isEhlo() {
+        return ehlo;
+    }
+
+    /**
+     * Sets whether the current session greeting was {@code EHLO}.
+     *
+     * @param ehlo {@code true} for {@code EHLO}, {@code false} for {@code HELO}
+     */
+    public void setEhlo(boolean ehlo) {
+        this.ehlo = ehlo;
     }
 
     /**
@@ -132,6 +151,7 @@ public class SmtpState {
      */
     public void resetSession() {
         heloName = null;
+        ehlo = false;
         authenticationState = null;
         clearMessage();
     }

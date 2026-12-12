@@ -6,6 +6,8 @@
  */
 package com.icegreen.greenmail.smtp.commands;
 
+import com.icegreen.greenmail.mail.DsnNotify;
+import com.icegreen.greenmail.mail.DsnRecipientParameters;
 import com.icegreen.greenmail.mail.MailAddress;
 import com.icegreen.greenmail.smtp.SmtpConnection;
 import com.icegreen.greenmail.smtp.SmtpManager;
@@ -19,7 +21,8 @@ import java.util.Set;
  * RCPT command.
  * <p>
  * <a href="https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.3">
- * RFC 5321 Section 4.1.1.3</a>
+ * RFC 5321 Section 4.1.1.3</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3461">RFC 3461 (DSN)</a>
  * <pre>
  * "RCPT TO:" ("&lt;Postmaster@" domain "&gt;" / "&lt;Postmaster&gt;" / Forward-Path)
  *            [SP Rcpt-parameters] CRLF
@@ -51,6 +54,8 @@ public class RcptCommand
             return;
         }
 
+        Set<DsnNotify> dsnNotify = null;
+        String dsnOrcpt = null;
         String parameters = parsed.getParameters();
         if (!parameters.isEmpty()) {
             String[] tokens = parameters.split(" ", -1);
@@ -72,11 +77,18 @@ public class RcptCommand
                     conn.send("501 5.5.4 Duplicate RCPT parameter");
                     return;
                 }
-                if ("NOTIFY".equals(keyword) || "ORCPT".equals(keyword)) {
-                    if (value == null) {
-                        conn.send("501 5.5.4 " + keyword + " parameter requires a value");
+                if ("NOTIFY".equals(keyword) && state.isEhlo()) {
+                    dsnNotify = DsnParameterParser.parseNotify(value);
+                    if (dsnNotify == null) {
+                        conn.send("501 5.5.4 Invalid NOTIFY parameter value");
                         return;
                     }
+                } else if ("ORCPT".equals(keyword) && state.isEhlo()) {
+                    if (!DsnParameterParser.isValidOrcpt(value)) {
+                        conn.send("501 5.5.4 Invalid ORCPT parameter value");
+                        return;
+                    }
+                    dsnOrcpt = value;
                 } else {
                     conn.send("555 5.5.4 Unsupported RCPT parameter");
                     return;
@@ -93,6 +105,9 @@ public class RcptCommand
         }
 
         state.getMessage().addRecipient(toAddr);
+        if (dsnNotify != null || dsnOrcpt != null) {
+            state.getMessage().setDsnRecipientParameters(toAddr, new DsnRecipientParameters(dsnNotify, dsnOrcpt));
+        }
         conn.send("250 OK");
     }
 }

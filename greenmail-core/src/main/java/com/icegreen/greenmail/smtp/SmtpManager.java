@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
 import com.icegreen.greenmail.imap.ImapHostManager;
+import com.icegreen.greenmail.mail.DsnRecipientParameters;
 import com.icegreen.greenmail.mail.MailAddress;
 import com.icegreen.greenmail.mail.MovingMessage;
 import com.icegreen.greenmail.user.UserManager;
@@ -63,11 +64,16 @@ public class SmtpManager {
         int delivered = 0;
         IllegalStateException firstFailure = null;
         MovingMessage msg = state.getMessage();
+        List<DsnGenerator.RecipientStatus> dsnStatuses = new ArrayList<>();
         try {
             for (MailAddress address : msg.getToAddresses()) {
+                DsnRecipientParameters dsnParams = msg.getDsnRecipientParameters(address);
                 try {
                     incomingQueue.handle(msg, address);
                     delivered++;
+                    if (dsnParams != null && dsnParams.shouldNotifyOnSuccess()) {
+                        dsnStatuses.add(DsnGenerator.RecipientStatus.delivered(address, dsnParams));
+                    }
                 } catch (IllegalStateException e) {
                     log.error("Can not deliver message {} to {}", msg, address, e);
                     if (firstFailure == null) {
@@ -75,6 +81,23 @@ public class SmtpManager {
                     } else {
                         firstFailure.addSuppressed(e);
                     }
+                    if (dsnParams == null || dsnParams.shouldNotifyOnFailure()) {
+                        dsnStatuses.add(DsnGenerator.RecipientStatus.failed(
+                            address, dsnParams, extractFailureDiagnostic(e)));
+                    }
+                }
+            }
+            // RFC 3461 §5.2.1 & RFC 5321 §6.1: Only generate a DSN when the transaction is accepted
+            // (at least one recipient delivered) and the reverse-path is non-null. If all recipients
+            // failed (delivered == 0), send() throws below so DATA replies 451; a server that rejects
+            // DATA with 4xx/5xx must not also emit a failure DSN.
+            if (delivered > 0 && msg.getReturnPath() != null && !dsnStatuses.isEmpty()) {
+                try {
+                    MovingMessage dsnMsg = DsnGenerator.createDsnMessage(msg, dsnStatuses);
+                    incomingQueue.handle(dsnMsg, msg.getReturnPath());
+                    delivered++;
+                } catch (Exception dsnEx) {
+                    log.error("Can not deliver DSN message to {}", msg.getReturnPath(), dsnEx);
                 }
             }
         } finally {
@@ -85,6 +108,14 @@ public class SmtpManager {
         if (delivered == 0 && firstFailure != null) {
             throw firstFailure;
         }
+    }
+
+    private static String extractFailureDiagnostic(IllegalStateException e) {
+        Throwable cause = e.getCause();
+        if (cause != null && cause.getMessage() != null && !cause.getMessage().isEmpty()) {
+            return cause.getMessage();
+        }
+        return e.getMessage();
     }
 
     private void notifyWaiters(int deliveredCount) {
