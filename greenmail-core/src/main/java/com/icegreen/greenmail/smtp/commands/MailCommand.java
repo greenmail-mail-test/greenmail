@@ -115,7 +115,7 @@ public class MailCommand
                         conn.send("501 5.5.4 AUTH parameter requires a value");
                         return;
                     }
-                } else if ("SIZE".equals(keyword)) {
+                } else if ("SIZE".equals(keyword) && conn.getMaxDataSize() > 0) {
                     if (!isValidSizeValue(value)) {
                         conn.send("501 5.5.4 Invalid SIZE parameter value");
                         return;
