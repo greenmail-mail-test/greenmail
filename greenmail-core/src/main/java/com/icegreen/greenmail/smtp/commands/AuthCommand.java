@@ -12,27 +12,32 @@ import com.icegreen.greenmail.smtp.SmtpManager;
 import com.icegreen.greenmail.smtp.SmtpState;
 import com.icegreen.greenmail.smtp.auth.AuthenticationState;
 import com.icegreen.greenmail.smtp.auth.LoginAuthenticationState;
+import com.icegreen.greenmail.smtp.auth.OAuthBearerAuthenticationState;
 import com.icegreen.greenmail.smtp.auth.PlainAuthenticationState;
 import com.icegreen.greenmail.smtp.auth.XOAuth2AuthenticationState;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.EncodingUtil;
 import com.icegreen.greenmail.util.SaslMessage;
+import com.icegreen.greenmail.util.SaslOAuthBearerMessage;
 import com.icegreen.greenmail.util.SaslXoauth2Message;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 
 /**
  * AUTH command.
  * <pre>
- * Supported: PLAIN, LOGIN, XOAUTH2
+ * Supported: PLAIN, LOGIN, XOAUTH2, OAUTHBEARER
  * AUTH mechanism [initial-response]
  * </pre>
  * <a href="https://tools.ietf.org/html/rfc4954">RFC4954</a>
  * <a href="https://tools.ietf.org/html/rfc4616">RFC4616</a>
  * <a href="https://tools.ietf.org/html/rfc2554">RFC2554</a>
  * <a href="https://www.rfc-editor.org/rfc/rfc7628">RFC7628</a>
+ * <a href="https://developers.google.com/gmail/imap/xoauth2-protocol">XOAUTH2</a>
  * <a href="http://www.iana.org/assignments/sasl-mechanisms/sasl-mechanisms.xhtml">SASL mechanisms</a>
  * <a href="https://datatracker.ietf.org/doc/draft-murchison-sasl-login/">SASL LOGIN</a>
  */
@@ -50,11 +55,16 @@ public class AuthCommand extends SmtpCommand {
     @Deprecated
     public static final String SMTP_SYNTAX_ERROR = "500 syntax error";
     public static final String SMTP_SERVER_CONTINUATION = "334 "; /* with space !!! */
+    public static final String XOAUTH2_ERROR_CHALLENGE = SMTP_SERVER_CONTINUATION
+        + Base64.getEncoder().encodeToString("{\"status\":\"400\",\"schemes\":\"Bearer\"}".getBytes(StandardCharsets.UTF_8));
+    public static final String OAUTHBEARER_ERROR_CHALLENGE = SMTP_SERVER_CONTINUATION
+        + Base64.getEncoder().encodeToString("{\"status\":\"invalid_token\"}".getBytes(StandardCharsets.UTF_8));
 
     public enum AuthMechanism {
         PLAIN,
         LOGIN,
-        XOAUTH2
+        XOAUTH2,
+        OAUTHBEARER
     }
 
     public static final String SUPPORTED_AUTH_MECHANISM = getValuesWsSeparated();
@@ -98,6 +108,8 @@ public class AuthCommand extends SmtpCommand {
             authPlain(conn, state, manager, commandParts);
         } else if (AuthMechanism.XOAUTH2.name().equalsIgnoreCase(authMechanismValue)) {
             authXOAuth2(conn, state, manager, commandParts);
+        } else if (AuthMechanism.OAUTHBEARER.name().equalsIgnoreCase(authMechanismValue)) {
+            authOAuthBearer(conn, state, manager, commandParts);
         } else {
             conn.send(AUTH_UNRECOGNIZED_MECHANISM + ". Only auth mechanisms " +
                 Arrays.toString(AuthMechanism.values()) + " supported.");
@@ -235,11 +247,11 @@ public class AuthCommand extends SmtpCommand {
             } else {
                 log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
             }
-            conn.send(AUTH_CREDENTIALS_INVALID);
+            failXOAuth2(conn);
             return;
         }
         if (authenticationContext.getUsername().trim().isEmpty()) {
-            conn.send(AUTH_CREDENTIALS_INVALID);
+            failXOAuth2(conn);
             return;
         }
         if (manager.getUserManager().test(authenticationContext.getUsername(),
@@ -247,8 +259,95 @@ public class AuthCommand extends SmtpCommand {
             state.setAuthenticationState(authenticationContext);
             conn.send(AUTH_SUCCEDED);
         } else {
-            conn.send(AUTH_CREDENTIALS_INVALID);
+            failXOAuth2(conn);
         }
+    }
+
+    /**
+     * Completes a failed XOAUTH2 exchange by sending the base64-encoded JSON error challenge,
+     * reading the client's acknowledgement (typically an empty line), and replying with {@code 535}.
+     */
+    private void failXOAuth2(SmtpConnection conn) throws IOException {
+        conn.send(XOAUTH2_ERROR_CHALLENGE);
+        String clientAck = readContinuationResponse(conn);
+        if (clientAck == null) {
+            return;
+        }
+        conn.send(AUTH_CREDENTIALS_INVALID);
+    }
+
+    private void authOAuthBearer(SmtpConnection conn, SmtpState state, SmtpManager manager,
+            String[] commandParts) throws IOException {
+        String initialResponse = readInitialResponse(conn, commandParts, "");
+        if (initialResponse == null) {
+            return;
+        }
+
+        final String decoded;
+        try {
+            decoded = EncodingUtil.decodeBase64(initialResponse);
+        } catch (IllegalArgumentException ex) {
+            // RFC 4954 §4: undecodable base64 SHOULD be rejected with 501.
+            if (log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded OAUTHBEARER message", ex);
+            } else {
+                log.warn("Invalid base64 in OAUTHBEARER authentication response. Enable debug logging for details.");
+            }
+            conn.send(AUTH_SYNTAX_ERROR);
+            return;
+        }
+
+        final SaslOAuthBearerMessage oauthBearerMessage;
+        try {
+            oauthBearerMessage = SaslOAuthBearerMessage.parse(decoded);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Invalid OAUTHBEARER message payload", ex);
+            } else {
+                log.warn("Invalid OAUTHBEARER authentication response. Enable debug logging for details.");
+            }
+            failOAuthBearer(conn);
+            return;
+        }
+
+        if (oauthBearerMessage.getUsername() == null || oauthBearerMessage.getUsername().trim().isEmpty()) {
+            failOAuthBearer(conn);
+            return;
+        }
+
+        if (manager.getUserManager().test(oauthBearerMessage.getUsername(),
+            oauthBearerMessage.getAccessToken())) {
+            state.setAuthenticationState(new OAuthBearerAuthenticationState(oauthBearerMessage));
+            conn.send(AUTH_SUCCEDED);
+        } else {
+            failOAuthBearer(conn);
+        }
+    }
+
+    /**
+     * Completes a failed OAUTHBEARER exchange per RFC 7628 §3.2.2 and §3.2.3 by sending the
+     * base64-encoded JSON error challenge, awaiting the client's dummy {@code %x01} ({@code AQ==})
+     * completion response, and replying with {@code 535}.
+     */
+    private void failOAuthBearer(SmtpConnection conn) throws IOException {
+        conn.send(OAUTHBEARER_ERROR_CHALLENGE);
+        String clientAck = readContinuationResponse(conn);
+        if (clientAck == null) {
+            return;
+        }
+        try {
+            EncodingUtil.decodeBase64(clientAck);
+        } catch (IllegalArgumentException ex) {
+            // RFC 4954 §4: undecodable base64 SHOULD be rejected with 501.
+            if (log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded OAUTHBEARER error acknowledgement", ex);
+            } else {
+                log.warn("Invalid base64 in OAUTHBEARER error acknowledgement. Enable debug logging for details.");
+            }
+            conn.send(AUTH_SYNTAX_ERROR);
+            return;
+        }
+        conn.send(AUTH_CREDENTIALS_INVALID);
     }
 
     private String readInitialResponse(SmtpConnection conn, String[] commandParts, String challenge) throws IOException {
