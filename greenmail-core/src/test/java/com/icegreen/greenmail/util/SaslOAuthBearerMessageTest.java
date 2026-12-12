@@ -1,0 +1,97 @@
+package com.icegreen.greenmail.util;
+
+import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.Assert.assertThrows;
+
+public class SaslOAuthBearerMessageTest {
+
+    @Test
+    public void testValidFullMessage() {
+        // RFC 7628 §3.1.2 example
+        String raw = "n,a=user@example.com,\u0001host=server.example.com\u0001port=587\u0001auth=Bearer mF_9.B5f-4.1JqM\u0001\u0001";
+        String encoded = Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+
+        SaslOAuthBearerMessage message = SaslOAuthBearerMessage.parseBase64Encoded(encoded);
+        assertThat(message.getUsername()).isEqualTo("user@example.com");
+        assertThat(message.getAccessToken()).isEqualTo("mF_9.B5f-4.1JqM");
+        assertThat(message.getHost()).isEqualTo("server.example.com");
+        assertThat(message.getPort()).isEqualTo(587);
+    }
+
+    @Test
+    public void testValidMinimalAndOmittedAuthzid() {
+        SaslOAuthBearerMessage withUser = SaslOAuthBearerMessage.parse(
+            "n,a=alice@example.com,\u0001auth=Bearer tok123\u0001\u0001");
+        assertThat(withUser.getUsername()).isEqualTo("alice@example.com");
+        assertThat(withUser.getAccessToken()).isEqualTo("tok123");
+        assertThat(withUser.getHost()).isNull();
+        assertThat(withUser.getPort()).isNull();
+
+        SaslOAuthBearerMessage withoutUser = SaslOAuthBearerMessage.parse(
+            "n,,\u0001auth=bearer tok456\u0001\u0001");
+        assertThat(withoutUser.getUsername()).isNull();
+        assertThat(withoutUser.getAccessToken()).isEqualTo("tok456");
+    }
+
+    @Test
+    public void testUnescapesGs2SaslName() {
+        // RFC 5801 §4: =2C -> ',', =3D -> '='
+        SaslOAuthBearerMessage message = SaslOAuthBearerMessage.parse(
+            "n,a=user=2Cname=3D1@example.com,\u0001auth=Bearer tok\u0001\u0001");
+        assertThat(message.getUsername()).isEqualTo("user,name=1@example.com");
+        assertThat(message.getAccessToken()).isEqualTo("tok");
+    }
+
+    @Test
+    public void testIgnoresUnknownAlphaExtensionKeys() {
+        SaslOAuthBearerMessage message = SaslOAuthBearerMessage.parse(
+            "n,a=user@example.com,\u0001custom=val\u0001auth=Bearer tok\u0001\u0001");
+        assertThat(message.getUsername()).isEqualTo("user@example.com");
+        assertThat(message.getAccessToken()).isEqualTo("tok");
+    }
+
+    @Test
+    public void testRejectsInvalidInputs() {
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(null));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parseBase64Encoded(null));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parseBase64Encoded("!!!not-base64!!!"));
+        // Dummy/discovery response (single %x01) has no auth token
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("\u0001"));
+        // Missing auth attribute or empty Bearer token
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001host=h\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Bearer \u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Basic abc\u0001\u0001"));
+        // Invalid GS2 headers
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("y,,\u0001auth=Bearer tok\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("p=tls-unique,,\u0001auth=Bearer tok\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=,\u0001auth=Bearer tok\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=bad=20esc,\u0001auth=Bearer tok\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=bad,comma,\u0001auth=Bearer tok\u0001\u0001"));
+        // Duplicate key or non-alpha key
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001auth=Bearer t1\u0001auth=Bearer t2\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001key1=val\u0001auth=Bearer t1\u0001\u0001"));
+        // Invalid ports
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001port=0\u0001auth=Bearer t1\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001port=0587\u0001auth=Bearer t1\u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001port=70000\u0001auth=Bearer t1\u0001\u0001"));
+        // CR/LF injection
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
+            "n,a=u\r\n235 ok,\u0001auth=Bearer t1\u0001\u0001"));
+        // Missing or extra trailing ^A
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001auth=Bearer t1\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001auth=Bearer t1\u0001\u0001\u0001"));
+    }
+}

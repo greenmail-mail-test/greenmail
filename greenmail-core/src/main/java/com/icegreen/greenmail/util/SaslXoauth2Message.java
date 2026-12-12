@@ -55,7 +55,7 @@ public class SaslXoauth2Message {
 
     /**
      * Parses a SASL XOAUTH2 mechanism message.
-     * See <a href="https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth#sasl-xoauth2">RFC 7628</a> for details.
+     * See <a href="https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth#sasl-xoauth2">SASL XOAUTH2</a> for details.
      * <p>
      *     Message format: base64("user=" + userName + "^Aauth=Bearer " + accessToken + "^A^A")
      *     ^A represents a Control + A (%x01).

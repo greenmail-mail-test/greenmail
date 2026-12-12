@@ -217,10 +217,14 @@ public class SmtpServerTest {
             smtpTransport.connect();
             assertThat(smtpTransport.getExtensionParameter("AUTH")).contains("XOAUTH2");
 
-            // Unauthenticated response
+            // Unauthenticated response: XOAUTH2 sends 334 JSON error challenge, then 535 after client empty line
             smtpTransport.issueCommand(
                 "AUTH XOAUTH2 dXNlcj1zb21ldXNlckBleGFtcGxlLmNvbQFhdXRoPUJlY" +
                     "XJlciB5YTI5LnZGOWRmdDRxbVRjMk52YjNSbGNrQmhkSFJoZG1semRHRXVZMjl0Q2cBAQ==",
+                334);
+            assertThat(smtpTransport.getLastServerResponse()).startsWith("334 ");
+            smtpTransport.issueCommand(
+                "",
                 // https://datatracker.ietf.org/doc/html/rfc4954#section-6: 535
                 535);
             assertThat(smtpTransport.getLastServerResponse()).startsWith("535 5.7.8  Authentication credentials invalid");

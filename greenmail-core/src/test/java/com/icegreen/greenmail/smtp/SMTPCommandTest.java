@@ -2,6 +2,7 @@ package com.icegreen.greenmail.smtp;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.smtp.auth.AuthenticationState;
+import com.icegreen.greenmail.smtp.auth.OAuthBearerAuthenticationState;
 import com.icegreen.greenmail.smtp.auth.UsernameAuthentication;
 import com.icegreen.greenmail.smtp.commands.AuthCommand;
 import com.icegreen.greenmail.smtp.commands.SmtpCommandRegistry;
@@ -156,14 +157,23 @@ public class SMTPCommandTest {
             smtpTransport.issueCommand("NOOP", -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
 
-            // XOAUTH2 initial response without the required parts: answer 535.
+            // XOAUTH2 initial response without the required parts: 334 JSON error challenge,
+            // then client empty line -> 535, keeping the connection open.
             smtpTransport.issueCommand("AUTH XOAUTH2 " + Base64.getEncoder().encodeToString(
-                "user=x".getBytes(StandardCharsets.UTF_8)), -1);
+                "user=x".getBytes(StandardCharsets.UTF_8)), 334);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.XOAUTH2_ERROR_CHALLENGE);
+            smtpTransport.issueCommand("", -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_CREDENTIALS_INVALID);
             smtpTransport.issueCommand("NOOP", -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
 
-            // LOGIN exchange with an undecodable base64 user name/password: answer 501 5.5.2.
+            // Undecodable base64 in XOAUTH2: 501 5.5.2 (RFC 4954 §4) without error challenge.
+            smtpTransport.issueCommand("AUTH XOAUTH2 !!!not-base64!!!", -1);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_SYNTAX_ERROR);
+            smtpTransport.issueCommand("NOOP", -1);
+            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
+
+            // LOGIN exchange with an undecodable base64 user name/password: same reply.
             smtpTransport.issueCommand("AUTH LOGIN", 334);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 VXNlcm5hbWU6" /* Username: */);
             smtpTransport.issueCommand("!!!baduser!!!", -1);
@@ -517,8 +527,10 @@ public class SMTPCommandTest {
             sendLine(out, Base64.getEncoder().encodeToString("wrongpass".getBytes(StandardCharsets.UTF_8)));
             assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
 
-            // Failed XOAUTH2
+            // Failed XOAUTH2 (334 JSON error challenge -> empty line -> 535)
             sendLine(out, "AUTH XOAUTH2 " + badXoauth2);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.XOAUTH2_ERROR_CHALLENGE);
+            sendLine(out, "");
             assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
 
             // Sending without succeeding AUTH must deliver with null AuthenticationState.
@@ -1647,9 +1659,11 @@ public class SMTPCommandTest {
                 "AUTH XOAUTH2 ",
                 "AUTH UNKNOWN ",
                 "AUTH UNKNOWN extra1 extra2",
+                "AUTH OAUTHBEARER ",
                 "AUTH PLAIN " + goodPlain + " ",
                 "AUTH LOGIN " + userB64 + " ",
-                "AUTH XOAUTH2 " + xoauthB64 + " "
+                "AUTH XOAUTH2 " + xoauthB64 + " ",
+                "AUTH OAUTHBEARER " + xoauthB64 + " "
             }) {
                 sendLine(out, invalidShapeCmd);
                 assertThat(in.readLine()).startsWith(AuthCommand.AUTH_SYNTAX_ERROR);
@@ -1667,6 +1681,8 @@ public class SMTPCommandTest {
             String blankUserB64 = Base64.getEncoder().encodeToString("   ".getBytes(StandardCharsets.UTF_8));
             String blankXoauth = Base64.getEncoder().encodeToString(
                 "user=   \u0001auth=Bearer tok\u0001\u0001".getBytes(StandardCharsets.UTF_8));
+            String blankOAuthBearer = Base64.getEncoder().encodeToString(
+                "n,a=   ,\u0001auth=Bearer tok\u0001\u0001".getBytes(StandardCharsets.UTF_8));
 
             sendLine(out, "AUTH PLAIN " + blankPlain);
             assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
@@ -1677,6 +1693,13 @@ public class SMTPCommandTest {
             assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
 
             sendLine(out, "AUTH XOAUTH2 " + blankXoauth);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.XOAUTH2_ERROR_CHALLENGE);
+            sendLine(out, "");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            sendLine(out, "AUTH OAUTHBEARER " + blankOAuthBearer);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            sendLine(out, "AQ==");
             assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
 
             // AUTH LOGIN with CR/LF in decoded username or password must fail with 535
@@ -1696,6 +1719,130 @@ public class SMTPCommandTest {
             sendLine(out, "QUIT");
             assertThat(in.readLine()).startsWith("221 ");
         }
+    }
+
+    @Test
+    public void authOAuthBearerSuccessAndRfc7628ErrorChallengeFlow() throws Exception {
+        greenMail.getUserManager().createUser("oauth@localhost", "oauth@localhost", "valid-token");
+        AtomicReference<AuthenticationState> capturedAuthState = new AtomicReference<>();
+        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
+            capturedAuthState.set(msg.getAuthenticationState());
+            return greenMail.getUserManager().getUser("oauth@localhost");
+        });
+
+        String validPayload = Base64.getEncoder().encodeToString(
+            "n,a=oauth@localhost,\u0001host=localhost\u0001port=3025\u0001auth=Bearer valid-token\u0001\u0001"
+                .getBytes(StandardCharsets.UTF_8));
+        String wrongTokenPayload = Base64.getEncoder().encodeToString(
+            "n,a=oauth@localhost,\u0001auth=Bearer wrong-token\u0001\u0001"
+                .getBytes(StandardCharsets.UTF_8));
+        String noAuthzidPayload = Base64.getEncoder().encodeToString(
+            "n,,\u0001auth=Bearer valid-token\u0001\u0001"
+                .getBytes(StandardCharsets.UTF_8));
+        String dummyDiscovery = Base64.getEncoder().encodeToString("\u0001".getBytes(StandardCharsets.UTF_8)); // AQ==
+
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            List<String> ehloLines = readMultiLineResponse(in);
+            assertThat(ehloLines).anyMatch(line -> line.contains("AUTH ") && line.contains("OAUTHBEARER"));
+
+            // Invalid base64 -> immediate 501 5.5.2 (RFC 4954 §4)
+            sendLine(out, "AUTH OAUTHBEARER !!!not-base64!!!");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SYNTAX_ERROR);
+
+            // Failed OAUTHBEARER (wrong token): 334 <base64-json> -> client AQ== -> 535 (RFC 7628 §3.2.2–3.2.3)
+            sendLine(out, "AUTH OAUTHBEARER " + wrongTokenPayload);
+            String challenge = in.readLine();
+            assertThat(challenge).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            String decodedJson = new String(
+                Base64.getDecoder().decode(challenge.substring("334 ".length())), StandardCharsets.UTF_8);
+            assertThat(decodedJson).contains("\"status\":\"invalid_token\"");
+            sendLine(out, dummyDiscovery);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // Discovery dummy initial response (AQ==) -> 334 JSON error challenge -> AQ== -> 535
+            sendLine(out, "AUTH OAUTHBEARER " + dummyDiscovery);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            sendLine(out, dummyDiscovery);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
+
+            // Missing authzid (n,,) -> 334 JSON error challenge -> "*" cancel -> 501
+            sendLine(out, "AUTH OAUTHBEARER " + noAuthzidPayload);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            sendLine(out, "*");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CANCELED);
+
+            // Invalid base64 in error acknowledgement -> 501 5.5.2
+            sendLine(out, "AUTH OAUTHBEARER " + wrongTokenPayload);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            sendLine(out, "!!!bad-ack!!!");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SYNTAX_ERROR);
+
+            // XOAUTH2 cancel during error challenge -> 501
+            String badXoauth2 = Base64.getEncoder().encodeToString(
+                "user=oauth@localhost\u0001auth=Bearer wrong\u0001\u0001".getBytes(StandardCharsets.UTF_8));
+            sendLine(out, "AUTH XOAUTH2 " + badXoauth2);
+            String xoauthChallenge = in.readLine();
+            assertThat(xoauthChallenge).isEqualTo(AuthCommand.XOAUTH2_ERROR_CHALLENGE);
+            String xoauthJson = new String(
+                Base64.getDecoder().decode(xoauthChallenge.substring("334 ".length())), StandardCharsets.UTF_8);
+            assertThat(xoauthJson).contains("\"status\":\"400\"");
+            sendLine(out, "*");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CANCELED);
+
+            // Continuation cancel with "*"
+            sendLine(out, "AUTH OAUTHBEARER");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
+            sendLine(out, "*");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_CANCELED);
+
+            // Successful OAUTHBEARER via continuation and verify AuthenticationState
+            sendLine(out, "AUTH OAUTHBEARER");
+            assertThat(in.readLine()).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
+            sendLine(out, validPayload);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(out, "MAIL FROM:<sender@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "RCPT TO:<oauth@localhost>");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+            sendLine(out, "DATA");
+            assertThat(in.readLine()).startsWith("354 ");
+            sendLine(out, "Subject: oauthbearer\r\n\r\nbody\r\n.");
+            assertThat(in.readLine()).isEqualTo("250 OK");
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        // Also verify inline initial-response succeeds on a fresh connection
+        try (Socket socket = new Socket(hostAddress, port);
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).startsWith("220 ");
+            sendLine(out, "EHLO client.example");
+            readMultiLineResponse(in);
+
+            sendLine(out, "AUTH OAUTHBEARER " + validPayload);
+            assertThat(in.readLine()).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+
+            sendLine(out, "QUIT");
+            assertThat(in.readLine()).startsWith("221 ");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        assertThat(capturedAuthState.get()).isInstanceOf(OAuthBearerAuthenticationState.class);
+        OAuthBearerAuthenticationState oauthState = (OAuthBearerAuthenticationState) capturedAuthState.get();
+        assertThat(oauthState.getType()).isEqualTo("OAUTHBEARER");
+        assertThat(oauthState.getUsername()).isEqualTo("oauth@localhost");
+        assertThat(oauthState.getAccessToken()).isEqualTo("valid-token");
+        assertThat(oauthState.getHost()).isEqualTo("localhost");
+        assertThat(oauthState.getPort()).isEqualTo(3025);
     }
 
     @Test
