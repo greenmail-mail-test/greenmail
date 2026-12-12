@@ -200,7 +200,7 @@ public class SmtpServerTest {
         greenMail.setUser("foo", "bar");
         Transport.send(message, "foo", "bar");
 
-        greenMail.waitForIncomingEmail(1500, 3);
+        greenMail.waitForIncomingEmail(1500, 2);
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(2);
         for (MimeMessage receivedMsg : emails) {
