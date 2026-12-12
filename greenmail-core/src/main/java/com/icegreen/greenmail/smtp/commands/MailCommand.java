@@ -82,6 +82,10 @@ public class MailCommand
                         && i + 1 < tokens.length
                         && tokens[i + 1].startsWith("<")
                         && tokens[i + 1].endsWith(">")) {
+                    if (!state.isEhlo()) {
+                        conn.send("555 5.5.4 Unsupported MAIL parameter");
+                        return;
+                    }
                     if (!seenKeywords.add("AUTH")) {
                         conn.send("501 5.5.4 Duplicate MAIL parameter");
                         return;
@@ -100,6 +104,10 @@ public class MailCommand
                 }
                 if (!seenKeywords.add(keyword)) {
                     conn.send("501 5.5.4 Duplicate MAIL parameter");
+                    return;
+                }
+                if (!state.isEhlo()) {
+                    conn.send("555 5.5.4 Unsupported MAIL parameter");
                     return;
                 }
 
@@ -128,13 +136,13 @@ public class MailCommand
                         conn.send("552 5.3.4 Message size exceeds fixed maximum message size");
                         return;
                     }
-                } else if ("RET".equals(keyword) && state.isEhlo()) {
+                } else if ("RET".equals(keyword)) {
                     dsnRet = DsnParameterParser.parseRet(value);
                     if (dsnRet == null) {
                         conn.send("501 5.5.4 Invalid RET parameter value");
                         return;
                     }
-                } else if ("ENVID".equals(keyword) && state.isEhlo()) {
+                } else if ("ENVID".equals(keyword)) {
                     if (!DsnParameterParser.isValidEnvid(value)) {
                         conn.send("501 5.5.4 Invalid ENVID parameter value");
                         return;
