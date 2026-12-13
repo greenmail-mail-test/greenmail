@@ -31,7 +31,6 @@
     <url>
       https://github.com/greenmail-mail-test/greenmail
     </url>
-    <tag>release-2.1.13</tag>
   </scm>
 
   <issueManagement>
@@ -147,16 +146,8 @@
           <version>3.7.0</version>
           <configuration>
             <workingDirectory>${project.build.directory}</workingDirectory>
-            <argLine>@{argLine} -Djava.net.preferIPv4Stack=true</argLine>
+            <argLine>@{argLine} -Djava.net.preferIPv4Stack=true --add-opens=java.base/sun.security.x509=ALL-UNNAMED</argLine>
           </configuration>
-          <executions>
-            <execution>
-              <goals>
-                <goal>integration-test</goal>
-                <goal>verify</goal>
-              </goals>
-            </execution>
-          </executions>
         </plugin>
         <plugin>
           <artifactId>maven-jar-plugin</artifactId>
@@ -189,40 +180,14 @@
           <version>3.4.0</version>
         </plugin>
         <plugin>
-          <artifactId>maven-site-plugin</artifactId>
-          <version>4.0.0-M16</version>
-        </plugin>
-        <plugin>
-          <artifactId>maven-surefire-report-plugin</artifactId>
-          <version>3.7.0</version>
-        </plugin>
-        <plugin>
-          <artifactId>maven-project-info-reports-plugin</artifactId>
-          <version>3.9.0</version>
-        </plugin>
-        <plugin>
-          <artifactId>maven-checkstyle-plugin</artifactId>
-          <version>3.6.0</version>
-        </plugin>
-        <plugin>
           <artifactId>maven-pmd-plugin</artifactId>
           <version>3.28.0</version>
           <configuration>
             <format>html</format>
-            <linkXRef>true</linkXRef>
             <minimumTokens>100</minimumTokens>
             <targetJdk>1.8</targetJdk>
             <analysisCache>true</analysisCache>
           </configuration>
-        </plugin>
-        <plugin>
-          <artifactId>maven-jxr-plugin</artifactId>
-          <version>3.6.0</version>
-        </plugin>
-        <plugin>
-          <groupId>org.codehaus.mojo</groupId>
-          <artifactId>jdepend-maven-plugin</artifactId>
-          <version>2.3.0</version>
         </plugin>
         <plugin>
           <artifactId>maven-javadoc-plugin</artifactId>
@@ -331,6 +296,7 @@
                     8.
                   </message>
                 </requireJavaVersion>
+                <banDuplicatePomDependencyVersions />
               </rules>
             </configuration>
           </execution>
@@ -351,7 +317,7 @@
     <!-- Test sources compile to Java 11 bytecode and can use Java 11 APIs -->
     <maven.compiler.testRelease>11</maven.compiler.testRelease>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
     <!-- Allow JaCoCo agent modifications for Surefire -->
     <argLine>-Xmx512m -enableassertions</argLine>
   </properties>
@@ -362,32 +328,32 @@
       <dependency>
         <groupId>com.icegreen</groupId>
         <artifactId>greenmail</artifactId>
-        <version>2.1.18-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.icegreen</groupId>
         <artifactId>greenmail-standalone</artifactId>
-        <version>2.1.18-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.icegreen</groupId>
         <artifactId>greenmail-webapp</artifactId>
-        <version>2.1.18-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.icegreen</groupId>
         <artifactId>greenmail-spring</artifactId>
-        <version>2.1.18-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.icegreen</groupId>
         <artifactId>greenmail-junit4</artifactId>
-        <version>2.1.18-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.icegreen</groupId>
         <artifactId>greenmail-junit5</artifactId>
-        <version>2.1.18-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
 
       <!-- Third party -->

@@ -8,7 +8,6 @@
 
   <artifactId>greenmail-junit5</artifactId>
   <packaging>jar</packaging>
-  <version>2.1.18-SNAPSHOT</version>
 
   <parent>
     <groupId>com.icegreen</groupId>

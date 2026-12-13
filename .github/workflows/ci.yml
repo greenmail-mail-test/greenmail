@@ -37,7 +37,7 @@ jobs:
     strategy:
       matrix:
         java: [ '11', '17', '21', '25' ]
-    name: Java ${{ matrix.Java }}
+    name: Java ${{ matrix.java }}
     steps:
       - uses: actions/checkout@v7
       - name: Set-up Java
