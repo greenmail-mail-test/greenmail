@@ -4,7 +4,6 @@
   <description>Docker image running GreenMail Standalone</description>
 
   <artifactId>greenmail-docker-standalone</artifactId>
-  <version>2.1.18-SNAPSHOT</version>
   <!-- Does not actually provide a JAR, but requires the JAR Maven lifecycle
        for unit test -->
   <packaging>jar</packaging>
@@ -21,6 +20,11 @@
   </parent>
 
   <dependencies>
+    <dependency>
+      <groupId>com.icegreen</groupId>
+      <artifactId>greenmail-standalone</artifactId>
+      <scope>provided</scope>
+    </dependency>
     <dependency>
       <groupId>com.icegreen</groupId>
       <artifactId>greenmail</artifactId>
@@ -80,7 +84,7 @@
               <artifactId>greenmail-standalone</artifactId>
               <version>${project.version}</version>
               <type>jar</type>
-              <overWrite>false</overWrite>
+              <overWrite>true</overWrite>
               <destFileName>greenmail-standalone.jar</destFileName>
               <includes>greenmail.p12</includes>
             </artifactItem>
@@ -89,7 +93,7 @@
         </configuration>
         <executions>
           <execution>
-            <phase>initialize</phase>
+            <phase>prepare-package</phase>
             <goals>
               <goal>copy</goal>
               <goal>unpack</goal>
@@ -146,7 +150,6 @@
               </run>
             </image>
           </images>
-          <verbose>true</verbose>
         </configuration>
         <executions>
           <execution>
