@@ -131,14 +131,6 @@ class SelectCommand extends AuthenticatedStateCommand {
    Consequently, if a mailbox is selected and a SELECT command that
    fails is attempted, no mailbox is selected.
 
-
-
-
-Crispin                     Standards Track                    [Page 23]
-
-RFC 2060                       IMAP4rev1                   December 1996
-
-
    If the client is permitted to modify the mailbox, the server
    SHOULD prefix the text of the tagged OK response with the
          "[READ-WRITE]" response code.

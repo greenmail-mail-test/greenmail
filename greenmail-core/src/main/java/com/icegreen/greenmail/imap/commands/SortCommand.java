@@ -9,7 +9,7 @@ import java.nio.charset.UnsupportedCharsetException;
 import java.util.*;
 
 /**
- * Implements SORT command described in <a href="https://tools.ietf.org/html/rfc5256">RFC5256</a>
+ * Implements SORT command described in <a href="https://www.rfc-editor.org/rfc/rfc5256">RFC 5256</a>
  * <br><br>
  * Created on 10/03/2016.
  *

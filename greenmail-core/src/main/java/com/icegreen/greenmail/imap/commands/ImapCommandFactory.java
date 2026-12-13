@@ -33,7 +33,7 @@ public class ImapCommandFactory {
         imapCommands.put(LoginCommand.NAME, LoginCommand.class);
 
         // Commands valid in AUTHENTICATED or SELECTED state.
-        // RFC2060: SELECT, EXAMINE, CREATE, DELETE, RENAME, SUBSCRIBE, UNSUBSCRIBE, LIST, LSUB, STATUS, and APPEND
+        // RFC 3501: SELECT, EXAMINE, CREATE, DELETE, RENAME, SUBSCRIBE, UNSUBSCRIBE, LIST, LSUB, STATUS, and APPEND
         imapCommands.put(SelectCommand.NAME, SelectCommand.class);
         imapCommands.put(ExamineCommand.NAME, ExamineCommand.class);
         imapCommands.put(CreateCommand.NAME, CreateCommand.class);
@@ -49,7 +49,7 @@ public class ImapCommandFactory {
 //        // RFC2342 NAMESPACE
 //        imapCommands.put( "NAMESPACE", NamespaceCommand.class );
 
-        // RFC2086 GETACL, SETACL, DELETEACL, LISTRIGHTS, MYRIGHTS
+        // RFC 4314 GETACL, SETACL, DELETEACL, LISTRIGHTS, MYRIGHTS
 //        imapCommands.put( "GETACL", GetAclCommand.class );
 //        imapCommands.put( "SETACL", SetAclCommand.class );
 //        imapCommands.put( "DELETEACL", DeleteAclCommand.class );

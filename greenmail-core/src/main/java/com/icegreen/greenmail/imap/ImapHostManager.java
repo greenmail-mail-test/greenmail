@@ -25,7 +25,7 @@ import java.util.List;
  * '#mail.Inbox' or '#shared.finance.Q2Earnings'.
  * <p>An imap Host must keep track of existing and deleted mailboxes.
  * <p>
- * References: rfc 2060, rfc 2193, rfc 2221
+ * References: RFC 3501, RFC 2193, RFC 2221
  *
  * @author <a href="mailto:charles@benett1.demon.co.uk">Charles Benett</a>
  * @author Darrell DeBoer &lt;darrell@apache.org&gt;

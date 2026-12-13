@@ -15,7 +15,7 @@ import java.io.IOException;
 /**
  * STARTTLS command.
  * <p>
- * <a href="https://tools.ietf.org/html/rfc2595">RFC2595</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc2595">RFC 2595</a>
  */
 class StartTlsCommand extends CommandTemplate {
     public static final String NAME = "STARTTLS";

@@ -96,7 +96,7 @@ public class CommandParser {
     }
 
     /**
-     * Reads an argument of type <a href="https://tools.ietf.org/html/rfc3501#page-88">"nstring"</a> from the request.
+     * Reads an argument of type <a href="https://www.rfc-editor.org/rfc/rfc3501#page-88">"nstring"</a> from the request.
      * <pre>
      * nstring         = string / nil
      * nil             = "NIL"
@@ -144,7 +144,7 @@ public class CommandParser {
     public Date dateTime(ImapRequestLineReader request) throws ProtocolException {
         char next = request.nextWordChar();
         String dateString;
-        // From https://tools.ietf.org/html/rfc3501 :
+        // From https://www.rfc-editor.org/rfc/rfc3501 :
         // date-time       = DQUOTE date-day-fixed "-" date-month "-" date-year
         //                   SP time SP zone DQUOTE
         // zone            = ("+" / "-") 4DIGIT

@@ -299,7 +299,7 @@ public class ImapServerTest {
     }
 
     /**
-     * <a href="https://tools.ietf.org/html/rfc3501#page-37">RFC3501</a> :
+     * <a href="https://www.rfc-editor.org/rfc/rfc3501#page-37">RFC 3501</a> :
      * <q>
      * Renaming INBOX is permitted, and has special behavior.  It moves
      * all messages in INBOX to a new mailbox with the given name,

@@ -33,10 +33,9 @@ import java.util.Base64;
  * Supported: PLAIN, LOGIN, XOAUTH2, OAUTHBEARER
  * AUTH mechanism [initial-response]
  * </pre>
- * <a href="https://tools.ietf.org/html/rfc4954">RFC4954</a>
- * <a href="https://tools.ietf.org/html/rfc4616">RFC4616</a>
- * <a href="https://tools.ietf.org/html/rfc2554">RFC2554</a>
- * <a href="https://www.rfc-editor.org/rfc/rfc7628">RFC7628</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc4954">RFC 4954</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc4616">RFC 4616</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc7628">RFC 7628</a>
  * <a href="https://developers.google.com/gmail/imap/xoauth2-protocol">XOAUTH2</a>
  * <a href="http://www.iana.org/assignments/sasl-mechanisms/sasl-mechanisms.xhtml">SASL mechanisms</a>
  * <a href="https://datatracker.ietf.org/doc/draft-murchison-sasl-login/">SASL LOGIN</a>

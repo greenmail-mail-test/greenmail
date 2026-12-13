@@ -52,7 +52,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     protected HierarchicalFolder(HierarchicalFolder parent, String name) {
         this.name = name;
         this.parent = parent;
-        // From https://tools.ietf.org/html/rfc3501#section-2.3.1.1 :
+        // From https://www.rfc-editor.org/rfc/rfc3501#section-2.3.1.1 :
         // "A good UIDVALIDITY value to use in this case
         //  is a 32-bit representation of the creation date/time of
         //  the mailbox."
@@ -387,7 +387,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
             for (int i = 0; i < mailMessages.size(); i++) {
                 StoredMessage mailMessage = mailMessages.get(i);
                 // Update message sequence number for potential sequence set search
-                // https://tools.ietf.org/html/rfc3501#page-10
+                // https://www.rfc-editor.org/rfc/rfc3501#page-10
                 mailMessage.updateMessageNumber(i + 1);
                 if (searchTerm.match(mailMessage.getMimeMessage())) {
                     matchedMessages.add(mailMessage);

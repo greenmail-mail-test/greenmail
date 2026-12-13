@@ -13,7 +13,7 @@ import java.io.IOException;
 /**
  * STARTTLS command.
  * <p>
- * <a href="https://tools.ietf.org/html/rfc3207">RFC3207</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc3207">RFC 3207</a>
  */
 public class StartTlsCommand extends SmtpCommand {
     @Override

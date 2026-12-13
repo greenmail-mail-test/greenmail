@@ -12,7 +12,7 @@ import com.icegreen.greenmail.store.FolderException;
 /**
  * Implements IMAP Quota Extension.
  * <p>
- * See <a href="https://datatracker.ietf.org/doc/html/rfc2087#section-4-1">rfc2087</a>
+ * See <a href="https://www.rfc-editor.org/rfc/rfc2087#section-4.2">RFC 2087 Section 4.2</a>
  */
 public class GetQuotaCommand extends AuthenticatedStateCommand {
     public static final String NAME = "GETQUOTA";

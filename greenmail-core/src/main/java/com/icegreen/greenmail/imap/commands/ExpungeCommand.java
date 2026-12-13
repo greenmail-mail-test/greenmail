@@ -16,7 +16,7 @@ import com.icegreen.greenmail.store.MailFolder;
 /**
  * Handles processing for the EXPUNGE imap command.
  * <p>
- * Supports also <a href="https://tools.ietf.org/html/rfc4315#section-2.1">UID EXPUNGE</a> of UIDPLUS extension.
+ * Supports also <a href="https://www.rfc-editor.org/rfc/rfc4315#section-2.1">UID EXPUNGE</a> of UIDPLUS extension.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -72,7 +72,7 @@ public class ExpungeCommand extends SelectedStateCommand implements UidEnabledCo
 }
 
 /*
-http://tools.ietf.org/html/rfc3501#page-49 :
+https://www.rfc-editor.org/rfc/rfc3501#page-49 :
 6.4.3.  EXPUNGE Command
 
    Arguments:  none
@@ -101,7 +101,7 @@ http://tools.ietf.org/html/rfc3501#page-49 :
       response for further explanation.
 */
 /*
-https://tools.ietf.org/html/rfc4315#section-2.1 :
+https://www.rfc-editor.org/rfc/rfc4315#section-2.1 :
 
 2.1.  UID EXPUNGE Command
 

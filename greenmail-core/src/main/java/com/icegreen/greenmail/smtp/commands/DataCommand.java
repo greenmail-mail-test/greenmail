@@ -23,8 +23,8 @@ import java.util.Locale;
 /**
  * DATA command.
  * <p>
- * <a href="https://tools.ietf.org/html/rfc2821.html#section-4.1.1.4">
- * https://tools.ietf.org/html/rfc2821.html#section-4.1.1.4</a>.
+ * <a href="https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.4">
+ * https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.4</a>.
  */
 public class DataCommand extends SmtpCommand {
     private static final DateTimeFormatter RFC_5322_DATE_TIME =

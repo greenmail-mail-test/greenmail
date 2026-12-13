@@ -3,7 +3,7 @@ package com.icegreen.greenmail.util;
 /**
  * SASL PLAIN mechanism message.
  * <p>
- * See <a href="https://tools.ietf.org/html/rfc4616">PLAIN</a>
+ * See <a href="https://www.rfc-editor.org/rfc/rfc4616">PLAIN</a>
  */
 public class SaslMessage {
     private final String authzid;

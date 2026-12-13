@@ -103,7 +103,7 @@ public interface Store {
 
     /**
      * Gets the quotas.
-     * See <a href="https://www.ietf.org/rfc/rfc2087.txt">rfc2087</a>
+     * See <a href="https://www.rfc-editor.org/rfc/rfc2087">RFC 2087</a>
      *
      * @see org.eclipse.angus.mail.imap.IMAPStore#getQuota(String)
      * @param root the quota root
@@ -118,7 +118,7 @@ public interface Store {
 
     /**
      * Sets the quota.
-     * See <a href="https://www.ietf.org/rfc/rfc2087.txt">rfc2087</a>
+     * See <a href="https://www.rfc-editor.org/rfc/rfc2087">RFC 2087</a>
      *
      * @see org.eclipse.angus.mail.imap.IMAPStore#setQuota(jakarta.mail.Quota)
      * @param quota the quota.

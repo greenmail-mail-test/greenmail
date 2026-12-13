@@ -19,7 +19,7 @@ import com.icegreen.greenmail.imap.ImapSessionState;
  */
 public interface ImapCommand {
     /**
-     * @return the name of the command, as specified in rfc2060.
+     * @return the name of the command, as specified in RFC 3501.
      */
     String getName();
 

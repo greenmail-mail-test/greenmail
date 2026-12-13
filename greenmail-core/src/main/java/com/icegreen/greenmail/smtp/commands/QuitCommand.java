@@ -13,8 +13,8 @@ import com.icegreen.greenmail.smtp.SmtpState;
 /**
  * QUIT command.
  * <p>
- * <a href="https://tools.ietf.org/html/rfc2821.html#section-4.1.1.10">
- * https://tools.ietf.org/html/rfc2821.html#section-4.1.1.10</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.10">
+ * https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.10</a>
  * <pre>"QUIT" CRLF</pre>
  */
 public class QuitCommand

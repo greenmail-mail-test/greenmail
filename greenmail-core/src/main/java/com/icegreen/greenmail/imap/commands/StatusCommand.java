@@ -194,13 +194,6 @@ class StatusCommand extends AuthenticatedStateCommand {
                      messages are added even if those new messages are
                      subsequently expunged.
 
-
-
-Crispin                     Standards Track                    [Page 33]
-
-RFC 2060                       IMAP4rev1                   December 1996
-
-
       UIDVALIDITY    The unique identifier validity value of the
                      mailbox.
 

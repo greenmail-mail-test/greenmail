@@ -13,8 +13,8 @@ import com.icegreen.greenmail.smtp.SmtpState;
 /**
  * NOOP command.
  * <p>
- * <a href="https://tools.ietf.org/html/rfc2821.html#section-4.1.1.9">
- * https://tools.ietf.org/html/rfc2821.html#section-4.1.1.9</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.9">
+ * https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.9</a>
  * <pre>"NOOP" [ SP String ] CRLF</pre>
  */
 public class NoopCommand

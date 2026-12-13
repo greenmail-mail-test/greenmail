@@ -193,7 +193,7 @@ public class ImapProtocolTest {
             folder.open(Folder.READ_ONLY);
 
             // A partial origin octet at or beyond the content length must return an
-            // empty result instead of failing, see https://tools.ietf.org/html/rfc3501#section-6.4.5
+            // empty result instead of failing, see https://www.rfc-editor.org/rfc/rfc3501#section-6.4.5
             Response[] ret = (Response[]) folder.doCommand(
                 protocol -> protocol.command("UID FETCH 1 (BODY[HEADER]<100000.30>)", null));
             assertThat(ret[ret.length - 1].isOK()).isTrue();

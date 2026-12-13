@@ -13,8 +13,8 @@ import com.icegreen.greenmail.smtp.SmtpState;
 /**
  * RSET command.
  * <p>
- * <a href="https://tools.ietf.org/html/rfc2821.html#section-4.1.1.5">
- * https://tools.ietf.org/html/rfc2821.html#section-4.1.1.5</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.5">
+ * https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.5</a>
  */
 public class RsetCommand
         extends SmtpCommand {
