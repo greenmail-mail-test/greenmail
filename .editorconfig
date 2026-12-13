@@ -16,3 +16,6 @@ indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false
+
+[*.{cmd,bat}]
+end_of_line = crlf
