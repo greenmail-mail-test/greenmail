@@ -84,7 +84,7 @@ class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
 
     /**
      * Generates <b>COPYUID</b> response code
-     * (see <a href="http://tools.ietf.org/html/rfc2359#page-4">http://tools.ietf.org/html/rfc2359</a>)
+     * (see <a href="https://www.rfc-editor.org/rfc/rfc4315#section-3">RFC 4315 Section 3</a>)
      * using format : <i>COPYUID UIDVALIDITY SOURCE-UIDS TARGET-UIDS</i>.
      * <p>
      * For example <i>COPYUID 38505 304,319,320 3956,3957,3958</i>

@@ -19,14 +19,12 @@ import java.io.IOException;
 import java.util.Arrays;
 
 /**
- * <a href="https://datatracker.ietf.org/doc/html/rfc1734">AUTH</a> command for POP3.
+ * <a href="https://www.rfc-editor.org/rfc/rfc5034">AUTH</a> command for POP3 (RFC 5034).
  * SASL: PLAIN XOAUTH2
- * <p>
- * <a href="https://tools.ietf.org/html/rfc5034">RFC 5034</a>
  * <p>
  * AUTH mechanism [initial-response]
  * <ul>
- *     <li>mechanism PLAIN: See <a href="https://tools.ietf.org/html/rfc4616">RFC 4616</a></li>
+ *     <li>mechanism PLAIN: See <a href="https://www.rfc-editor.org/rfc/rfc4616">RFC 4616</a></li>
  *     <li>mechanism XOAUTH2: See <a href="https://www.rfc-editor.org/rfc/rfc7628">RFC 7628</a></li>
  * </ul>
  */
@@ -87,7 +85,7 @@ public class AuthCommand
     }
 
     private void authPlain(Pop3Connection conn, Pop3State state, String[] args) {
-        // https://tools.ietf.org/html/rfc4616
+        // https://www.rfc-editor.org/rfc/rfc4616
         String initialResponse = readInitialResponse(conn, args, "PLAIN");
         if (null == initialResponse) {
             return;

@@ -7,7 +7,7 @@ import com.icegreen.greenmail.server.BuildInfo;
 /**
  * Handles the CAPA command.
  * <p>
- * See <a href="https://www.ietf.org/rfc/rfc2449.txt">"https://www.ietf.org/rfc/rfc2449.txt</a>
+ * See <a href="https://www.rfc-editor.org/rfc/rfc2449">RFC 2449</a>
  * <p>
  * Arguments: none
  * <p>

@@ -14,7 +14,7 @@ import com.icegreen.greenmail.store.FolderException;
  * <p>
  * Supports MESSAGES and STORAGE.
  * <p>
- * See <a href="https://datatracker.ietf.org/doc/html/rfc2087#section-4-1">rfc2087</a>
+ * See <a href="https://www.rfc-editor.org/rfc/rfc2087#section-4.3">RFC 2087 Section 4.3</a>
  */
 public class GetQuotaRootCommand extends GetQuotaCommand {
     public static final String NAME = "GETQUOTAROOT";

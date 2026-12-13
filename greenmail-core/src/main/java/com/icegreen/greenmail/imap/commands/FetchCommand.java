@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 /**
  * Handles processing for the FETCH imap command.
  * <p/>
- * <a href="https://tools.ietf.org/html/rfc3501#section-6.4.5">rfc3501#section-6.4.5</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.5">rfc3501#section-6.4.5</a>
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -78,7 +78,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             boolean isLastMessage = i == messages.size() - 1;
 
             // A wildcard sequence set must include the last message if the folder is not empty,
-            // as per https://tools.ietf.org/html/rfc3501#section-6.4.8
+            // as per https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8
             if ((useUids && includes(idSet, uid)) ||
                 (!useUids && includes(idSet, msn)) ||
                 (isLastMessage && includesWildcard)) {
@@ -815,7 +815,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     }
 
     /**
-     * See <a href="https://tools.ietf.org/html/rfc3501#page-55">rfc3501#page-55 : partial</a>
+     * See <a href="https://www.rfc-editor.org/rfc/rfc3501#page-55">rfc3501#page-55 : partial</a>
      */
     private static class Partial {
         // RFC 3501 §9: number / nz-number are unsigned 32-bit integers (0..4294967295)

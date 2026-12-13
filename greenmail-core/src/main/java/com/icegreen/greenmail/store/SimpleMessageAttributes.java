@@ -27,7 +27,7 @@ import java.util.*;
  * Message Sequence Numbers or UIDs.
  * <p> reinitialize() must be called on deserialization to reset Logger
  * <p>
- * Reference: <a href="https://www.ietf.org/rfc/rfc2060.txt">RFC 2060 - para 2.3</a>
+ * Reference: <a href="https://www.rfc-editor.org/rfc/rfc3501#section-2.3">RFC 3501 - section 2.3</a>
  *
  * @author <a href="mailto:sascha@kulawik.de">Sascha Kulawik</a>
  * @author <a href="mailto:charles@benett1.demon.co.uk">Charles Benett</a>
@@ -125,7 +125,7 @@ public class SimpleMessageAttributes
      * TODO this is a mess, and should be completely revamped.
      */
     void parseMimePart(MimePart part) {
-        // RFC822.SIZE must be the full RFC-822 octet count (headers + blank line + body),
+        // RFC822.SIZE must be the full RFC 5322 octet count (headers + blank line + body),
         // so GreenMailUtil.getBody(part).length() can not be used for size computation.
         try {
             ByteArrayOutputStream sizeOut = new ByteArrayOutputStream();
@@ -666,7 +666,7 @@ public class SimpleMessageAttributes
 
 
     /**
-     * <a href="http://tools.ietf.org/html/rfc2183">Content-Disposition Header RFC2183</a>
+     * <a href="https://www.rfc-editor.org/rfc/rfc2183">Content-Disposition Header RFC 2183</a>
      */
     private static class Header {
         String value;
@@ -741,7 +741,7 @@ public class SimpleMessageAttributes
 
         @Override
         public String toString() {
-            // https://tools.ietf.org/html/rfc3501#section-9 body-fld-dsp
+            // https://www.rfc-editor.org/rfc/rfc3501#section-9 body-fld-dsp
             StringBuilder ret = new StringBuilder();
             if (null == params) {
                 ret.append(Q).append(escapeHeader(value)).append(Q);

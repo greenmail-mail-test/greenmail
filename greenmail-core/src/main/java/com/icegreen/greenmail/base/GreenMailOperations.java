@@ -186,7 +186,7 @@ public interface GreenMailOperations {
      *
      * <ul>
      *   <li>
-     *     Expected structure in provided path, containing EML (rfc0822) mail files
+     *     Expected structure in provided path, containing EML (RFC 5322) mail files
      *     <p>Pattern: <pre>&lt;EMAIL&gt; / &lt;FOLDER*&gt; / &lt;*.eml&gt;</pre>
      *     <p>Example:
      *     <pre>

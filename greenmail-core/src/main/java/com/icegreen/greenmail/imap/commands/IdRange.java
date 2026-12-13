@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 /**
  * Represents a range of UID values.
  * <p>
- * From <a href="https://tools.ietf.org/html/rfc3501">rfc3501</a> :
+ * From <a href="https://www.rfc-editor.org/rfc/rfc3501">RFC 3501</a> :
  * <p>
  * seq-number      = nz-number / "*"
  * ; message sequence number (COPY, FETCH, STORE

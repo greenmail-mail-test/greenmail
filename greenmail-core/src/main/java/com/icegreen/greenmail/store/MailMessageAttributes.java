@@ -17,7 +17,7 @@ import java.util.Date;
  * <p> Note that the message in a mailbox have the same order using either
  * Message Sequence Numbers or UIDs.
  * <p>
- * Reference: RFC 2060 - para 2.3
+ * Reference: RFC 3501 - section 2.3
  *
  * @author <a href="mailto:charles@benett1.demon.co.uk">Charles Benett</a>
  */
@@ -52,10 +52,10 @@ public interface MailMessageAttributes {
 
     /**
      * Provides the Envelope structure information for this message.
-     * This is a parsed representation of the rfc-822 envelope information.
+     * This is a parsed representation of the RFC 5322 envelope information.
      * This is not to be confused with the SMTP envelope!
      *
-     * @return String satisfying envelope syntax in rfc 2060.
+     * @return String satisfying envelope syntax in RFC 3501.
      */
     String getEnvelope();
 
@@ -64,7 +64,7 @@ public interface MailMessageAttributes {
      * This is a parsed representation of the MIME structure of the message.
      *
      * @param includeExtensions true if the body structure extensions should be included
-     * @return String satisfying body syntax in rfc 2060.
+     * @return String satisfying body syntax in RFC 3501.
      */
     String getBodyStructure(boolean includeExtensions);
 }

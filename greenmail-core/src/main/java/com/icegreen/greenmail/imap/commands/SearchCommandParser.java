@@ -26,7 +26,7 @@ import static com.icegreen.greenmail.imap.commands.IdRange.SEQUENCE;
 /**
  * Handles processing for the SEARCH imap command.
  * <p>
- * <a href="https://tools.ietf.org/html/rfc3501#section-6.4.4">https://tools.ietf.org/html/rfc3501#section-6.4.4</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.4">https://www.rfc-editor.org/rfc/rfc3501#section-6.4.4</a>
  *
  * @author Darrell DeBoer <darrell@apache.org>
  * @author Marcel May
