@@ -908,4 +908,45 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void emptyAndWhitespaceLinesReturnErrWithoutClosingConnection() throws Exception {
+        String to = "test@localhost";
+        greenMail.setUser(to, "pwd");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // RFC 1939 §3: empty, whitespace-only, and leading-space lines must return -ERR without dropping session.
+            printStream.print(CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Invalid command");
+
+            printStream.print("   " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Invalid command");
+
+            printStream.print("\t" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Invalid command");
+
+            printStream.print(" USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Invalid command");
+
+            printStream.print("UNKNOWNCMD" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Command 'UNKNOWNCMD' not recognized");
+
+            // Connection stays alive and can authenticate and execute commands in TRANSACTION state.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print(CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Invalid command");
+
+            printStream.print("   " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Invalid command");
+
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 0 0");
+        });
+    }
+
 }

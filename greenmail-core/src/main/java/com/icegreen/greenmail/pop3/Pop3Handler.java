@@ -17,7 +17,6 @@ import java.io.IOException;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.Locale;
-import java.util.StringTokenizer;
 
 
 public class Pop3Handler extends AbstractSocketProtocolHandler {
@@ -81,7 +80,14 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
             return;
         }
 
-        String commandName = new StringTokenizer(currentLine, " ").nextToken().toUpperCase(Locale.ROOT);
+        int spaceIndex = currentLine.indexOf(' ');
+        String commandName = (spaceIndex >= 0 ? currentLine.substring(0, spaceIndex) : currentLine)
+            .toUpperCase(Locale.ROOT);
+        if (commandName.trim().isEmpty()) {
+            conn.println("-ERR Invalid command");
+            return;
+        }
+
         Pop3Command command = registry.getCommand(commandName);
 
         if (command == null) {
