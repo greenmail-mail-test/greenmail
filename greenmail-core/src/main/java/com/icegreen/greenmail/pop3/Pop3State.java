@@ -7,12 +7,20 @@
 package com.icegreen.greenmail.pop3;
 
 import com.icegreen.greenmail.imap.ImapHostManager;
+import com.icegreen.greenmail.imap.commands.IdRange;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.store.StoredMessage;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.NoSuchUserException;
 import com.icegreen.greenmail.user.UserException;
 import com.icegreen.greenmail.user.UserManager;
+import jakarta.mail.Flags;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 
 public class Pop3State {
@@ -20,6 +28,7 @@ public class Pop3State {
     GreenMailUser user;
     MailFolder inbox;
     private ImapHostManager imapHostManager;
+    private final Set<Long> deletedMessageUids = new HashSet<>();
 
     public Pop3State(UserManager manager) {
         this.manager = manager;
@@ -63,6 +72,76 @@ public class Pop3State {
 
     public MailFolder getFolder() {
         return inbox;
+    }
+
+    /**
+     * Checks whether the given message has been marked as deleted in this POP3 session.
+     *
+     * @param message the stored message
+     * @return {@code true} if marked for deletion in this session
+     */
+    public boolean isDeleted(StoredMessage message) {
+        return message != null && deletedMessageUids.contains(message.getUid());
+    }
+
+    /**
+     * Marks the given message for deletion in this POP3 session without modifying shared folder flags.
+     *
+     * @param message the stored message
+     * @return {@code true} if newly marked, or {@code false} if already marked in this session
+     */
+    public boolean markDeleted(StoredMessage message) {
+        return deletedMessageUids.add(message.getUid());
+    }
+
+    /**
+     * Unmarks all messages marked as deleted in this POP3 session (RFC 1939 §5 RSET).
+     *
+     * @return number of messages unmarked
+     */
+    public int resetDeleted() {
+        int count = deletedMessageUids.size();
+        deletedMessageUids.clear();
+        return count;
+    }
+
+    /**
+     * Returns the messages in the inbox that have not been marked as deleted in this POP3 session.
+     *
+     * @return non-deleted messages for this session
+     */
+    public List<StoredMessage> getNonDeletedMessages() {
+        List<StoredMessage> nonDeleted = new ArrayList<>();
+        if (inbox == null) {
+            return nonDeleted;
+        }
+        for (StoredMessage msg : inbox.getMessages()) {
+            if (!isDeleted(msg)) {
+                nonDeleted.add(msg);
+            }
+        }
+        return nonDeleted;
+    }
+
+    /**
+     * Permanently removes only the messages marked as deleted in this POP3 session (RFC 1939 §6 UPDATE state).
+     */
+    public void expungeDeleted() {
+        if (inbox == null || deletedMessageUids.isEmpty()) {
+            return;
+        }
+        List<IdRange> ranges = new ArrayList<>(deletedMessageUids.size());
+        for (Long uid : deletedMessageUids) {
+            StoredMessage msg = inbox.getMessage(uid);
+            if (msg != null) {
+                msg.setFlag(Flags.Flag.DELETED, true);
+                ranges.add(new IdRange(uid));
+            }
+        }
+        deletedMessageUids.clear();
+        if (!ranges.isEmpty()) {
+            inbox.expunge(ranges.toArray(new IdRange[0]));
+        }
     }
 
     public GreenMailUser findOrCreateUser(String username) throws UserException {

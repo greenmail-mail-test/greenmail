@@ -10,7 +10,6 @@ import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
-import jakarta.mail.Flags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -72,22 +71,22 @@ public abstract class Pop3Command {
     }
 
     /**
-     * Looks up a non-deleted message in {@code folder} by its 1-based message number,
+     * Looks up a non-deleted message for the current POP3 session by its 1-based message number,
      * replying with {@code -ERR} on {@code conn} if it does not exist or is marked as deleted
-     * (RFC 1939 §§5, 7).
+     * in this session (RFC 1939 §§5, 7).
      *
-     * @param folder the mailbox folder
+     * @param state  the POP3 session state
      * @param msgNum positive 1-based message number
      * @param conn   the POP3 connection
      * @return the matching non-deleted message, or {@code null} after writing {@code -ERR}
      */
-    protected static StoredMessage getNonDeletedMessage(MailFolder folder, int msgNum, Pop3Connection conn) {
-        StoredMessage msg = getMessage(folder, msgNum);
+    protected static StoredMessage getNonDeletedMessage(Pop3State state, int msgNum, Pop3Connection conn) {
+        StoredMessage msg = getMessage(state.getFolder(), msgNum);
         if (msg == null) {
             conn.println("-ERR no such message");
             return null;
         }
-        if (msg.isSet(Flags.Flag.DELETED)) {
+        if (state.isDeleted(msg)) {
             conn.println("-ERR message deleted");
             return null;
         }

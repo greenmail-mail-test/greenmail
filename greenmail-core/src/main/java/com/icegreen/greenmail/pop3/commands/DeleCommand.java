@@ -11,8 +11,6 @@ import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
 
-import jakarta.mail.Flags;
-
 
 public class DeleCommand
         extends Pop3Command {
@@ -45,12 +43,10 @@ public class DeleCommand
                 return;
             }
 
-            if (msg.isSet(Flags.Flag.DELETED)) {
+            if (!state.markDeleted(msg)) {
                 conn.println("-ERR message already deleted");
                 return;
             }
-
-            msg.setFlag(Flags.Flag.DELETED, true);
 
             conn.println("+OK message scheduled for deletion");
         } catch (Exception e) {
