@@ -8,8 +8,13 @@ package com.icegreen.greenmail.pop3.commands;
 
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
+import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.store.StoredMessage;
+import jakarta.mail.Flags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.List;
 
 
 public abstract class Pop3Command {
@@ -19,4 +24,73 @@ public abstract class Pop3Command {
 
     public abstract void execute(Pop3Connection conn, Pop3State state,
                                  String cmd) throws java.io.IOException;
+
+    /**
+     * Parses a POP3 1-based message number (RFC 1939).
+     * Only canonical positive ASCII decimal integers ({@code [1-9][0-9]*}) that fit in {@code int} are accepted.
+     *
+     * @param arg raw command argument
+     * @return positive 1-based message number, or {@code -1} if invalid
+     */
+    protected static int parseMessageNumber(String arg) {
+        if (arg == null || arg.isEmpty()) {
+            return -1;
+        }
+        char first = arg.charAt(0);
+        if (first < '1' || first > '9') {
+            return -1;
+        }
+        for (int i = 1; i < arg.length(); i++) {
+            char c = arg.charAt(i);
+            if (c < '0' || c > '9') {
+                return -1;
+            }
+        }
+        try {
+            return Integer.parseInt(arg);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Looks up a message in {@code folder} by its 1-based message number.
+     *
+     * @param folder the mailbox folder
+     * @param msgNum positive 1-based message number
+     * @return the matching message, or {@code null} if no message exists at that position
+     */
+    protected static StoredMessage getMessage(MailFolder folder, int msgNum) {
+        if (msgNum < 1) {
+            return null;
+        }
+        List<StoredMessage> messages = folder.getMessages();
+        if (msgNum > messages.size()) {
+            return null;
+        }
+        return messages.get(msgNum - 1);
+    }
+
+    /**
+     * Looks up a non-deleted message in {@code folder} by its 1-based message number,
+     * replying with {@code -ERR} on {@code conn} if it does not exist or is marked as deleted
+     * (RFC 1939 §§5, 7).
+     *
+     * @param folder the mailbox folder
+     * @param msgNum positive 1-based message number
+     * @param conn   the POP3 connection
+     * @return the matching non-deleted message, or {@code null} after writing {@code -ERR}
+     */
+    protected static StoredMessage getNonDeletedMessage(MailFolder folder, int msgNum, Pop3Connection conn) {
+        StoredMessage msg = getMessage(folder, msgNum);
+        if (msg == null) {
+            conn.println("-ERR no such message");
+            return null;
+        }
+        if (msg.isSet(Flags.Flag.DELETED)) {
+            conn.println("-ERR message deleted");
+            return null;
+        }
+        return msg;
+    }
 }

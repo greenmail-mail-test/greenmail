@@ -6,7 +6,6 @@
  */
 package com.icegreen.greenmail.pop3.commands;
 
-import com.icegreen.greenmail.foedus.util.MsgRangeFilter;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.MailFolder;
@@ -14,8 +13,6 @@ import com.icegreen.greenmail.store.StoredMessage;
 import com.icegreen.greenmail.util.GreenMailUtil;
 
 import jakarta.mail.Flags;
-
-import java.util.List;
 
 
 public class RetrCommand
@@ -31,17 +28,23 @@ public class RetrCommand
                         String cmd) {
         try {
             MailFolder inbox = state.getFolder();
-            String[] cmdLine = cmd.split(" ");
-
-            String msgNumStr = cmdLine[1];
-            List<StoredMessage> msgList = inbox.getMessages(new MsgRangeFilter(msgNumStr, false));
-            if (msgList.size() != 1) {
-                conn.println("-ERR no such message");
-
+            String[] cmdLine = cmd.split(" ", -1);
+            if (cmdLine.length != 2) {
+                conn.println("-ERR Required syntax: RETR <msg>");
                 return;
             }
 
-            StoredMessage msg = msgList.get(0);
+            int msgNum = parseMessageNumber(cmdLine[1]);
+            if (msgNum < 1) {
+                conn.println("-ERR invalid message number");
+                return;
+            }
+
+            StoredMessage msg = getNonDeletedMessage(inbox, msgNum, conn);
+            if (msg == null) {
+                return;
+            }
+
             // RFC 1939 §3: every line of the message that begins with the termination
             // octet must be byte-stuffed with an extra '.'. Anchoring only on CRLF misses
             // lines that a stored message ends with a bare LF or CR, so stuff a leading

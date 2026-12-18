@@ -6,7 +6,6 @@
  */
 package com.icegreen.greenmail.pop3.commands;
 
-import com.icegreen.greenmail.foedus.util.MsgRangeFilter;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.MailFolder;
@@ -16,7 +15,6 @@ import com.icegreen.greenmail.util.GreenMailUtil;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.StringReader;
-import java.util.List;
 
 
 public class TopCommand
@@ -31,19 +29,22 @@ public class TopCommand
                         String cmd) {
         try {
             MailFolder inbox = state.getFolder();
-            String[] cmdLine = cmd.split(" ");
-            if (cmdLine.length < 3)
-                throw new IllegalArgumentException("Range and line count required");
-
-            String msgNumStr = cmdLine[1];
-            List<StoredMessage> msgList = inbox.getMessages(new MsgRangeFilter(msgNumStr, false));
-            if (msgList.size() != 1) {
-                conn.println("-ERR no such message");
-
+            String[] cmdLine = cmd.split(" ", -1);
+            if (cmdLine.length != 3) {
+                conn.println("-ERR Required syntax: TOP <msg> <lines>");
                 return;
             }
 
-            StoredMessage msg = msgList.get(0);
+            int msgNum = parseMessageNumber(cmdLine[1]);
+            if (msgNum < 1) {
+                conn.println("-ERR invalid message number");
+                return;
+            }
+
+            StoredMessage msg = getNonDeletedMessage(inbox, msgNum, conn);
+            if (msg == null) {
+                return;
+            }
 
             int numLines = Integer.parseInt(cmdLine[2]);
 

@@ -463,4 +463,134 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void deletedMessageRejectedByListRetrTopUidlAndDele() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String raw1 = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody1\r\n";
+        String raw2 = "Subject: second\r\nFrom: from@localhost\r\n\r\nbody2\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(raw1));
+        inbox.store(GreenMailUtil.newMimeMessage(raw2));
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print("DELE 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            // RFC 1939 §§5, 7: any subsequent reference to a deleted message must return -ERR.
+            printStream.print("DELE 1" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR message already deleted");
+
+            printStream.print("LIST 1" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR message deleted");
+
+            printStream.print("RETR 1" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR message deleted");
+
+            printStream.print("TOP 1 1" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR message deleted");
+
+            printStream.print("UIDL 1" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR message deleted");
+
+            // Non-deleted message 2 remains accessible under its original message number.
+            printStream.print("LIST 2" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 2 " + raw2.length());
+
+            printStream.print("UIDL 2" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK 2 ");
+
+            // After RSET, message 1 is accessible again.
+            printStream.print("RSET" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            printStream.print("LIST 1" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw1.length());
+
+            printStream.print("UIDL 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK 1 ");
+
+            printStream.print("TOP 1 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            String line;
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                // drain response
+            }
+            assertThat(line).isEqualTo(".");
+
+            printStream.print("RETR 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                // drain response
+            }
+            assertThat(line).isEqualTo(".");
+        });
+    }
+
+    @Test
+    public void messageNumberCommandsRequireStrictPositiveIntegers() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String raw = "Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(raw));
+
+        String[] invalidNumbers = {
+            "0", "01", "-1", "+1", "1:1", "1:*", "*:*", "abc", "99999999999999999999", "\u0661"
+        };
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            for (String invalid : invalidNumbers) {
+                printStream.print("LIST " + invalid + CRLF);
+                assertThat(reader.readLine()).as("LIST %s", invalid).isEqualTo("-ERR invalid message number");
+
+                printStream.print("UIDL " + invalid + CRLF);
+                assertThat(reader.readLine()).as("UIDL %s", invalid).isEqualTo("-ERR invalid message number");
+
+                printStream.print("RETR " + invalid + CRLF);
+                assertThat(reader.readLine()).as("RETR %s", invalid).isEqualTo("-ERR invalid message number");
+
+                printStream.print("TOP " + invalid + " 1" + CRLF);
+                assertThat(reader.readLine()).as("TOP %s 1", invalid).isEqualTo("-ERR invalid message number");
+
+                printStream.print("DELE " + invalid + CRLF);
+                assertThat(reader.readLine()).as("DELE %s", invalid).isEqualTo("-ERR invalid message number");
+            }
+
+            // Missing, trailing-space, and extra arguments must be rejected cleanly.
+            String[] badSyntax = {
+                "LIST ", "LIST 1 2", "UIDL ", "UIDL 1 2",
+                "RETR", "RETR ", "RETR 1 2",
+                "DELE", "DELE ", "DELE 1 2",
+                "TOP", "TOP 1", "TOP 1 0 extra"
+            };
+            for (String cmd : badSyntax) {
+                printStream.print(cmd + CRLF);
+                assertThat(reader.readLine()).as("Command '%s'", cmd).startsWith("-ERR");
+            }
+
+            // Out-of-range positive integer returns -ERR no such message.
+            for (String cmd : new String[]{"LIST 99", "UIDL 99", "RETR 99", "TOP 99 1", "DELE 99"}) {
+                printStream.print(cmd + CRLF);
+                assertThat(reader.readLine()).as("Command '%s'", cmd).isEqualTo("-ERR no such message");
+            }
+
+            // Session remains usable and valid canonical message number succeeds.
+            printStream.print("LIST 1" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw.length());
+        });
+    }
+
 }

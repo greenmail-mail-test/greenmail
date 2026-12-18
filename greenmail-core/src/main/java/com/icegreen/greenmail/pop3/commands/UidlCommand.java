@@ -6,7 +6,6 @@
  */
 package com.icegreen.greenmail.pop3.commands;
 
-import com.icegreen.greenmail.foedus.util.MsgRangeFilter;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.MailFolder;
@@ -28,21 +27,22 @@ public class UidlCommand
                         String cmd) {
         try {
             MailFolder inbox = state.getFolder();
-            String[] cmdLine = cmd.split(" ");
-            List<StoredMessage> messages;
-            if (cmdLine.length > 1) {
-                String msgNumStr = cmdLine[1];
-                List<StoredMessage> msgList = inbox.getMessages(new MsgRangeFilter(msgNumStr, false));
-                if (msgList.size() != 1) {
-                    conn.println("-ERR no such message");
-
+            String[] cmdLine = cmd.split(" ", -1);
+            if (cmdLine.length == 2) {
+                int msgNum = parseMessageNumber(cmdLine[1]);
+                if (msgNum < 1) {
+                    conn.println("-ERR invalid message number");
                     return;
                 }
 
-                StoredMessage msg = msgList.get(0);
-                conn.println("+OK " + msgNumStr + " " + msg.getUid());
-            } else {
-                messages = inbox.getNonDeletedMessages();
+                StoredMessage msg = getNonDeletedMessage(inbox, msgNum, conn);
+                if (msg == null) {
+                    return;
+                }
+
+                conn.println("+OK " + msgNum + " " + msg.getUid());
+            } else if (cmdLine.length == 1) {
+                List<StoredMessage> messages = inbox.getNonDeletedMessages();
 
                 conn.println("+OK");
                 for (StoredMessage msg : messages) {
@@ -50,6 +50,8 @@ public class UidlCommand
                 }
 
                 conn.println(".");
+            } else {
+                conn.println("-ERR Required syntax: UIDL [msg]");
             }
         } catch (Exception me) {
             conn.println("-ERR " + me);
