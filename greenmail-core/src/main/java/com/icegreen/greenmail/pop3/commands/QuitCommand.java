@@ -8,8 +8,6 @@ package com.icegreen.greenmail.pop3.commands;
 
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
-import com.icegreen.greenmail.store.FolderException;
-import com.icegreen.greenmail.store.MailFolder;
 
 
 public class QuitCommand
@@ -24,16 +22,12 @@ public class QuitCommand
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
         try {
-            MailFolder folder = state.getFolder();
-            if (folder != null) {
-                folder.expunge();
-
-            }
+            state.expungeDeleted();
 
             conn.println("+OK bye see you soon");
             conn.quit();
-        } catch (FolderException me) {
-            conn.println("+OK Signing off, but message deletion failed");
+        } catch (Exception me) {
+            conn.println("-ERR Signing off, but message deletion failed");
             conn.quit();
         }
     }

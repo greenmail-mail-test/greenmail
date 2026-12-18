@@ -3,11 +3,13 @@ package com.icegreen.greenmail.pop3;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.pop3.commands.AuthCommand;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.store.StoredMessage;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserException;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
+import jakarta.mail.Flags;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -591,6 +593,119 @@ public class POP3CommandTest {
             printStream.print("LIST 1" + CRLF);
             assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw.length());
         });
+    }
+
+    @Test
+    public void disconnectWithoutQuitDoesNotDeleteOrLeakDeletedFlag() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String raw1 = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody1\r\n";
+        String raw2 = "Subject: second\r\nFrom: from@localhost\r\n\r\nbody2\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(raw1));
+        inbox.store(GreenMailUtil.newMimeMessage(raw2));
+
+        // Session 1 marks message 1 deleted, then disconnects abnormally without QUIT.
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream printStream = new PrintStream(socket.getOutputStream());
+             BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("DELE 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw2.length());
+            // Disconnect without sending QUIT (RFC 1939 §6: must not enter UPDATE state).
+        }
+
+        // Neither message may be deleted or flagged DELETED on the shared folder.
+        List<StoredMessage> storedAfterDrop = inbox.getMessages();
+        assertThat(storedAfterDrop).hasSize(2);
+        assertThat(storedAfterDrop.get(0).isSet(Flags.Flag.DELETED)).isFalse();
+        assertThat(storedAfterDrop.get(1).isSet(Flags.Flag.DELETED)).isFalse();
+
+        // Session 2 sees both messages and QUITing without DELE leaves both intact.
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 2 " + (raw1.length() + raw2.length()));
+
+            printStream.print("LIST" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            assertThat(reader.readLine()).isEqualTo("1 " + raw1.length());
+            assertThat(reader.readLine()).isEqualTo("2 " + raw2.length());
+            assertThat(reader.readLine()).isEqualTo(".");
+
+            printStream.print("QUIT" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+        });
+
+        assertThat(inbox.getMessages()).hasSize(2);
+    }
+
+    @Test
+    public void deleFollowedByQuitExpungesOnlySessionDeletionsAndPreservesImapDeletedFlag() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String raw1 = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody1\r\n";
+        String raw2 = "Subject: second\r\nFrom: from@localhost\r\n\r\nbody2\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(raw1));
+        inbox.store(GreenMailUtil.newMimeMessage(raw2));
+
+        // Simulate an IMAP session marking message 2 as \Deleted (not yet expunged).
+        StoredMessage secondMessage = inbox.getMessages().get(1);
+        secondMessage.setFlag(Flags.Flag.DELETED, true);
+        long secondUid = secondMessage.getUid();
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            // Both messages are visible in this POP3 session.
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 2 " + (raw1.length() + raw2.length()));
+
+            // DELE 1 then RSET must not clear IMAP's \Deleted flag on message 2.
+            printStream.print("DELE 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            printStream.print("LIST" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            assertThat(reader.readLine()).isEqualTo("2 " + raw2.length());
+            assertThat(reader.readLine()).isEqualTo(".");
+
+            printStream.print("UIDL" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            assertThat(reader.readLine()).isEqualTo("2 " + secondUid);
+            assertThat(reader.readLine()).isEqualTo(".");
+
+            printStream.print("RSET" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK maildrop has 1 messages undeleted.");
+            assertThat(secondMessage.isSet(Flags.Flag.DELETED)).isTrue();
+
+            // DELE 1 then QUIT must expunge only message 1, leaving IMAP-flagged message 2 intact.
+            printStream.print("DELE 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            printStream.print("QUIT" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+        });
+
+        List<StoredMessage> remaining = inbox.getMessages();
+        assertThat(remaining).hasSize(1);
+        assertThat(remaining.get(0).getUid()).isEqualTo(secondUid);
+        assertThat(remaining.get(0).isSet(Flags.Flag.DELETED)).isTrue();
     }
 
 }

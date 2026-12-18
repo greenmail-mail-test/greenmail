@@ -35,18 +35,21 @@ public class UidlCommand
                     return;
                 }
 
-                StoredMessage msg = getNonDeletedMessage(inbox, msgNum, conn);
+                StoredMessage msg = getNonDeletedMessage(state, msgNum, conn);
                 if (msg == null) {
                     return;
                 }
 
                 conn.println("+OK " + msgNum + " " + msg.getUid());
             } else if (cmdLine.length == 1) {
-                List<StoredMessage> messages = inbox.getNonDeletedMessages();
+                List<StoredMessage> messages = inbox.getMessages();
 
                 conn.println("+OK");
-                for (StoredMessage msg : messages) {
-                    conn.println(inbox.getMsn(msg.getUid()) + " " + msg.getUid());
+                for (int i = 0; i < messages.size(); i++) {
+                    StoredMessage msg = messages.get(i);
+                    if (!state.isDeleted(msg)) {
+                        conn.println((i + 1) + " " + msg.getUid());
+                    }
                 }
 
                 conn.println(".");
