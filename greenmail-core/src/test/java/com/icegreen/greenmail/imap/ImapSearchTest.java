@@ -19,6 +19,9 @@ import jakarta.mail.Store;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.*;
+import org.assertj.core.api.SoftAssertions;
+import org.eclipse.angus.mail.iap.Response;
+import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.junit.Rule;
 import org.junit.Test;
 
@@ -176,6 +179,52 @@ public class ImapSearchTest {
             assertThat(imapMessages).hasSize(1);
             assertThat(imapMessages[0].getSubject()).contains(pattern);
         }
+    }
+
+    @Test
+    public void testSearchAddressFields() throws Exception {
+        GreenMailUser user = greenMail.setUser("to@localhost", "pwd");
+        MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        MimeMessage message = new MimeMessage(greenMail.getImap().createSession());
+        message.setFrom(new InternetAddress("john.smith@example.com", "John Smith"));
+        message.setRecipient(Message.RecipientType.TO, new InternetAddress("to@localhost", "To Name"));
+        message.setRecipient(Message.RecipientType.CC, new InternetAddress("cc@localhost", "Copy Name"));
+        message.setRecipient(Message.RecipientType.BCC, new InternetAddress("bcc@localhost", "Blind Copy"));
+        message.setText("Hello");
+        folder.store(message);
+
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to@localhost", "pwd");
+            IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
+            inbox.open(Folder.READ_ONLY);
+
+            SoftAssertions softly = new SoftAssertions();
+            for (String criteria : new String[]{
+                "FROM \"john.smith@example.com\"", "FROM \"smith\"", "FROM \"example.com\"",
+                "FROM \"John Smith\"", "FROM \"SMITH\"",
+                "TO \"to@localhost\"", "TO \"to\"", "TO \"localhost\"", "TO \"To Name\"", "TO \"TO@\"",
+                "CC \"cc@localhost\"", "CC \"cc\"", "CC \"localhost\"", "CC \"Copy Name\"", "CC \"CC@\"",
+                "BCC \"bcc@localhost\"", "BCC \"bcc\"", "BCC \"localhost\"", "BCC \"Blind Copy\"", "BCC \"BCC@\"",
+                "TEXT \"smith\"", "HEADER From \"smith\""
+            }) {
+                assertSearchResponse(softly, inbox, criteria, "* SEARCH 1");
+            }
+            for (String criteria : new String[]{
+                "FROM \"to@localhost\"", "TO \"smith\"", "CC \"bcc@localhost\"", "BCC \"to@localhost\""
+            }) {
+                assertSearchResponse(softly, inbox, criteria, "* SEARCH");
+            }
+            softly.assertAll();
+        }
+    }
+
+    private void assertSearchResponse(SoftAssertions softly, IMAPFolder folder, String criteria, String expected)
+            throws MessagingException {
+        String command = "SEARCH " + criteria;
+        Response[] responses = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
+        Response completion = responses[responses.length - 1];
+        softly.assertThat(completion.isOK()).as("%s returned %s", command, completion).isTrue();
+        softly.assertThat(responses).as(command).extracting(response -> response.toString().trim()).contains(expected);
     }
 
     @Test
