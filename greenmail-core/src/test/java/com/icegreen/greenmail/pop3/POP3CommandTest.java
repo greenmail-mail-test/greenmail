@@ -949,4 +949,40 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void passSupportsPasswordsWithSpacesAndValidatesSyntax() throws Exception {
+        String to = "spaces@localhost";
+        String passwordWithSpaces = "my secret  pass ";
+        greenMail.setUser(to, to, passwordWithSpaces);
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // PASS before USER must be rejected.
+            printStream.print("PASS anything" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            // Missing password must be rejected with accurate syntax message.
+            printStream.print("PASS" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: PASS <password>");
+
+            printStream.print("PASS " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: PASS <password>");
+
+            // Truncated prefix before the first space must NOT authenticate.
+            printStream.print("PASS my" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+
+            // Full password containing internal, consecutive, and trailing spaces succeeds (RFC 1939 §7).
+            printStream.print("PASS " + passwordWithSpaces + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 0 0");
+        });
+    }
+
 }

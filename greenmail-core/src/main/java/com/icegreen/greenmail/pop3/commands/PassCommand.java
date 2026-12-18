@@ -30,15 +30,15 @@ public class PassCommand
             return;
         }
 
-        String[] args = cmd.split(" ");
-        if (args.length < 2) {
-            conn.println("-ERR Required syntax: PASS <username>");
+        int spaceIndex = cmd.indexOf(' ');
+        if (spaceIndex < 0 || spaceIndex == cmd.length() - 1) {
+            conn.println("-ERR Required syntax: PASS <password>");
 
             return;
         }
 
         try {
-            String pass = args[1];
+            String pass = cmd.substring(spaceIndex + 1);
             state.authenticate(pass);
             conn.println("+OK");
         } catch (MaildropLockedException e) {
