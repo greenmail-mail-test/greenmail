@@ -867,4 +867,45 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void socketTimeoutSendsPop3ErrReleasesLockAndDoesNotExpunge() throws Exception {
+        greenMail.getPop3().setClientSocketTimeout(150);
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String raw = "Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(raw));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream printStream = new PrintStream(socket.getOutputStream());
+             BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("DELE 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            // Remain idle until SO_TIMEOUT triggers; RFC 1939 §3 requires -ERR (not SMTP 421).
+            String timeoutResponse = reader.readLine();
+            assertThat(timeoutResponse).startsWith("-ERR ").contains("SO_TIMEOUT: 150ms");
+            assertThat(reader.readLine()).isNull();
+        }
+
+        // Restore a normal timeout and verify lock was released and message was not expunged (RFC 1939 §6).
+        greenMail.getPop3().setClientSocketTimeout(5000);
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw.length());
+            printStream.print("QUIT" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+        });
+    }
+
 }
