@@ -51,9 +51,11 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
             if (state != null) {
                 state.releaseLock();
             }
-            conn.println("421 Service shutting down and closing transmission channel " +
-                "(socket timeout, SO_TIMEOUT: " + getSoTimeout() + "ms)");
-            conn.quit();
+            if (conn != null) {
+                conn.println("-ERR Connection timed out, closing connection " +
+                    "(socket timeout, SO_TIMEOUT: " + getSoTimeout() + "ms)");
+                conn.quit();
+            }
         } catch (Exception e) {
             if (!isQuitting()) {
                 throw new IllegalStateException("Can not handle POP3 connection", e);
