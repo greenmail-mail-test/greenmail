@@ -6,6 +6,7 @@
  */
 package com.icegreen.greenmail.pop3.commands;
 
+import com.icegreen.greenmail.pop3.MaildropLockedException;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.FolderException;
@@ -199,6 +200,9 @@ public class AuthCommand
             state.setUser(null);
             log.error("Can not authenticate using user <{}>", user.getLogin(), e);
             conn.println("-ERR Authentication failed: " + e.getMessage());
+        } catch (MaildropLockedException e) {
+            state.setUser(null);
+            conn.println("-ERR [IN-USE] " + e.getMessage());
         } catch (FolderException e) {
             state.setUser(null);
             log.error("Can not authenticate using user {}, internal error", user, e);

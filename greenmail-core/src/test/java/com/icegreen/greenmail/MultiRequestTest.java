@@ -67,17 +67,20 @@ public class MultiRequestTest {
             // If message is not sent after timeout period we abort
             int timeout = 10000;//ms
             int increment = timeout / 50;
-            try (Retriever r = new Retriever(server)) {
-                for (int time = 0; time < timeout; time += increment) {
-                    try {
-                        count = r.getMessages(to, to).length;
-                        if (count == expectedCount) {
-                            return;
-                        }
-                        sleep(increment);
-                    } catch (Exception e) {
-                        log.error("Error retrieving messages", e);
+            for (int time = 0; time < timeout; time += increment) {
+                try (Retriever r = new Retriever(server)) {
+                    count = r.getMessages(to, to).length;
+                    if (count == expectedCount) {
+                        return;
                     }
+                } catch (Exception e) {
+                    log.debug("Error retrieving messages, retrying", e);
+                }
+                try {
+                    sleep(increment);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
                 }
             }
         }

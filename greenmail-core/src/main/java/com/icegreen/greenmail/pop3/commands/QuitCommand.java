@@ -23,10 +23,12 @@ public class QuitCommand
                         String cmd) {
         try {
             state.expungeDeleted();
+            state.releaseLock();
 
             conn.println("+OK bye see you soon");
             conn.quit();
         } catch (Exception me) {
+            state.releaseLock();
             conn.println("-ERR Signing off, but message deletion failed");
             conn.quit();
         }
