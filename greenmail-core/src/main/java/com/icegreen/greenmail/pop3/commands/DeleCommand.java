@@ -8,7 +8,6 @@ package com.icegreen.greenmail.pop3.commands;
 
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
-import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
 
 
@@ -24,7 +23,6 @@ public class DeleCommand
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
         try {
-            MailFolder inbox = state.getFolder();
             String[] cmdLine = cmd.split(" ", -1);
             if (cmdLine.length != 2) {
                 conn.println("-ERR Required syntax: DELE <msg>");
@@ -37,7 +35,7 @@ public class DeleCommand
                 return;
             }
 
-            StoredMessage msg = getMessage(inbox, msgNum);
+            StoredMessage msg = getMessage(state, msgNum);
             if (msg == null) {
                 conn.println("-ERR no such message");
                 return;

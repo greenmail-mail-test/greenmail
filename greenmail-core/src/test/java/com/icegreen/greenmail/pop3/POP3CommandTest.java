@@ -619,6 +619,8 @@ public class POP3CommandTest {
             printStream.print("STAT" + CRLF);
             assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw2.length());
             // Disconnect without sending QUIT (RFC 1939 §6: must not enter UPDATE state).
+            socket.shutdownOutput();
+            assertThat(reader.readLine()).isNull();
         }
 
         // Neither message may be deleted or flagged DELETED on the shared folder.
@@ -706,6 +708,163 @@ public class POP3CommandTest {
         assertThat(remaining).hasSize(1);
         assertThat(remaining.get(0).getUid()).isEqualTo(secondUid);
         assertThat(remaining.get(0).isSet(Flags.Flag.DELETED)).isTrue();
+    }
+
+    @Test
+    public void maildropExclusiveLockRejectsConcurrentSessionWithInUse() throws Exception {
+        String user1 = "user1@localhost";
+        String user2 = "user2@localhost";
+        greenMail.setUser(user1, "user1", "pwd1");
+        greenMail.setUser(user2, "user2", "pwd2");
+        String user1Plain = base64("\u0000user1\u0000pwd1");
+
+        try (Socket s1 = new Socket(hostAddress, port);
+             PrintStream out1 = new PrintStream(s1.getOutputStream());
+             BufferedReader in1 = new BufferedReader(new InputStreamReader(s1.getInputStream()));
+             Socket s2 = new Socket(hostAddress, port);
+             PrintStream out2 = new PrintStream(s2.getOutputStream());
+             BufferedReader in2 = new BufferedReader(new InputStreamReader(s2.getInputStream()))) {
+            assertThat(in1.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            assertThat(in2.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // Session 1 acquires exclusive lock on user1's maildrop.
+            out1.print("USER user1" + CRLF);
+            assertThat(in1.readLine()).isEqualTo("+OK");
+            out1.print("PASS pwd1" + CRLF);
+            assertThat(in1.readLine()).isEqualTo("+OK");
+
+            // Session 2 is rejected with -ERR [IN-USE] via PASS and AUTH PLAIN and stays in AUTHORIZATION state.
+            out2.print("USER user1" + CRLF);
+            assertThat(in2.readLine()).isEqualTo("+OK");
+            out2.print("PASS pwd1" + CRLF);
+            assertThat(in2.readLine()).startsWith("-ERR [IN-USE]");
+
+            out2.print("STAT" + CRLF);
+            assertThat(in2.readLine()).startsWith("-ERR");
+
+            out2.print("AUTH PLAIN " + user1Plain + CRLF);
+            assertThat(in2.readLine()).startsWith("-ERR [IN-USE]");
+
+            // Another user's maildrop is unaffected by user1's lock.
+            withConnection((out3, in3) -> {
+                assertThat(in3.readLine()).startsWith("+OK POP3 GreenMail Server v");
+                out3.print("USER user2" + CRLF);
+                assertThat(in3.readLine()).isEqualTo("+OK");
+                out3.print("PASS pwd2" + CRLF);
+                assertThat(in3.readLine()).isEqualTo("+OK");
+            });
+
+            // Releasing session 1 via QUIT immediately frees the lock for session 2.
+            out1.print("QUIT" + CRLF);
+            assertThat(in1.readLine()).startsWith("+OK");
+
+            out2.print("AUTH PLAIN " + user1Plain + CRLF);
+            assertThat(in2.readLine()).isEqualTo("+OK");
+            out2.print("STAT" + CRLF);
+            assertThat(in2.readLine()).isEqualTo("+OK 0 0");
+            out2.print("QUIT" + CRLF);
+            assertThat(in2.readLine()).startsWith("+OK");
+        }
+    }
+
+    @Test
+    public void abnormalDisconnectReleasesMaildropLock() throws Exception {
+        greenMail.setUser("user@localhost", "user", "pwd");
+
+        // Session 1 acquires lock then disconnects without QUIT.
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream out = new PrintStream(socket.getOutputStream());
+             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
+            assertThat(in.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            out.print("USER user" + CRLF);
+            assertThat(in.readLine()).isEqualTo("+OK");
+            out.print("PASS pwd" + CRLF);
+            assertThat(in.readLine()).isEqualTo("+OK");
+            socket.shutdownOutput();
+            assertThat(in.readLine()).isNull();
+        }
+
+        // Session 2 can immediately acquire the lock once the server observed EOF and closed session 1.
+        withConnection((out, in) -> {
+            assertThat(in.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            out.print("USER user" + CRLF);
+            assertThat(in.readLine()).isEqualTo("+OK");
+            out.print("PASS pwd" + CRLF);
+            assertThat(in.readLine()).isEqualTo("+OK");
+            out.print("QUIT" + CRLF);
+            assertThat(in.readLine()).startsWith("+OK");
+        });
+    }
+
+    @Test
+    public void sessionSnapshotIsolatesMidSessionArrivalsAndExternalExpunges() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String raw1 = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody1\r\n";
+        String raw2 = "Subject: second\r\nFrom: from@localhost\r\n\r\nbody2\r\n";
+        String raw3 = "Subject: third\r\nFrom: from@localhost\r\n\r\nbody3\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(raw1));
+        inbox.store(GreenMailUtil.newMimeMessage(raw2));
+        long uid1 = inbox.getMessages().get(0).getUid();
+        long uid2 = inbox.getMessages().get(1).getUid();
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            // While session 1 is in TRANSACTION state:
+            // 1) A new message arrives (e.g. via SMTP).
+            // 2) Message 1 is expunged externally (e.g. via IMAP).
+            try {
+                inbox.store(GreenMailUtil.newMimeMessage(raw3));
+                inbox.getMessage(uid1).setFlag(Flags.Flag.DELETED, true);
+                inbox.expunge();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+
+            // RFC 1939 §§5, 8: session 1 still sees its original 2-message snapshot and stable MSNs.
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 2 " + (raw1.length() + raw2.length()));
+
+            printStream.print("LIST" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            assertThat(reader.readLine()).isEqualTo("1 " + raw1.length());
+            assertThat(reader.readLine()).isEqualTo("2 " + raw2.length());
+            assertThat(reader.readLine()).isEqualTo(".");
+
+            printStream.print("UIDL 2" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 2 " + uid2);
+
+            printStream.print("LIST 3" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR no such message");
+
+            // DELE 2 must delete message 2 (uid2), NOT the newly arrived message 3.
+            printStream.print("DELE 2" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            printStream.print("QUIT" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+        });
+
+        // Next session sees only message 3 (message 2 was expunged, message 3 was preserved).
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw3.length());
+
+            printStream.print("QUIT" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+        });
     }
 
 }

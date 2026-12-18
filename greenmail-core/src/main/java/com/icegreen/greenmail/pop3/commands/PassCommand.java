@@ -6,6 +6,7 @@
  */
 package com.icegreen.greenmail.pop3.commands;
 
+import com.icegreen.greenmail.pop3.MaildropLockedException;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.user.GreenMailUser;
@@ -40,6 +41,8 @@ public class PassCommand
             String pass = args[1];
             state.authenticate(pass);
             conn.println("+OK");
+        } catch (MaildropLockedException e) {
+            conn.println("-ERR [IN-USE] " + e.getMessage());
         } catch (Exception e) {
             conn.println("-ERR Authentication failed: " + e);
         }

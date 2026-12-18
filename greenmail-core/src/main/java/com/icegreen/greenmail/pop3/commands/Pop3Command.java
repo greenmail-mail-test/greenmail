@@ -8,7 +8,6 @@ package com.icegreen.greenmail.pop3.commands;
 
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
-import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,17 +52,17 @@ public abstract class Pop3Command {
     }
 
     /**
-     * Looks up a message in {@code folder} by its 1-based message number.
+     * Looks up a message in the current POP3 session snapshot by its 1-based message number.
      *
-     * @param folder the mailbox folder
+     * @param state  the POP3 session state
      * @param msgNum positive 1-based message number
      * @return the matching message, or {@code null} if no message exists at that position
      */
-    protected static StoredMessage getMessage(MailFolder folder, int msgNum) {
+    protected static StoredMessage getMessage(Pop3State state, int msgNum) {
         if (msgNum < 1) {
             return null;
         }
-        List<StoredMessage> messages = folder.getMessages();
+        List<StoredMessage> messages = state.getMessages();
         if (msgNum > messages.size()) {
             return null;
         }
@@ -81,7 +80,7 @@ public abstract class Pop3Command {
      * @return the matching non-deleted message, or {@code null} after writing {@code -ERR}
      */
     protected static StoredMessage getNonDeletedMessage(Pop3State state, int msgNum, Pop3Connection conn) {
-        StoredMessage msg = getMessage(state.getFolder(), msgNum);
+        StoredMessage msg = getMessage(state, msgNum);
         if (msg == null) {
             conn.println("-ERR no such message");
             return null;

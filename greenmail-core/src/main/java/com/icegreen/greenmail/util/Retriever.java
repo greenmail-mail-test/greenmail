@@ -50,6 +50,7 @@ public class Retriever implements AutoCloseable {
 
     public Message[] getMessages(String account, String password) {
         try {
+            close();
             store = server.createStore();
 
             store.connect(server.getBindTo(), server.getPort(), account, password);
@@ -75,12 +76,17 @@ public class Retriever implements AutoCloseable {
      */
     @Override
     public void close() {
-        if (null != store)
+        if (null != store) {
             try {
-                store.close();
+                if (store.isConnected()) {
+                    store.close();
+                }
             } catch (MessagingException e) {
                 throw new RuntimeException(e);
+            } finally {
+                store = null;
             }
+        }
     }
 
     private List<Message> getMessages(Folder folder) throws MessagingException {

@@ -18,16 +18,23 @@ import com.icegreen.greenmail.user.UserManager;
 import jakarta.mail.Flags;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
 
 public class Pop3State {
+    private static final Set<MailFolder> LOCKED_MAILDROPS =
+        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<MailFolder, Boolean>()));
+
     UserManager manager;
     GreenMailUser user;
     MailFolder inbox;
+    private MailFolder lockedInbox;
     private ImapHostManager imapHostManager;
+    private List<StoredMessage> sessionMessages = Collections.emptyList();
     private final Set<Long> deletedMessageUids = new HashSet<>();
 
     public Pop3State(UserManager manager) {
@@ -67,11 +74,48 @@ public class Pop3State {
         if (manager.isAuthRequired()) {
             user.authenticate(pass);
         }
-        inbox = imapHostManager.getInbox(user);
+        MailFolder userInbox = imapHostManager.getInbox(user);
+        if (userInbox != null) {
+            if (!LOCKED_MAILDROPS.add(userInbox)) {
+                throw new MaildropLockedException("Maildrop already locked");
+            }
+            try {
+                synchronized (this) {
+                    lockedInbox = userInbox;
+                }
+                sessionMessages = Collections.unmodifiableList(userInbox.getMessages());
+            } catch (RuntimeException e) {
+                releaseLock();
+                throw e;
+            }
+        } else {
+            sessionMessages = Collections.emptyList();
+        }
+        inbox = userInbox;
+    }
+
+    /**
+     * Releases the exclusive maildrop lock held by this session, if any (RFC 1939 §§4, 6).
+     */
+    public synchronized void releaseLock() {
+        if (lockedInbox != null) {
+            LOCKED_MAILDROPS.remove(lockedInbox);
+            lockedInbox = null;
+        }
     }
 
     public MailFolder getFolder() {
         return inbox;
+    }
+
+    /**
+     * Returns the immutable snapshot of messages captured when this session entered TRANSACTION state
+     * (RFC 1939 §§5, 8).
+     *
+     * @return immutable list of messages in 1-based MSN order for this session
+     */
+    public List<StoredMessage> getMessages() {
+        return sessionMessages;
     }
 
     /**
@@ -106,16 +150,13 @@ public class Pop3State {
     }
 
     /**
-     * Returns the messages in the inbox that have not been marked as deleted in this POP3 session.
+     * Returns the messages in this session's snapshot that have not been marked as deleted.
      *
      * @return non-deleted messages for this session
      */
     public List<StoredMessage> getNonDeletedMessages() {
         List<StoredMessage> nonDeleted = new ArrayList<>();
-        if (inbox == null) {
-            return nonDeleted;
-        }
-        for (StoredMessage msg : inbox.getMessages()) {
+        for (StoredMessage msg : sessionMessages) {
             if (!isDeleted(msg)) {
                 nonDeleted.add(msg);
             }
