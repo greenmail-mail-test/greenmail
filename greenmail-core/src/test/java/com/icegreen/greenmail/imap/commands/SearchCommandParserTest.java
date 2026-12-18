@@ -4,8 +4,6 @@ import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ProtocolException;
 import jakarta.mail.Flags;
 import jakarta.mail.Message;
-import jakarta.mail.internet.AddressException;
-import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.search.*;
 import org.junit.Test;
 
@@ -54,12 +52,12 @@ public class SearchCommandParserTest {
     }
 
     @Test
-    public void testAndSubjectOrToFrom() throws ProtocolException, AddressException {
+    public void testAndSubjectOrToFrom() throws ProtocolException {
         SearchTerm expectedTerm = new AndTerm(new SearchTerm[]{
             new SubjectTerm("Greenmail"),
             new OrTerm(
-                new RecipientTerm(Message.RecipientType.TO, new InternetAddress("to@localhost")),
-                new FromTerm(new InternetAddress("from@localhost"))
+                new RecipientStringTerm(Message.RecipientType.TO, "to@localhost"),
+                new FromStringTerm("from@localhost")
             ),
             SearchTermBuilder.create(SearchKey.ALL).build()});
 

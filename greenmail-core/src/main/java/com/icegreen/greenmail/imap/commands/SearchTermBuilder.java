@@ -3,8 +3,6 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.store.StoredMessage;
 import jakarta.mail.Flags;
 import jakarta.mail.Message;
-import jakarta.mail.internet.AddressException;
-import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.search.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -257,11 +255,7 @@ public abstract class SearchTermBuilder {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                try {
-                    return new RecipientTerm(type, new InternetAddress(getParameters().get(0)));
-                } catch (AddressException e) {
-                    throw new IllegalArgumentException("Address is not correct", e);
-                }
+                return new RecipientStringTerm(type, getParameters().get(0));
             }
         };
     }
@@ -297,11 +291,7 @@ public abstract class SearchTermBuilder {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                try {
-                    return new FromTerm(new InternetAddress(getParameters().get(0)));
-                } catch (AddressException e) {
-                    throw new IllegalArgumentException("Address is not correct", e);
-                }
+                return new FromStringTerm(getParameters().get(0));
             }
         };
     }
