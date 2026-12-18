@@ -6,14 +6,12 @@
  */
 package com.icegreen.greenmail.pop3.commands;
 
-import com.icegreen.greenmail.foedus.util.MsgRangeFilter;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
 
 import jakarta.mail.Flags;
-import java.util.List;
 
 
 public class DeleCommand
@@ -29,17 +27,24 @@ public class DeleCommand
                         String cmd) {
         try {
             MailFolder inbox = state.getFolder();
-            String[] cmdLine = cmd.split(" ");
-
-            String msgNumStr = cmdLine[1];
-            List<StoredMessage> msgList = inbox.getMessages(new MsgRangeFilter(msgNumStr, false));
-            if (msgList.size() != 1) {
-                conn.println("-ERR no such message");
-
+            String[] cmdLine = cmd.split(" ", -1);
+            if (cmdLine.length != 2) {
+                conn.println("-ERR Required syntax: DELE <msg>");
                 return;
             }
 
-            StoredMessage msg = msgList.get(0);
+            int msgNum = parseMessageNumber(cmdLine[1]);
+            if (msgNum < 1) {
+                conn.println("-ERR invalid message number");
+                return;
+            }
+
+            StoredMessage msg = getMessage(inbox, msgNum);
+            if (msg == null) {
+                conn.println("-ERR no such message");
+                return;
+            }
+
             if (msg.isSet(Flags.Flag.DELETED)) {
                 conn.println("-ERR message already deleted");
                 return;
