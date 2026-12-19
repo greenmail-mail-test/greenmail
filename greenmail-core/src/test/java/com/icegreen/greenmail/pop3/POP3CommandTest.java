@@ -1123,4 +1123,41 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void topRejectsNegativeAndInvalidLineCounts() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: from@localhost\r\n\r\nline1\r\nline2\r\n"));
+
+        String[] invalidLineCounts = {
+            "-1", "-0", "+0", "+1", "00", "01", "abc", "", "99999999999999999999", "\u0661"
+        };
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            // RFC 1939 §7: TOP line count must be a non-negative integer.
+            for (String invalid : invalidLineCounts) {
+                printStream.print("TOP 1 " + invalid + CRLF);
+                assertThat(reader.readLine()).as("TOP 1 %s", invalid).isEqualTo("-ERR invalid line count");
+            }
+
+            // Session remains usable and valid 0 / positive line counts succeed.
+            printStream.print("TOP 1 0" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> lines = new ArrayList<>();
+            String line;
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                lines.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(lines).containsExactly("Subject: s", "From: from@localhost", "");
+        });
+    }
+
 }

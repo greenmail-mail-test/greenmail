@@ -38,12 +38,16 @@ public class TopCommand
                 return;
             }
 
+            int numLines = parseLineCount(cmdLine[2]);
+            if (numLines < 0) {
+                conn.println("-ERR invalid line count");
+                return;
+            }
+
             StoredMessage msg = getNonDeletedMessage(state, msgNum, conn);
             if (msg == null) {
                 return;
             }
-
-            int numLines = Integer.parseInt(cmdLine[2]);
 
             try (BufferedReader in = new BufferedReader(
                     new StringReader(getRawMessage(msg.getMimeMessage())))) {
@@ -73,10 +77,20 @@ public class TopCommand
             throws IOException {
         int count = 0;
         String line;
-        while ((line = in.readLine()) != null && count < numLines) {
+        while (count < numLines && (line = in.readLine()) != null) {
             writeLine(conn, line);
             count++;
         }
+    }
+
+    /**
+     * Parses a POP3 TOP non-negative line count (RFC 1939 §7): {@code 0} or a canonical positive ASCII integer.
+     */
+    private static int parseLineCount(String arg) {
+        if ("0".equals(arg)) {
+            return 0;
+        }
+        return parseMessageNumber(arg);
     }
 
     // RFC 1939 §3: any line of a multi-line response that begins with the
