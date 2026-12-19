@@ -14,25 +14,34 @@ import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserException;
 import com.icegreen.greenmail.util.EncodingUtil;
 import com.icegreen.greenmail.util.SaslMessage;
+import com.icegreen.greenmail.util.SaslOAuthBearerMessage;
 import com.icegreen.greenmail.util.SaslXoauth2Message;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 
 /**
  * <a href="https://www.rfc-editor.org/rfc/rfc5034">AUTH</a> command for POP3 (RFC 5034).
- * SASL: PLAIN XOAUTH2
+ * SASL: PLAIN LOGIN XOAUTH2 OAUTHBEARER
  * <p>
  * AUTH mechanism [initial-response]
  * <ul>
  *     <li>mechanism PLAIN: See <a href="https://www.rfc-editor.org/rfc/rfc4616">RFC 4616</a></li>
+ *     <li>mechanism LOGIN: See <a href="https://datatracker.ietf.org/doc/draft-murchison-sasl-login/">SASL LOGIN</a></li>
  *     <li>mechanism XOAUTH2: See <a href="https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth#pop-protocol-exchange">POP3 XOAUTH2</a></li>
+ *     <li>mechanism OAUTHBEARER: See <a href="https://www.rfc-editor.org/rfc/rfc7628">RFC 7628</a></li>
  * </ul>
  */
 public class AuthCommand
         extends Pop3Command {
 
     public static final String CONTINUATION = "+ ";
+    public static final String LOGIN_USERNAME_CHALLENGE = CONTINUATION + "VXNlcm5hbWU6"; // "Username:"
+    public static final String LOGIN_PASSWORD_CHALLENGE = CONTINUATION + "UGFzc3dvcmQ6"; // "Password:"
+    public static final String OAUTHBEARER_ERROR_CHALLENGE = CONTINUATION
+        + Base64.getEncoder().encodeToString("{\"status\":\"invalid_token\"}".getBytes(StandardCharsets.UTF_8));
     static final int MAX_CONTINUATION_LINE_LENGTH = 12288;
 
     @Override
@@ -42,7 +51,9 @@ public class AuthCommand
 
     public enum Pop3SaslAuthMechanism {
         PLAIN,
-        XOAUTH2;
+        LOGIN,
+        XOAUTH2,
+        OAUTHBEARER;
 
         /**
          * Returns WS-separated list of the supported auth mechanism.
@@ -78,8 +89,12 @@ public class AuthCommand
         String mechanism = args[1];
         if (Pop3SaslAuthMechanism.PLAIN.name().equalsIgnoreCase(mechanism)) {
             authPlain(conn, state, args);
+        } else if (Pop3SaslAuthMechanism.LOGIN.name().equalsIgnoreCase(mechanism)) {
+            authLogin(conn, state, args);
         } else if (Pop3SaslAuthMechanism.XOAUTH2.name().equalsIgnoreCase(mechanism)) {
             authXoauth2(conn, state, args);
+        } else if (Pop3SaslAuthMechanism.OAUTHBEARER.name().equalsIgnoreCase(mechanism)) {
+            authOAuthBearer(conn, state, args);
         } else {
             conn.println("-ERR Required syntax: AUTH mechanism <" + stripLineBreaks(mechanism) +
                 "> not supported, expected one of " + Arrays.toString(Pop3SaslAuthMechanism.values()));
@@ -112,6 +127,51 @@ public class AuthCommand
         }
 
         authenticateUser(conn, state, saslMessage.getAuthcid(), saslMessage.getPasswd(), saslMessage.getAuthzid());
+    }
+
+    private void authLogin(Pop3Connection conn, Pop3State state, String[] args) {
+        // RFC 5034 §4: AUTH LOGIN supports an optional initial-response carrying the base64 username.
+        String usernameB64 = readInitialResponse(conn, args, "LOGIN", "VXNlcm5hbWU6"); // "Username:"
+        if (null == usernameB64) {
+            return;
+        }
+
+        final String username;
+        try {
+            username = EncodingUtil.decodeBase64(usernameB64);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded username for AUTH LOGIN", ex);
+            }
+            log.warn("Invalid base64 in AUTH LOGIN username. Enable debug logging for details.");
+            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            return;
+        }
+
+        conn.println(LOGIN_PASSWORD_CHALLENGE);
+        String pwdB64 = readContinuationResponse(conn);
+        if (null == pwdB64) {
+            return;
+        }
+
+        final String password;
+        try {
+            password = EncodingUtil.decodeBase64(pwdB64);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded password for AUTH LOGIN", ex);
+            }
+            log.warn("Invalid base64 in AUTH LOGIN password. Enable debug logging for details.");
+            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            return;
+        }
+
+        if (username.trim().isEmpty() || containsLineBreak(username) || containsLineBreak(password)) {
+            conn.println("-ERR Authentication failed: invalid credentials");
+            return;
+        }
+
+        authenticateUser(conn, state, username, password, null);
     }
 
     private void authXoauth2(Pop3Connection conn, Pop3State state, String[] args) {
@@ -156,6 +216,100 @@ public class AuthCommand
         authenticateUser(conn, state, xoauth2Message.getUsername(), xoauth2Message.getAccessToken(), null);
     }
 
+    private void authOAuthBearer(Pop3Connection conn, Pop3State state, String[] args) {
+        // https://www.rfc-editor.org/rfc/rfc7628
+        String initialResponse = readInitialResponse(conn, args, "OAUTHBEARER");
+        if (null == initialResponse) {
+            return;
+        }
+
+        // RFC 5034 §4: undecodable base64 must be rejected directly with -ERR without an error challenge.
+        final String decoded;
+        try {
+            decoded = EncodingUtil.decodeBase64(initialResponse);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded OAUTHBEARER message", ex);
+            }
+            log.warn("Invalid base64 in OAUTHBEARER authentication response. Enable debug logging for details.");
+            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            return;
+        }
+
+        final SaslOAuthBearerMessage oauthBearerMessage;
+        try {
+            oauthBearerMessage = SaslOAuthBearerMessage.parse(decoded);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Invalid OAUTHBEARER message payload", ex);
+            }
+            log.warn("Invalid OAUTHBEARER authentication response. Enable debug logging for details.");
+            failOAuthBearer(conn, "-ERR Authentication failed, expected OAUTHBEARER format : " + ex.getMessage());
+            return;
+        }
+
+        if (oauthBearerMessage.getUsername() == null || oauthBearerMessage.getUsername().trim().isEmpty()) {
+            failOAuthBearer(conn, "-ERR Authentication failed: empty username");
+            return;
+        }
+
+        authenticateOAuthBearerUser(conn, state, oauthBearerMessage.getUsername(), oauthBearerMessage.getAccessToken());
+    }
+
+    private void authenticateOAuthBearerUser(Pop3Connection conn, Pop3State state, String username, String accessToken) {
+        GreenMailUser user;
+        try {
+            user = state.isAuthRequired()
+                ? state.getUser(username)
+                : state.findOrCreateUser(username);
+        } catch (UserException e) {
+            log.error("Can not get user <{}>", username, e);
+            failOAuthBearer(conn, "-ERR Authentication failed: " + e.getMessage());
+            return;
+        }
+
+        state.setUser(user);
+        try {
+            state.authenticate(accessToken);
+            conn.println("+OK");
+        } catch (UserException e) {
+            state.setUser(null);
+            log.error("Can not authenticate using user <{}>", user.getLogin(), e);
+            failOAuthBearer(conn, "-ERR Authentication failed: " + e.getMessage());
+        } catch (MaildropLockedException e) {
+            state.setUser(null);
+            conn.println("-ERR [IN-USE] " + e.getMessage());
+        } catch (FolderException e) {
+            state.setUser(null);
+            log.error("Can not authenticate using user {}, internal error", user, e);
+            conn.println("-ERR Authentication failed, internal error: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Completes a failed OAUTHBEARER exchange per RFC 7628 §3.2.2 and §3.2.3 by sending the
+     * base64-encoded JSON error challenge, awaiting the client's dummy {@code %x01} ({@code AQ==})
+     * completion response (or {@code "*"} to cancel), and replying with {@code -ERR}.
+     */
+    private void failOAuthBearer(Pop3Connection conn, String errorMessage) {
+        conn.println(OAUTHBEARER_ERROR_CHALLENGE);
+        String clientAck = readContinuationResponse(conn);
+        if (clientAck == null) {
+            return;
+        }
+        try {
+            EncodingUtil.decodeBase64(clientAck);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Expected base64 encoded OAUTHBEARER error acknowledgement", ex);
+            }
+            log.warn("Invalid base64 in OAUTHBEARER error acknowledgement. Enable debug logging for details.");
+            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            return;
+        }
+        conn.println(errorMessage);
+    }
+
     /**
      * Resolves the SASL initial response per RFC 5034 §4:
      * <ul>
@@ -167,8 +321,12 @@ public class AuthCommand
      * @return the base64 response string, or {@code null} if the exchange already terminated
      */
     private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism) {
+        return readInitialResponse(conn, args, mechanism, "");
+    }
+
+    private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism, String challenge) {
         if (args.length == 2) {
-            conn.println(CONTINUATION);
+            conn.println(CONTINUATION + challenge);
             return readContinuationResponse(conn);
         } else if (args.length == 3 && !args[2].isEmpty()) {
             return "=".equals(args[2]) ? "" : args[2];
@@ -238,6 +396,10 @@ public class AuthCommand
             log.error("Can not authenticate using user {}, internal error", user, e);
             conn.println("-ERR Authentication failed, internal error: " + e.getMessage());
         }
+    }
+
+    private static boolean containsLineBreak(String value) {
+        return value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0;
     }
 
     private static String stripLineBreaks(String value) {
