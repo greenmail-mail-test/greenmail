@@ -9,9 +9,14 @@ package com.icegreen.greenmail.pop3.commands;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.StoredMessage;
+import com.icegreen.greenmail.util.EncodingUtil;
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.List;
 
 
@@ -90,5 +95,20 @@ public abstract class Pop3Command {
             return null;
         }
         return msg;
+    }
+
+    /**
+     * Serializes a {@link MimeMessage} to its raw 8-bit RFC 5322 representation without trimming
+     * leading or trailing whitespace or blank lines (RFC 1939 §§5, 7, 11).
+     *
+     * @param message the MIME message
+     * @return raw message text in 8-bit encoding
+     * @throws IOException        if writing fails
+     * @throws MessagingException if serializing the message fails
+     */
+    protected static String getRawMessage(MimeMessage message) throws IOException, MessagingException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        message.writeTo(out);
+        return out.toString(EncodingUtil.EIGHT_BIT_ENCODING);
     }
 }

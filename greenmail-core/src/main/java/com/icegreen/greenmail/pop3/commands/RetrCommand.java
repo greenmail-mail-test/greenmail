@@ -9,7 +9,6 @@ package com.icegreen.greenmail.pop3.commands;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.StoredMessage;
-import com.icegreen.greenmail.util.GreenMailUtil;
 
 import jakarta.mail.Flags;
 
@@ -47,10 +46,16 @@ public class RetrCommand
             // octet must be byte-stuffed with an extra '.'. Anchoring only on CRLF misses
             // lines that a stored message ends with a bare LF or CR, so stuff a leading
             // '.' after any line boundary (and at the start of the message).
-            String email = GreenMailUtil.getWholeMessage(msg.getMimeMessage())
+            String email = getRawMessage(msg.getMimeMessage())
                 .replaceAll("(^|\r\n|\r|\n)\\.", "$1..");
             conn.println("+OK");
-            conn.println(email);
+            if (email.endsWith("\r\n")) {
+                conn.print(email);
+            } else if (email.endsWith("\n") || email.endsWith("\r")) {
+                conn.println(email.substring(0, email.length() - 1));
+            } else if (!email.isEmpty()) {
+                conn.println(email);
+            }
             conn.println(".");
             msg.setFlag(Flags.Flag.SEEN, true);
         } catch (Exception e) {

@@ -985,4 +985,89 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void retrAndTopPreserveTrailingWhitespaceBlankLinesAndHeaderSeparator() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String withTrailing = "Subject: trailing\r\nFrom: from@localhost\r\n\r\nline1   \r\n   \r\n\r\n";
+        String emptyBody = "Subject: empty\r\nFrom: from@localhost\r\n\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(withTrailing));
+        inbox.store(GreenMailUtil.newMimeMessage(emptyBody));
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            // LIST sizes match exact raw byte counts.
+            printStream.print("LIST 1" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 1 " + withTrailing.length());
+            printStream.print("LIST 2" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 2 " + emptyBody.length());
+
+            // RETR 1 preserves trailing spaces and trailing blank lines verbatim (matching LIST size).
+            printStream.print("RETR 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            StringBuilder retr1 = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                retr1.append(line).append(CRLF);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(retr1.toString()).isEqualTo(withTrailing);
+
+            // RETR 2 preserves the blank line separating headers from the empty body.
+            printStream.print("RETR 2" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> retr2Lines = new ArrayList<>();
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                retr2Lines.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(retr2Lines).containsExactly("Subject: empty", "From: from@localhost", "");
+
+            // TOP 1 10 preserves trailing whitespace and trailing blank lines.
+            printStream.print("TOP 1 10" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> top1All = new ArrayList<>();
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                top1All.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(top1All).containsExactly("Subject: trailing", "From: from@localhost", "", "line1   ", "   ", "");
+
+            // TOP 1 0 returns only headers and separating blank line; TOP 1 1 returns 1 body line.
+            printStream.print("TOP 1 0" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> top1Zero = new ArrayList<>();
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                top1Zero.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(top1Zero).containsExactly("Subject: trailing", "From: from@localhost", "");
+
+            printStream.print("TOP 1 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> top1One = new ArrayList<>();
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                top1One.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(top1One).containsExactly("Subject: trailing", "From: from@localhost", "", "line1   ");
+
+            // TOP 2 0 on empty-body message still emits the blank separator line (RFC 1939 §7).
+            printStream.print("TOP 2 0" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> top2Lines = new ArrayList<>();
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                top2Lines.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(top2Lines).containsExactly("Subject: empty", "From: from@localhost", "");
+        });
+    }
+
 }

@@ -9,7 +9,6 @@ package com.icegreen.greenmail.pop3.commands;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.StoredMessage;
-import com.icegreen.greenmail.util.GreenMailUtil;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -47,7 +46,7 @@ public class TopCommand
             int numLines = Integer.parseInt(cmdLine[2]);
 
             try (BufferedReader in = new BufferedReader(
-                    new StringReader(GreenMailUtil.getWholeMessage(msg.getMimeMessage())))) {
+                    new StringReader(getRawMessage(msg.getMimeMessage())))) {
                 conn.println("+OK");
 
                 copyHeaders(in, conn);
