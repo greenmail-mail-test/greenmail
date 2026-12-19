@@ -1234,4 +1234,43 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void authXoauth2FailureHandlingAndContinuation() throws Exception {
+        greenMail.getUserManager().createUser("oauth@localhost", "oauth@localhost", "valid-token");
+        String malformedPayload = base64("user=oauth@localhost");
+        String blankUser = base64("user=   \u0001auth=Bearer valid-token\u0001\u0001");
+        String unknownUser = base64("user=nobody@localhost\u0001auth=Bearer valid-token\u0001\u0001");
+        String wrongToken = base64("user=oauth@localhost\u0001auth=Bearer wrong-token\u0001\u0001");
+        String validToken = base64("user=oauth@localhost\u0001auth=Bearer valid-token\u0001\u0001");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // Undecodable base64: direct -ERR (RFC 5034 §4).
+            printStream.print("AUTH XOAUTH2 !!!not-base64!!!" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected base64 encoding");
+
+            // Malformed XOAUTH2 payload: direct -ERR.
+            printStream.print("AUTH XOAUTH2 " + malformedPayload + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected XOAUTH2 format");
+
+            // Blank username: direct -ERR.
+            printStream.print("AUTH XOAUTH2 " + blankUser + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: empty username");
+
+            // Unknown user and wrong token: direct -ERR (keeps session synchronized and compatible with Angus Mail).
+            printStream.print("AUTH XOAUTH2 " + unknownUser + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+
+            printStream.print("AUTH XOAUTH2 " + wrongToken + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+
+            // Two-step continuation with valid credentials succeeds.
+            printStream.print("AUTH XOAUTH2" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.CONTINUATION);
+            printStream.print(validToken + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
 }

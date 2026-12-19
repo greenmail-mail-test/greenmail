@@ -26,7 +26,7 @@ import java.util.Arrays;
  * AUTH mechanism [initial-response]
  * <ul>
  *     <li>mechanism PLAIN: See <a href="https://www.rfc-editor.org/rfc/rfc4616">RFC 4616</a></li>
- *     <li>mechanism XOAUTH2: See <a href="https://www.rfc-editor.org/rfc/rfc7628">RFC 7628</a></li>
+ *     <li>mechanism XOAUTH2: See <a href="https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth#pop-protocol-exchange">POP3 XOAUTH2</a></li>
  * </ul>
  */
 public class AuthCommand
@@ -116,15 +116,35 @@ public class AuthCommand
             return;
         }
 
-        SaslXoauth2Message xoauth2Message;
+        // POP3 XOAUTH2 replies directly with -ERR on failure (matching Exchange Online POP3
+        // and required for Eclipse Angus Mail POP3Store compatibility, whose OAuth2Authenticator
+        // treats "+ <base64-json>" continuation errors as r.ok=true and silently succeeds).
+        final String decoded;
         try {
-            xoauth2Message = SaslXoauth2Message.parseBase64Encoded(initialResponse);
-        } catch (IllegalArgumentException ex) { // Invalid encoding?
+            decoded = EncodingUtil.decodeBase64(initialResponse);
+        } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded XOAUTH2 message", ex);
             }
+            log.warn("Invalid base64 in XOAUTH2 authentication response. Enable debug logging for details.");
+            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            return;
+        }
+
+        final SaslXoauth2Message xoauth2Message;
+        try {
+            xoauth2Message = SaslXoauth2Message.parse(decoded);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Invalid XOAUTH2 message payload", ex);
+            }
             log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
             conn.println("-ERR Authentication failed, expected XOAUTH2 format : " + ex.getMessage());
+            return;
+        }
+
+        if (xoauth2Message.getUsername().trim().isEmpty()) {
+            conn.println("-ERR Authentication failed: empty username");
             return;
         }
 
@@ -144,32 +164,36 @@ public class AuthCommand
     private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism) {
         if (args.length == 2) {
             conn.println(CONTINUATION);
-            final String line;
-            try {
-                line = conn.readLine(MAX_CONTINUATION_LINE_LENGTH);
-            } catch (IOException e) {
-                conn.quit();
-                return null;
-            }
-            if (line == null) {
-                conn.quit();
-                return null;
-            }
-            if (line.length() > MAX_CONTINUATION_LINE_LENGTH) {
-                conn.println("-ERR Authentication response too long");
-                return null;
-            }
-            if ("*".equals(line)) {
-                conn.println("-ERR Authentication cancelled");
-                return null;
-            }
-            return line;
+            return readContinuationResponse(conn);
         } else if (args.length == 3 && !args[2].isEmpty()) {
             return "=".equals(args[2]) ? "" : args[2];
         } else {
             conn.println("-ERR Invalid syntax, expected initial-response : AUTH " + mechanism + " [initial-response]");
             return null;
         }
+    }
+
+    private String readContinuationResponse(Pop3Connection conn) {
+        final String line;
+        try {
+            line = conn.readLine(MAX_CONTINUATION_LINE_LENGTH);
+        } catch (IOException e) {
+            conn.quit();
+            return null;
+        }
+        if (line == null) {
+            conn.quit();
+            return null;
+        }
+        if (line.length() > MAX_CONTINUATION_LINE_LENGTH) {
+            conn.println("-ERR Authentication response too long");
+            return null;
+        }
+        if ("*".equals(line)) {
+            conn.println("-ERR Authentication cancelled");
+            return null;
+        }
+        return line;
     }
 
     private void authenticateUser(Pop3Connection conn, Pop3State state, String username, String credentials,
