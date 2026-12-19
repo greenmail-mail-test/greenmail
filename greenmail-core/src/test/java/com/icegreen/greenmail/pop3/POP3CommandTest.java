@@ -6,6 +6,7 @@ import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserException;
+import com.icegreen.greenmail.util.DummySSLSocketFactory;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
@@ -14,6 +15,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
+import javax.net.ssl.SSLSocket;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -74,12 +76,16 @@ public class POP3CommandTest {
                 throw new IllegalStateException(e);
             }
 
-            // Invalid pwd
-            printStream.print("AUTH PLAIN dGVzdAB0ZXN0AHRlc3RwY" + CRLF /* test / test / <invalid> */);
+            // Invalid base64
+            printStream.print("AUTH PLAIN dGVzdAB0ZXN0AHRlc3RwY" + CRLF);
             assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed, expected base64 encoding : Last unit does not have enough valid bits");
 
+            // Valid base64 with wrong password
+            printStream.print("AUTH PLAIN " + base64("test\u0000test\u0000wrongpass") + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: Invalid password");
+
             // Successful auth
-            printStream.print("AUTH PLAIN dGVzdAB0ZXN0AHRlc3RwYXNz" + CRLF /* test / test / <invalid> */);
+            printStream.print("AUTH PLAIN dGVzdAB0ZXN0AHRlc3RwYXNz" + CRLF /* test / test / testpass */);
             assertThat(reader.readLine()).isEqualTo("+OK");
         });
     }
@@ -1407,6 +1413,143 @@ public class POP3CommandTest {
             printStream.print("QUIT" + CRLF);
             printStream.flush();
             assertThat(reader.readLine()).startsWith("+OK");
+        }
+    }
+
+    @Test
+    public void stateMachineRejectsCommandsInWrongStateApopAndQuitInAuthorization() throws Exception {
+        String to = "test@localhost";
+        greenMail.setUser(to, "pwd");
+
+        // 1) AUTHORIZATION state: TRANSACTION-only commands rejected, APOP unsupported, QUIT closes cleanly.
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream printStream = new PrintStream(socket.getOutputStream());
+             BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            String[][] authRejected = {
+                {"STAT", "STAT"},
+                {"LIST", "LIST"},
+                {"LIST 1", "LIST"},
+                {"RETR 1", "RETR"},
+                {"DELE 1", "DELE"},
+                {"TOP 1 0", "TOP"},
+                {"UIDL", "UIDL"},
+                {"UIDL 1", "UIDL"}
+            };
+            for (String[] entry : authRejected) {
+                printStream.print(entry[0] + CRLF);
+                assertThat(reader.readLine())
+                    .as("AUTHORIZATION command '%s'", entry[0])
+                    .isEqualTo("-ERR Command '" + entry[1] + "' not valid for this state");
+            }
+
+            // APOP returns -ERR APOP not supported and clears any pending USER.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("APOP " + to + " deadbeef" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR APOP not supported");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            // QUIT in AUTHORIZATION state succeeds and closes connection cleanly.
+            printStream.print("QUIT" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            assertThat(reader.readLine()).isNull();
+        }
+
+        // 2) TRANSACTION state: AUTHORIZATION-only commands rejected.
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            String[][] txRejected = {
+                {"USER " + to, "USER"},
+                {"PASS pwd", "PASS"},
+                {"AUTH PLAIN " + base64("\u0000" + to + "\u0000pwd"), "AUTH"},
+                {"APOP " + to + " deadbeef", "APOP"},
+                {"STLS", "STLS"}
+            };
+            for (String[] entry : txRejected) {
+                printStream.print(entry[0] + CRLF);
+                assertThat(reader.readLine())
+                    .as("TRANSACTION command '%s'", entry[0])
+                    .isEqualTo("-ERR Command '" + entry[1] + "' not valid for this state");
+            }
+        });
+    }
+
+    @Test
+    public void stlsHidesStlsFromCapaAndResetsPendingUser() throws Exception {
+        String to = "stls@localhost";
+        greenMail.setUser(to, "pwd");
+
+        try (Socket plainSocket = new Socket(hostAddress, port)) {
+            PrintStream plainOut = new PrintStream(plainSocket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+            BufferedReader plainIn = new BufferedReader(
+                new InputStreamReader(plainSocket.getInputStream(), StandardCharsets.ISO_8859_1));
+
+            assertThat(plainIn.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // Pre-STLS CAPA advertises STLS.
+            plainOut.print("CAPA" + CRLF);
+            plainOut.flush();
+            assertThat(plainIn.readLine()).startsWith("+OK");
+            List<String> preTlsCaps = new ArrayList<>();
+            String line;
+            while ((line = plainIn.readLine()) != null && !".".equals(line)) {
+                preTlsCaps.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(preTlsCaps).contains("STLS");
+
+            // Select USER before STLS, then upgrade to TLS.
+            plainOut.print("USER " + to + CRLF);
+            plainOut.flush();
+            assertThat(plainIn.readLine()).isEqualTo("+OK");
+
+            plainOut.print("STLS" + CRLF);
+            plainOut.flush();
+            assertThat(plainIn.readLine()).startsWith("+OK");
+
+            SSLSocket sslSocket = (SSLSocket) DummySSLSocketFactory.getDefault()
+                .createSocket(plainSocket, hostAddress, port, true);
+            sslSocket.startHandshake();
+
+            PrintStream tlsOut = new PrintStream(sslSocket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+            BufferedReader tlsIn = new BufferedReader(
+                new InputStreamReader(sslSocket.getInputStream(), StandardCharsets.ISO_8859_1));
+
+            // Post-STLS CAPA must omit STLS (RFC 2595 §4).
+            tlsOut.print("CAPA" + CRLF);
+            tlsOut.flush();
+            assertThat(tlsIn.readLine()).startsWith("+OK");
+            List<String> postTlsCaps = new ArrayList<>();
+            while ((line = tlsIn.readLine()) != null && !".".equals(line)) {
+                postTlsCaps.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(postTlsCaps).doesNotContain("STLS");
+            assertThat(postTlsCaps).contains("UIDL", "TOP", "USER");
+
+            // Pre-STLS USER must have been cleared by STLS, so PASS without re-issuing USER fails.
+            tlsOut.print("PASS pwd" + CRLF);
+            tlsOut.flush();
+            assertThat(tlsIn.readLine()).isEqualTo("-ERR USER required");
+
+            // Re-authenticating over TLS succeeds.
+            tlsOut.print("USER " + to + CRLF);
+            tlsOut.flush();
+            assertThat(tlsIn.readLine()).isEqualTo("+OK");
+            tlsOut.print("PASS pwd" + CRLF);
+            tlsOut.flush();
+            assertThat(tlsIn.readLine()).isEqualTo("+OK");
+            tlsOut.print("QUIT" + CRLF);
+            tlsOut.flush();
+            assertThat(tlsIn.readLine()).startsWith("+OK");
         }
     }
 
