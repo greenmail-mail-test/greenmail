@@ -1553,4 +1553,213 @@ public class POP3CommandTest {
         }
     }
 
+    @Test
+    public void capaAdvertisesAllSupportedSaslMechanisms() throws Exception {
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("CAPA" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> caps = new ArrayList<>();
+            String line;
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                caps.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(caps).contains("SASL PLAIN LOGIN XOAUTH2 OAUTHBEARER");
+        });
+    }
+
+    @Test
+    public void authLoginContinuationInitialResponseValidationAndErrors() throws Exception {
+        greenMail.getUserManager().createUser("login@localhost", "loginuser", "loginpass");
+        String userB64 = base64("loginuser");
+        String passB64 = base64("loginpass");
+        String wrongPassB64 = base64("wrongpass");
+        String unknownUserB64 = base64("nobody");
+        String blankUserB64 = base64("   ");
+        String crlfUserB64 = base64("loginuser\r\n+OK injected");
+        String crlfPassB64 = base64("loginpass\r\n+OK injected");
+
+        // Error and validation cases + two-step login success
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // Cancel at username prompt
+            printStream.print("AUTH LOGIN" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_USERNAME_CHALLENGE);
+            printStream.print("*" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication cancelled");
+
+            // Cancel at password prompt
+            printStream.print("AUTH LOGIN " + userB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print("*" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication cancelled");
+
+            // Undecodable base64 username
+            printStream.print("AUTH LOGIN !!!bad!!!" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected base64 encoding");
+
+            // Undecodable base64 password
+            printStream.print("AUTH LOGIN " + userB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print("!!!bad!!!" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected base64 encoding");
+
+            // Blank username and CR/LF injection rejected
+            printStream.print("AUTH LOGIN " + blankUserB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print(passB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: invalid credentials");
+
+            printStream.print("AUTH LOGIN " + crlfUserB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print(passB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: invalid credentials");
+
+            printStream.print("AUTH LOGIN " + userB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print(crlfPassB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: invalid credentials");
+
+            // Unknown user and wrong password rejected
+            printStream.print("AUTH LOGIN " + unknownUserB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print(passB64 + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+
+            printStream.print("AUTH LOGIN " + userB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print(wrongPassB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: Invalid password");
+
+            // Valid two-step AUTH LOGIN succeeds
+            printStream.print("AUTH LOGIN" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_USERNAME_CHALLENGE);
+            printStream.print(userB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print(passB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 0 0");
+        });
+
+        // Valid initial-response AUTH LOGIN succeeds
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH LOGIN " + userB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print(passB64 + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+
+        // Auto-creates user when authentication is disabled
+        greenMail.getUserManager().setAuthRequired(false);
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH LOGIN " + base64("autologin@localhost") + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            printStream.print(base64("anypass") + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
+    @Test
+    public void authOAuthBearerSuccessContinuationAndRfc7628ErrorChallengeFlow() throws Exception {
+        greenMail.getUserManager().createUser("bearer@localhost", "bearer@localhost", "valid-token");
+        String validPayload = base64("n,a=bearer@localhost,\u0001host=localhost\u0001port=3110\u0001auth=Bearer valid-token\u0001\u0001");
+        String wrongTokenPayload = base64("n,a=bearer@localhost,\u0001auth=Bearer wrong-token\u0001\u0001");
+        String unknownUserPayload = base64("n,a=nobody@localhost,\u0001auth=Bearer valid-token\u0001\u0001");
+        String blankUserPayload = base64("n,a=   ,\u0001auth=Bearer valid-token\u0001\u0001");
+        String malformedPayload = base64("n,a=bearer@localhost,\u0001");
+        String dummyAck = "AQ==";
+
+        // Error challenge flows + initial-response success
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // Undecodable base64: direct -ERR without error challenge (RFC 5034 §4).
+            printStream.print("AUTH OAUTHBEARER !!!not-base64!!!" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected base64 encoding");
+
+            // "=" empty initial response: RFC 7628 JSON error challenge -> AQ== -> -ERR.
+            printStream.print("AUTH OAUTHBEARER =" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            printStream.print(dummyAck + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected OAUTHBEARER format");
+
+            // Malformed payload: JSON error challenge -> AQ== -> -ERR.
+            printStream.print("AUTH OAUTHBEARER " + malformedPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            printStream.print(dummyAck + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected OAUTHBEARER format");
+
+            // Blank username: JSON error challenge -> AQ== -> -ERR.
+            printStream.print("AUTH OAUTHBEARER " + blankUserPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            printStream.print(dummyAck + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: empty username");
+
+            // Unknown user: JSON error challenge -> AQ== -> -ERR.
+            printStream.print("AUTH OAUTHBEARER " + unknownUserPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            printStream.print(dummyAck + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+
+            // Wrong token: JSON error challenge -> AQ== -> -ERR.
+            printStream.print("AUTH OAUTHBEARER " + wrongTokenPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            printStream.print(dummyAck + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: Invalid password");
+
+            // Cancel during error challenge with "*".
+            printStream.print("AUTH OAUTHBEARER " + wrongTokenPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            printStream.print("*" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication cancelled");
+
+            // Invalid base64 acknowledgement during error challenge.
+            printStream.print("AUTH OAUTHBEARER " + wrongTokenPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            printStream.print("!!!bad-ack!!!" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected base64 encoding");
+
+            // Valid initial-response AUTH OAUTHBEARER succeeds.
+            printStream.print("AUTH OAUTHBEARER " + validPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 0 0");
+        });
+
+        // Two-step continuation AUTH OAUTHBEARER + [IN-USE] lock contention while active
+        try (Socket s1 = new Socket(hostAddress, port);
+             PrintStream out1 = new PrintStream(s1.getOutputStream());
+             BufferedReader in1 = new BufferedReader(new InputStreamReader(s1.getInputStream()))) {
+            assertThat(in1.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            out1.print("AUTH OAUTHBEARER" + CRLF);
+            assertThat(in1.readLine()).isEqualTo(AuthCommand.CONTINUATION);
+            out1.print(validPayload + CRLF);
+            assertThat(in1.readLine()).isEqualTo("+OK");
+
+            // Concurrent OAUTHBEARER login gets direct -ERR [IN-USE] (not invalid_token challenge).
+            withConnection((out2, in2) -> {
+                assertThat(in2.readLine()).startsWith("+OK POP3 GreenMail Server v");
+                out2.print("AUTH OAUTHBEARER " + validPayload + CRLF);
+                assertThat(in2.readLine()).startsWith("-ERR [IN-USE]");
+            });
+
+            out1.print("QUIT" + CRLF);
+            assertThat(in1.readLine()).startsWith("+OK");
+        }
+
+        // Auto-creates user when authentication is disabled
+        greenMail.getUserManager().setAuthRequired(false);
+        String autoPayload = base64("n,a=autobearer@localhost,\u0001auth=Bearer anytoken\u0001\u0001");
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH OAUTHBEARER " + autoPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
 }
