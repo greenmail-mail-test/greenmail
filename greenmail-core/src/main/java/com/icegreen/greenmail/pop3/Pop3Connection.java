@@ -54,7 +54,7 @@ public class Pop3Connection {
         if (log.isDebugEnabled()) {
             i = new LoggingInputStream(i, "C: ");
         }
-        in = new BufferedReader(new InputStreamReader(i));
+        in = new BufferedReader(new InputStreamReader(i, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING));
     }
 
     private void configureSocket(Socket socket) {

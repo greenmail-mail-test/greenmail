@@ -20,6 +20,12 @@ import java.util.Locale;
 
 
 public class Pop3Handler extends AbstractSocketProtocolHandler {
+    /**
+     * Maximum command line length accepted by POP3 (RFC 2449 §4 requires at least 255 octets;
+     * 12288 matches SMTP AUTH / POP3 SASL continuation limits for large initial responses).
+     */
+    public static final int MAX_COMMAND_LINE_LENGTH = 12288;
+
     final Pop3CommandRegistry registry;
     Pop3Connection conn;
     final UserManager manager;
@@ -72,11 +78,19 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
     }
 
     void handleCommand() throws IOException {
-        currentLine = conn.readLine();
+        currentLine = conn.readLine(MAX_COMMAND_LINE_LENGTH);
 
         if (currentLine == null) {
             state.releaseLock();
             close();
+            return;
+        }
+
+        if (currentLine.length() > MAX_COMMAND_LINE_LENGTH) {
+            if (!state.isAuthenticated()) {
+                state.setUser(null);
+            }
+            conn.println("-ERR Command line too long");
             return;
         }
 
