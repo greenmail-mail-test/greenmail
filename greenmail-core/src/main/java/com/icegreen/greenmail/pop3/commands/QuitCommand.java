@@ -21,6 +21,9 @@ public class QuitCommand
     @Override
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
+        if (!requireNoArguments(cmd, "QUIT", conn)) {
+            return;
+        }
         try {
             state.expungeDeleted();
             state.releaseLock();

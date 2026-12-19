@@ -22,6 +22,9 @@ public class StlsCommand extends Pop3Command {
 
     @Override
     public void execute(Pop3Connection conn, Pop3State state, String cmd) throws IOException {
+        if (!requireNoArguments(cmd, "STLS", conn)) {
+            return;
+        }
         if (conn.isSecure()) {
             conn.println("-ERR TLS already active");
             return;
