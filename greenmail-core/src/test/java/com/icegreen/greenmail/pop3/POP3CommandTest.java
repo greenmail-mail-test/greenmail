@@ -743,6 +743,70 @@ public class POP3CommandTest {
     }
 
     @Test
+    public void eofMidCommandDoesNotExecuteTruncatedCommandOrExpunge() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        String raw = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody\r\n";
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(raw));
+
+        // 1) Truncated "QUIT" (no line terminator) and "QUIT\r" (missing LF) must not enter UPDATE state.
+        for (String truncatedQuit : new String[]{"QUIT", "QUIT\r"}) {
+            try (Socket socket = new Socket(hostAddress, port);
+                 PrintStream printStream = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+                 BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1))) {
+                assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+                printStream.print("USER " + to + CRLF);
+                printStream.flush();
+                assertThat(reader.readLine()).isEqualTo("+OK");
+                printStream.print("PASS pwd" + CRLF);
+                printStream.flush();
+                assertThat(reader.readLine()).isEqualTo("+OK");
+                printStream.print("DELE 1" + CRLF);
+                printStream.flush();
+                assertThat(reader.readLine()).startsWith("+OK");
+
+                // Send unterminated QUIT then close client output (RFC 1939 §3).
+                printStream.print(truncatedQuit);
+                printStream.flush();
+                socket.shutdownOutput();
+                assertThat(reader.readLine()).isNull();
+            }
+
+            // Message must remain unexpunged and the maildrop lock must be released.
+            assertThat(inbox.getMessages()).hasSize(1);
+            assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.DELETED)).isFalse();
+        }
+
+        // 2) Truncated AUTH continuation line before EOF closes cleanly without emitting -ERR.
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream printStream = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+             BufferedReader reader = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1))) {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH PLAIN" + CRLF);
+            printStream.flush();
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.CONTINUATION);
+            printStream.print("dGVzdA");
+            printStream.flush();
+            socket.shutdownOutput();
+            assertThat(reader.readLine()).isNull();
+        }
+
+        // 3) Next session can acquire the lock and still sees the message intact.
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 1 " + raw.length());
+        });
+    }
+
+    @Test
     public void deleFollowedByQuitExpungesOnlySessionDeletionsAndPreservesImapDeletedFlag() throws Exception {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
