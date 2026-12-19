@@ -305,6 +305,8 @@ public class POP3CommandTest {
             assertThat(reader.readLine()).isEqualTo("-ERR Command  'RSET' not valid for this state");
 
             // After authentication (TRANSACTION state), both commands succeed.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
             printStream.print("PASS pwd" + CRLF);
             assertThat(reader.readLine()).isEqualTo("+OK");
 
@@ -969,14 +971,20 @@ public class POP3CommandTest {
             printStream.print("PASS" + CRLF);
             assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: PASS <password>");
 
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
             printStream.print("PASS " + CRLF);
             assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: PASS <password>");
 
             // Truncated prefix before the first space must NOT authenticate.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
             printStream.print("PASS my" + CRLF);
             assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
 
             // Full password containing internal, consecutive, and trailing spaces succeeds (RFC 1939 §7).
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
             printStream.print("PASS " + passwordWithSpaces + CRLF);
             assertThat(reader.readLine()).isEqualTo("+OK");
 
@@ -1157,6 +1165,72 @@ public class POP3CommandTest {
             }
             assertThat(line).isEqualTo(".");
             assertThat(lines).containsExactly("Subject: s", "From: from@localhost", "");
+        });
+    }
+
+    @Test
+    public void passRequiresImmediatelyPrecedingSuccessfulUser() throws Exception {
+        String to = "alice@localhost";
+        greenMail.setUser(to, "alice", "secret");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // 1) Failed PASS clears pending USER; retrying PASS directly must be rejected.
+            printStream.print("USER alice" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS wrong" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+            printStream.print("PASS secret" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            // 2) Failed USER (unknown user or syntax error) clears previously selected USER.
+            printStream.print("USER alice" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("USER nonexistent" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR");
+            printStream.print("PASS secret" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            printStream.print("USER alice" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("USER" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: USER <username>");
+            printStream.print("PASS secret" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            // 3) Intervening commands (CAPA, failed AUTH, unknown command) clear pending USER.
+            printStream.print("USER alice" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("CAPA" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            String line;
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                // drain capabilities
+            }
+            assertThat(line).isEqualTo(".");
+            printStream.print("PASS secret" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            printStream.print("USER alice" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("AUTH PLAIN " + base64("\u0000unknown\u0000pwd") + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+            printStream.print("PASS secret" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            printStream.print("USER alice" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("UNKNOWNCMD" + CRLF);
+            assertThat(reader.readLine()).startsWith("-ERR");
+            printStream.print("PASS secret" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            // 4) Re-issuing USER immediately followed by PASS succeeds.
+            printStream.print("USER alice" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS secret" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
         });
     }
 

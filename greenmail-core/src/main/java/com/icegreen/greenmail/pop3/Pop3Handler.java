@@ -84,6 +84,9 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
         String commandName = (spaceIndex >= 0 ? currentLine.substring(0, spaceIndex) : currentLine)
             .toUpperCase(Locale.ROOT);
         if (commandName.trim().isEmpty()) {
+            if (!state.isAuthenticated()) {
+                state.setUser(null);
+            }
             conn.println("-ERR Invalid command");
             return;
         }
@@ -91,13 +94,24 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
         Pop3Command command = registry.getCommand(commandName);
 
         if (command == null) {
+            if (!state.isAuthenticated()) {
+                state.setUser(null);
+            }
             conn.println("-ERR Command '" + commandName + "' not recognized");
             return;
         }
 
         if (!command.isValidForState(state)) {
+            if (!state.isAuthenticated()) {
+                state.setUser(null);
+            }
             conn.println("-ERR Command  '" + commandName + "' not valid for this state");
             return;
+        }
+
+        // RFC 1939 §7: PASS may only be given immediately after a successful USER command.
+        if (!state.isAuthenticated() && !"PASS".equals(commandName)) {
+            state.setUser(null);
         }
 
         command.execute(conn, state, currentLine);
