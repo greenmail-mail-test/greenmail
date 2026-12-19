@@ -13,8 +13,10 @@ import com.icegreen.greenmail.server.BuildInfo;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.ServerSetup;
 
+import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.Locale;
 
@@ -60,6 +62,14 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
                 conn.println("-ERR Connection timed out, closing connection " +
                     "(socket timeout, SO_TIMEOUT: " + getSoTimeout() + "ms)");
                 conn.quit();
+            }
+        } catch (SSLException e) {
+            if (!isQuitting()) {
+                log.debug("TLS handshake or transport failed for POP3 connection", e);
+            }
+        } catch (SocketException e) {
+            if (!isQuitting()) {
+                log.debug("Client disconnected abruptly from POP3 connection", e);
             }
         } catch (Exception e) {
             if (!isQuitting()) {
