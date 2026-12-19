@@ -13,6 +13,8 @@ import com.icegreen.greenmail.store.StoredMessage;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
 
 
 public class TopCommand
@@ -25,6 +27,7 @@ public class TopCommand
     @Override
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
+        final List<String> responseLines;
         try {
             String[] cmdLine = cmd.split(" ", -1);
             if (cmdLine.length != 3) {
@@ -49,36 +52,42 @@ public class TopCommand
                 return;
             }
 
+            responseLines = new ArrayList<>();
             try (BufferedReader in = new BufferedReader(
                     new StringReader(getRawMessage(msg.getMimeMessage())))) {
-                conn.println("+OK");
-
-                copyHeaders(in, conn);
-                copyLines(in, conn, numLines);
+                collectHeaders(in, responseLines);
+                collectLines(in, responseLines, numLines);
             }
-            conn.println(".");
         } catch (Exception e) {
             conn.println("-ERR " + e);
+            return;
         }
+
+        conn.println("+OK");
+        for (String line : responseLines) {
+            writeLine(conn, line);
+        }
+        conn.println(".");
     }
 
-    void copyHeaders(BufferedReader in, Pop3Connection conn)
+    private static void collectHeaders(BufferedReader in, List<String> out)
             throws IOException {
         String line;
         while ((line = in.readLine()) != null) {
-            writeLine(conn, line);
-            if (line.isEmpty())
+            out.add(line);
+            if (line.isEmpty()) {
                 break;
+            }
         }
     }
 
-    void copyLines(BufferedReader in, Pop3Connection conn,
-                   int numLines)
+    private static void collectLines(BufferedReader in, List<String> out,
+                                     int numLines)
             throws IOException {
         int count = 0;
         String line;
         while (count < numLines && (line = in.readLine()) != null) {
-            writeLine(conn, line);
+            out.add(line);
             count++;
         }
     }
