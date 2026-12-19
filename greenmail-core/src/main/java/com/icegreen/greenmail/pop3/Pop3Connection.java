@@ -118,8 +118,10 @@ public class Pop3Connection {
     }
 
     /**
-     * Reads a single line while buffering at most {@code maxLength + 1} characters and
+     * Reads a single terminated line while buffering at most {@code maxLength + 1} characters and
      * draining any remaining characters through the line terminator.
+     * Returns {@code null} on EOF before a line terminator is reached so a truncated command on
+     * abrupt disconnect is never executed (RFC 1939 §3).
      *
      * @param maxLength maximum expected line length
      * @return the line (truncated to {@code maxLength + 1} characters if longer), or {@code null} on EOF
@@ -127,20 +129,21 @@ public class Pop3Connection {
      */
     public String readLine(int maxLength) throws IOException {
         StringBuilder sb = new StringBuilder();
-        boolean readAny = false;
         while (true) {
             int c = in.read();
             if (c < 0) {
-                return readAny ? sb.toString() : null;
+                return null;
             }
-            readAny = true;
             if (c == '\n') {
                 return sb.toString();
             }
             if (c == '\r') {
                 in.mark(1);
                 int next = in.read();
-                if (next != '\n' && next >= 0) {
+                if (next < 0) {
+                    return null;
+                }
+                if (next != '\n') {
                     in.reset();
                 }
                 return sb.toString();
