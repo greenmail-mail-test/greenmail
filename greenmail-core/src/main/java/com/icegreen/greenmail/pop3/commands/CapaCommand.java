@@ -35,6 +35,9 @@ public class CapaCommand extends Pop3Command {
 
     @Override
     public void execute(Pop3Connection conn, Pop3State state, String cmd) {
+        if (!requireNoArguments(cmd, "CAPA", conn)) {
+            return;
+        }
         conn.println("+OK");
         conn.println("IMPLEMENTATION GreenMail Server v" + BuildInfo.INSTANCE.getProjectVersion());
         conn.println("UIDL");

@@ -21,6 +21,9 @@ public class NoopCommand extends Pop3Command {
 
     @Override
     public void execute(Pop3Connection conn, Pop3State state, String cmd) {
+        if (!requireNoArguments(cmd, "NOOP", conn)) {
+            return;
+        }
         conn.println("+OK noop rimes with poop");
     }
 }

@@ -1285,4 +1285,75 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void noArgCommandsRejectTrailingArgumentsAndSpaces() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n"));
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // AUTHORIZATION state no-arg commands: CAPA, STLS, QUIT.
+            printStream.print("CAPA extra" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: CAPA");
+            printStream.print("CAPA " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: CAPA");
+
+            printStream.print("STLS extra" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: STLS");
+            printStream.print("STLS " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: STLS");
+
+            // Rejected QUIT must not close the connection.
+            printStream.print("QUIT extra" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: QUIT");
+
+            // Authenticate to TRANSACTION state.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            printStream.print("DELE 1" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+
+            // TRANSACTION state no-arg commands: STAT, NOOP, RSET, CAPA, QUIT.
+            printStream.print("STAT extra" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: STAT");
+            printStream.print("STAT " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: STAT");
+
+            printStream.print("NOOP extra" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: NOOP");
+            printStream.print("NOOP " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: NOOP");
+
+            // Rejected RSET must not undelete message 1.
+            printStream.print("RSET extra" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: RSET");
+            printStream.print("RSET " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: RSET");
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 0 0");
+
+            printStream.print("CAPA extra" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: CAPA");
+
+            // Rejected QUIT must not expunge message 1 or close the connection.
+            printStream.print("QUIT " + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Required syntax: QUIT");
+            assertThat(inbox.getMessages()).hasSize(1);
+
+            // Valid RSET and QUIT still succeed.
+            printStream.print("RSET" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK maildrop has 1 messages undeleted.");
+            printStream.print("QUIT" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+        });
+
+        assertThat(inbox.getMessages()).hasSize(1);
+    }
+
 }

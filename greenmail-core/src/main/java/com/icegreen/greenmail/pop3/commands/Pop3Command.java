@@ -111,4 +111,20 @@ public abstract class Pop3Command {
         message.writeTo(out);
         return out.toString(EncodingUtil.EIGHT_BIT_ENCODING);
     }
+
+    /**
+     * Validates that a no-argument POP3 command line has no trailing arguments or spaces.
+     *
+     * @param cmd         the raw command line
+     * @param commandName canonical uppercase command name for the syntax error
+     * @param conn        the POP3 connection
+     * @return {@code true} if no arguments are present, or {@code false} after writing {@code -ERR}
+     */
+    protected static boolean requireNoArguments(String cmd, String commandName, Pop3Connection conn) {
+        if (cmd.indexOf(' ') >= 0) {
+            conn.println("-ERR Required syntax: " + commandName);
+            return false;
+        }
+        return true;
+    }
 }

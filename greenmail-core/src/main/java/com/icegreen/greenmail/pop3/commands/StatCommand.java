@@ -23,6 +23,9 @@ public class StatCommand
     @Override
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
+        if (!requireNoArguments(cmd, "STAT", conn)) {
+            return;
+        }
         try {
             List<StoredMessage> messages = state.getNonDeletedMessages();
             long size = sumMessageSizes(messages);
