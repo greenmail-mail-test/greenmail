@@ -1070,4 +1070,57 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void capaAdvertisesStlsOnlyInAuthorizationStateWhenAvailable() throws Exception {
+        String to = "test@localhost";
+        greenMail.setUser(to, "pwd");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // RFC 2595 §4: STLS is advertised in AUTHORIZATION state when STARTTLS is enabled and not yet active.
+            printStream.print("CAPA" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> authCaps = new ArrayList<>();
+            String line;
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                authCaps.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(authCaps).contains("STLS", "UIDL", "TOP", "USER");
+
+            // Authenticate over plaintext to enter TRANSACTION state.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            // RFC 2595 §4: STLS is only valid in AUTHORIZATION state and must not be advertised in TRANSACTION state.
+            printStream.print("CAPA" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> txCaps = new ArrayList<>();
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                txCaps.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(txCaps).doesNotContain("STLS");
+            assertThat(txCaps).contains("UIDL", "TOP", "USER");
+        });
+
+        // When STARTTLS is disabled, STLS must not be advertised even in AUTHORIZATION state.
+        greenMail.getPop3().getServerSetup().setStartTlsEnabled(false);
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("CAPA" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> disabledCaps = new ArrayList<>();
+            String line;
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                disabledCaps.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(disabledCaps).doesNotContain("STLS");
+        });
+    }
+
 }
