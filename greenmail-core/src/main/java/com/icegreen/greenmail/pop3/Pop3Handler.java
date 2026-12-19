@@ -105,7 +105,7 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
             if (!state.isAuthenticated()) {
                 state.setUser(null);
             }
-            conn.println("-ERR Command  '" + commandName + "' not valid for this state");
+            conn.println("-ERR Command '" + commandName + "' not valid for this state");
             return;
         }
 

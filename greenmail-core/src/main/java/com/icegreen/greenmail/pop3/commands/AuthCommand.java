@@ -106,6 +106,11 @@ public class AuthCommand
             return;
         }
 
+        if (saslMessage.getAuthcid().trim().isEmpty()) {
+            conn.println("-ERR Authentication failed: empty username");
+            return;
+        }
+
         authenticateUser(conn, state, saslMessage.getAuthcid(), saslMessage.getPasswd(), saslMessage.getAuthzid());
     }
 
