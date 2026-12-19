@@ -32,6 +32,7 @@ public class PassCommand
 
         int spaceIndex = cmd.indexOf(' ');
         if (spaceIndex < 0 || spaceIndex == cmd.length() - 1) {
+            state.setUser(null);
             conn.println("-ERR Required syntax: PASS <password>");
 
             return;
@@ -42,8 +43,10 @@ public class PassCommand
             state.authenticate(pass);
             conn.println("+OK");
         } catch (MaildropLockedException e) {
+            state.setUser(null);
             conn.println("-ERR [IN-USE] " + e.getMessage());
         } catch (Exception e) {
+            state.setUser(null);
             conn.println("-ERR Authentication failed: " + e);
         }
     }

@@ -67,6 +67,7 @@ public class AuthCommand
             conn.println("-ERR Already authenticated");
             return;
         }
+        state.setUser(null);
 
         String[] args = cmd.split(" ", -1);
         if (args.length < 2 || args[1].isEmpty()) {

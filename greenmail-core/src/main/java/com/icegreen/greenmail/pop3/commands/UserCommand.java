@@ -22,9 +22,10 @@ public class UserCommand
     @Override
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
+        state.setUser(null);
         try {
-            String[] args = cmd.split(" ");
-            if (args.length < 2) {
+            String[] args = cmd.split(" ", -1);
+            if (args.length != 2 || args[1].isEmpty()) {
                 conn.println("-ERR Required syntax: USER <username>");
                 return;
             }
