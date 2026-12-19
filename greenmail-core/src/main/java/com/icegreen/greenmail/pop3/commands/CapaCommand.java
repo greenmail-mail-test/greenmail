@@ -43,7 +43,8 @@ public class CapaCommand extends Pop3Command {
         conn.println("UIDL");
         conn.println("TOP");
         conn.println("USER");
-        conn.println("SASL "+ AuthCommand.Pop3SaslAuthMechanism.list());
+        conn.println("RESP-CODES");
+        conn.println("SASL " + AuthCommand.Pop3SaslAuthMechanism.list());
         if (!state.isAuthenticated() && conn.isStartTlsAvailable()) {
             conn.println("STLS");
         }

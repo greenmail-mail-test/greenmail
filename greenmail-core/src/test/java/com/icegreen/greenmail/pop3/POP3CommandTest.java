@@ -1554,6 +1554,43 @@ public class POP3CommandTest {
     }
 
     @Test
+    public void capaAdvertisesRespCodesInAuthorizationAndTransactionStates() throws Exception {
+        String to = "test@localhost";
+        greenMail.setUser(to, "pwd");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // RFC 2449 §§6.4, 8: RESP-CODES must be advertised in AUTHORIZATION state when
+            // extended response codes such as [IN-USE] are emitted.
+            printStream.print("CAPA" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> authCaps = new ArrayList<>();
+            String line;
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                authCaps.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(authCaps).contains("RESP-CODES");
+
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            // RFC 2449 §6.4: RESP-CODES is announced in both AUTHORIZATION and TRANSACTION states.
+            printStream.print("CAPA" + CRLF);
+            assertThat(reader.readLine()).startsWith("+OK");
+            List<String> txCaps = new ArrayList<>();
+            while ((line = reader.readLine()) != null && !".".equals(line)) {
+                txCaps.add(line);
+            }
+            assertThat(line).isEqualTo(".");
+            assertThat(txCaps).contains("RESP-CODES");
+        });
+    }
+
+    @Test
     public void capaAdvertisesAllSupportedSaslMechanisms() throws Exception {
         withConnection((printStream, reader) -> {
             assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");

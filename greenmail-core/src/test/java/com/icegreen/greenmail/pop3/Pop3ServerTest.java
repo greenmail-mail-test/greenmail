@@ -52,6 +52,7 @@ public class Pop3ServerTest {
             assertThat(capabilities).containsKey("UIDL");
             assertThat(capabilities).containsKey("TOP");
             assertThat(capabilities).containsKey("USER");
+            assertThat(capabilities).containsKey("RESP-CODES");
             assertThat(capabilities).containsKey("SASL");
             assertThat(capabilities).containsKey("IMPLEMENTATION");
         }
