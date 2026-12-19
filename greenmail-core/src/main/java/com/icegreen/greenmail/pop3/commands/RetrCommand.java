@@ -24,6 +24,8 @@ public class RetrCommand
     @Override
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
+        final StoredMessage msg;
+        final String email;
         try {
             String[] cmdLine = cmd.split(" ", -1);
             if (cmdLine.length != 2) {
@@ -37,7 +39,7 @@ public class RetrCommand
                 return;
             }
 
-            StoredMessage msg = getNonDeletedMessage(state, msgNum, conn);
+            msg = getNonDeletedMessage(state, msgNum, conn);
             if (msg == null) {
                 return;
             }
@@ -46,20 +48,26 @@ public class RetrCommand
             // octet must be byte-stuffed with an extra '.'. Anchoring only on CRLF misses
             // lines that a stored message ends with a bare LF or CR, so stuff a leading
             // '.' after any line boundary (and at the start of the message).
-            String email = getRawMessage(msg.getMimeMessage())
+            email = getRawMessage(msg.getMimeMessage())
                 .replaceAll("(^|\r\n|\r|\n)\\.", "$1..");
-            conn.println("+OK");
-            if (email.endsWith("\r\n")) {
-                conn.print(email);
-            } else if (email.endsWith("\n") || email.endsWith("\r")) {
-                conn.println(email.substring(0, email.length() - 1));
-            } else if (!email.isEmpty()) {
-                conn.println(email);
-            }
-            conn.println(".");
-            msg.setFlag(Flags.Flag.SEEN, true);
         } catch (Exception e) {
             conn.println("-ERR " + e);
+            return;
+        }
+
+        conn.println("+OK");
+        if (email.endsWith("\r\n")) {
+            conn.print(email);
+        } else if (email.endsWith("\n") || email.endsWith("\r")) {
+            conn.println(email.substring(0, email.length() - 1));
+        } else if (!email.isEmpty()) {
+            conn.println(email);
+        }
+        conn.println(".");
+        try {
+            msg.setFlag(Flags.Flag.SEEN, true);
+        } catch (RuntimeException e) {
+            log.warn("Could not mark message {} as SEEN after RETR", msg.getUid(), e);
         }
     }
 }

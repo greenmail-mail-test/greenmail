@@ -10,6 +10,7 @@ import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.StoredMessage;
 
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -40,14 +41,17 @@ public class ListCommand
                 conn.println("+OK " + msgNum + " " + msg.getAttributes().getSize());
             } else if (cmdLine.length == 1) {
                 List<StoredMessage> messages = state.getMessages();
-                conn.println("+OK");
+                List<String> lines = new ArrayList<>();
                 for (int i = 0; i < messages.size(); i++) {
                     StoredMessage msg = messages.get(i);
                     if (!state.isDeleted(msg)) {
-                        conn.println((i + 1) + " " + msg.getAttributes().getSize());
+                        lines.add((i + 1) + " " + msg.getAttributes().getSize());
                     }
                 }
-
+                conn.println("+OK");
+                for (String line : lines) {
+                    conn.println(line);
+                }
                 conn.println(".");
             } else {
                 conn.println("-ERR Required syntax: LIST [msg]");
