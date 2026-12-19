@@ -17,7 +17,9 @@ import org.junit.Test;
 
 import javax.net.ssl.SSLSocket;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.net.Socket;
@@ -223,6 +225,85 @@ public class POP3CommandTest {
             assertThat(line).isEqualTo(".");
             assertThat(lines).contains("..", "..dot", "last");
         });
+    }
+
+    @Test
+    public void retrNormalizesBareLfAndBareCrToCrlfOnTheWire() throws Exception {
+        String to = "test@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        inbox.store(GreenMailUtil.newMimeMessage(
+            "Subject: lf\r\nFrom: from@localhost\r\n\r\nfirst\n.\n.dot\nlast\n"));
+        inbox.store(GreenMailUtil.newMimeMessage(
+            "Subject: cr\r\nFrom: from@localhost\r\n\r\nfirst\r.\r.dot\rlast\r"));
+        inbox.store(GreenMailUtil.newMimeMessage(
+            "Subject: no-eol\r\nFrom: from@localhost\r\n\r\nfirst\n."));
+
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream out = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+             InputStream in = socket.getInputStream()) {
+            assertThat(readCrlfLine(in)).startsWith("+OK POP3 GreenMail Server v");
+            out.print("USER " + to + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+            out.print("PASS pwd" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+
+            // RFC 1939 §§3, 11: every line on the wire must be CRLF-terminated and leading '.' byte-stuffed.
+            out.print("RETR 1" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+            String wire1 = readRawMultiLineBody(in);
+            assertThat(wire1).isEqualTo(
+                "Subject: lf\r\nFrom: from@localhost\r\n\r\nfirst\r\n..\r\n..dot\r\nlast\r\n.\r\n");
+
+            out.print("RETR 2" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+            String wire2 = readRawMultiLineBody(in);
+            assertThat(wire2).isEqualTo(
+                "Subject: cr\r\nFrom: from@localhost\r\n\r\nfirst\r\n..\r\n..dot\r\nlast\r\n.\r\n");
+
+            out.print("RETR 3" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+            String wire3 = readRawMultiLineBody(in);
+            assertThat(wire3).isEqualTo(
+                "Subject: no-eol\r\nFrom: from@localhost\r\n\r\nfirst\r\n..\r\n.\r\n");
+
+            out.print("QUIT" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).startsWith("+OK");
+        }
+    }
+
+    private static String readCrlfLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        int prev = -1;
+        int cur;
+        while ((cur = in.read()) != -1) {
+            if (prev == '\r' && cur == '\n') {
+                byte[] bytes = buf.toByteArray();
+                return new String(bytes, 0, bytes.length - 1, StandardCharsets.ISO_8859_1);
+            }
+            buf.write(cur);
+            prev = cur;
+        }
+        throw new IOException("Unexpected EOF before CRLF");
+    }
+
+    private static String readRawMultiLineBody(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        int b;
+        while ((b = in.read()) != -1) {
+            buf.write(b);
+            String soFar = buf.toString(StandardCharsets.ISO_8859_1);
+            if (soFar.equals(".\r\n") || soFar.endsWith("\r\n.\r\n")) {
+                return soFar;
+            }
+        }
+        throw new IOException("Unexpected EOF before CRLF.CRLF terminator");
     }
 
     @Test

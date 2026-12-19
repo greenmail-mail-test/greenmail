@@ -44,24 +44,17 @@ public class RetrCommand
                 return;
             }
 
-            // RFC 1939 §3: every line of the message that begins with the termination
-            // octet must be byte-stuffed with an extra '.'. Anchoring only on CRLF misses
-            // lines that a stored message ends with a bare LF or CR, so stuff a leading
-            // '.' after any line boundary (and at the start of the message).
-            email = getRawMessage(msg.getMimeMessage())
-                .replaceAll("(^|\r\n|\r|\n)\\.", "$1..");
+            // RFC 1939 §§3, 11: every line in a POP3 multi-line response must be terminated
+            // by CRLF, and any line beginning with '.' must be byte-stuffed with an extra '.'.
+            email = normalizeAndByteStuff(getRawMessage(msg.getMimeMessage()));
         } catch (Exception e) {
             conn.println("-ERR " + e);
             return;
         }
 
         conn.println("+OK");
-        if (email.endsWith("\r\n")) {
+        if (!email.isEmpty()) {
             conn.print(email);
-        } else if (email.endsWith("\n") || email.endsWith("\r")) {
-            conn.println(email.substring(0, email.length() - 1));
-        } else if (!email.isEmpty()) {
-            conn.println(email);
         }
         conn.println(".");
         try {
@@ -69,5 +62,42 @@ public class RetrCommand
         } catch (RuntimeException e) {
             log.warn("Could not mark message {} as SEEN after RETR", msg.getUid(), e);
         }
+    }
+
+    /**
+     * Normalizes all line endings ({@code \r\n}, bare {@code \n}, bare {@code \r}) to {@code \r\n}
+     * and byte-stuffs any line beginning with {@code '.'} per RFC 1939 §§3, 11.
+     * Any non-empty result ends with {@code \r\n}.
+     */
+    static String normalizeAndByteStuff(String raw) {
+        if (raw.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(raw.length() + 16);
+        boolean atLineStart = true;
+        int len = raw.length();
+        for (int i = 0; i < len; i++) {
+            char c = raw.charAt(i);
+            if (c == '\r') {
+                if (i + 1 < len && raw.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                out.append("\r\n");
+                atLineStart = true;
+            } else if (c == '\n') {
+                out.append("\r\n");
+                atLineStart = true;
+            } else {
+                if (atLineStart && c == '.') {
+                    out.append('.');
+                }
+                out.append(c);
+                atLineStart = false;
+            }
+        }
+        if (!atLineStart) {
+            out.append("\r\n");
+        }
+        return out.toString();
     }
 }
