@@ -1356,4 +1356,58 @@ public class POP3CommandTest {
         assertThat(inbox.getMessages()).hasSize(1);
     }
 
+    @Test
+    public void oversizedCommandLineReturnsErrAndKeepsSessionSynced() throws Exception {
+        String to = "test@localhost";
+        greenMail.setUser(to, "pwd");
+        String oversized = "NOOP " + "A".repeat(Pop3Handler.MAX_COMMAND_LINE_LENGTH + 5000);
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            // Oversized line after USER clears pending USER and keeps stream synchronized.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print(oversized + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Command line too long");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR USER required");
+
+            // Normal login succeeds on the same connection.
+            printStream.print("USER " + to + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS pwd" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+
+            // Oversized line in TRANSACTION state is rejected and drained cleanly.
+            printStream.print(oversized + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Command line too long");
+            printStream.print("STAT" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK 0 0");
+        });
+    }
+
+    @Test
+    public void eightBitIso88591PasswordDecodesExplicitly() throws Exception {
+        String to = "latin1@localhost";
+        String latin1Password = "pässwörd";
+        greenMail.setUser(to, to, latin1Password);
+
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream printStream = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+             BufferedReader reader = new BufferedReader(
+                 new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1))) {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("USER " + to + CRLF);
+            printStream.flush();
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("PASS " + latin1Password + CRLF);
+            printStream.flush();
+            assertThat(reader.readLine()).isEqualTo("+OK");
+            printStream.print("QUIT" + CRLF);
+            printStream.flush();
+            assertThat(reader.readLine()).startsWith("+OK");
+        }
+    }
+
 }
