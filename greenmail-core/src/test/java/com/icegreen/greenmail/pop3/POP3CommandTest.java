@@ -288,10 +288,10 @@ public class POP3CommandTest {
 
             // RFC 1939 §§3, 5: NOOP and RSET are valid only in the TRANSACTION state.
             printStream.print("NOOP" + CRLF);
-            assertThat(reader.readLine()).isEqualTo("-ERR Command  'NOOP' not valid for this state");
+            assertThat(reader.readLine()).isEqualTo("-ERR Command 'NOOP' not valid for this state");
 
             printStream.print("RSET" + CRLF);
-            assertThat(reader.readLine()).isEqualTo("-ERR Command  'RSET' not valid for this state");
+            assertThat(reader.readLine()).isEqualTo("-ERR Command 'RSET' not valid for this state");
 
             // Still in AUTHORIZATION state after USER (before PASS); both must remain rejected,
             // and the +OK reply to USER also verifies RSET emitted only a single response line.
@@ -299,10 +299,10 @@ public class POP3CommandTest {
             assertThat(reader.readLine()).isEqualTo("+OK");
 
             printStream.print("NOOP" + CRLF);
-            assertThat(reader.readLine()).isEqualTo("-ERR Command  'NOOP' not valid for this state");
+            assertThat(reader.readLine()).isEqualTo("-ERR Command 'NOOP' not valid for this state");
 
             printStream.print("RSET" + CRLF);
-            assertThat(reader.readLine()).isEqualTo("-ERR Command  'RSET' not valid for this state");
+            assertThat(reader.readLine()).isEqualTo("-ERR Command 'RSET' not valid for this state");
 
             // After authentication (TRANSACTION state), both commands succeed.
             printStream.print("USER " + to + CRLF);
@@ -1270,6 +1270,18 @@ public class POP3CommandTest {
             assertThat(reader.readLine()).isEqualTo(AuthCommand.CONTINUATION);
             printStream.print(validToken + CRLF);
             assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
+    @Test
+    public void authPlainRejectsBlankUsernameEvenWhenAuthDisabled() throws Exception {
+        greenMail.getUserManager().setAuthRequired(false);
+        String blankAuthcid = base64("\u0000   \u0000anypass");
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH PLAIN " + blankAuthcid + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: empty username");
         });
     }
 
