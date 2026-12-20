@@ -2,12 +2,15 @@ package com.icegreen.greenmail.pop3;
 
 import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 import com.icegreen.greenmail.pop3.commands.Pop3CommandRegistry;
+import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.InMemoryStore;
+import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Test;
 
 import javax.net.ssl.SSLException;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -17,9 +20,11 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Unit tests for {@link Pop3Handler} transport error handling.
@@ -81,6 +86,58 @@ public class Pop3HandlerTest {
         nextSession.authenticate("pwd");
         assertThat(nextSession.isAuthenticated()).isTrue();
         nextSession.releaseLock();
+    }
+
+    public void missingInboxFailsAuthenticationWithErrInsteadOfReplyingOk() throws Exception {
+        ImapHostManagerImpl hostManager = new ImapHostManagerImpl(new InMemoryStore());
+        UserManager userManager = new UserManager(hostManager);
+        GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
+        hostManager.deletePrivateMailAccount(user);
+
+        // Direct Pop3State contract: missing inbox throws FolderException and stays unauthenticated.
+        Pop3State state = new Pop3State(userManager);
+        state.setUser(user);
+        assertThatThrownBy(() -> state.authenticate("pwd"))
+            .isInstanceOf(FolderException.class)
+            .hasMessageContaining("No inbox found");
+        assertThat(state.isAuthenticated()).isFalse();
+
+        // Wire contract: both PASS and AUTH PLAIN must reply -ERR (never +OK) when inbox is missing.
+        String plain = Base64.getEncoder().encodeToString("\u0000user\u0000pwd".getBytes(StandardCharsets.UTF_8));
+        byte[] input = ("USER user\r\nPASS pwd\r\nAUTH PLAIN " + plain + "\r\nSTAT\r\nQUIT\r\n")
+            .getBytes(StandardCharsets.ISO_8859_1);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Socket socket = socketWithStreams(new ByteArrayInputStream(input), out);
+        Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
+        handler.run();
+
+        String[] lines = out.toString(StandardCharsets.ISO_8859_1).split("\r\n");
+        assertThat(lines).hasSize(6);
+        assertThat(lines[0]).startsWith("+OK POP3 GreenMail Server v");
+        assertThat(lines[1]).isEqualTo("+OK"); // USER
+        assertThat(lines[2]).startsWith("-ERR Authentication failed:"); // PASS
+        assertThat(lines[3]).startsWith("-ERR Authentication failed, internal error:"); // AUTH PLAIN
+        assertThat(lines[4]).isEqualTo("-ERR Command 'STAT' not valid for this state");
+        assertThat(lines[5]).startsWith("+OK"); // QUIT
+    }
+
+    private static Socket socketWithStreams(InputStream in, OutputStream out) {
+        return new Socket() {
+            @Override
+            public InputStream getInputStream() {
+                return in;
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return out;
+            }
+
+            @Override
+            public InetAddress getInetAddress() {
+                return InetAddress.getLoopbackAddress();
+            }
+        };
     }
 
     private static Socket socketThatThrowsAfterInput(byte[] initialBytes, IOException failure) {
