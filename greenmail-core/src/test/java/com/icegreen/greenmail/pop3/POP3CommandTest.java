@@ -278,6 +278,116 @@ public class POP3CommandTest {
         }
     }
 
+    @Test
+    public void statListAndRetrMatchExactNormalizedUnstuffedOctetSizes() throws Exception {
+        String to = "sizecheck@localhost";
+        GreenMailUser user = greenMail.setUser(to, "pwd");
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+
+        // 1) Bare LF + dot-stuffed lines (4 bare LFs -> +4 octets; 2 stuffed dots NOT counted)
+        inbox.store(GreenMailUtil.newMimeMessage(
+            "Subject: lf\r\nFrom: from@localhost\r\n\r\nfirst\n.\n.dot\nlast\n"));
+        // 2) Bare CR + trailing bare CR + dot-stuffed lines (4 bare CRs -> +4 octets)
+        inbox.store(GreenMailUtil.newMimeMessage(
+            "Subject: cr\r\nFrom: from@localhost\r\n\r\nfirst\r.\r.dot\rlast\r"));
+        // 3) Missing trailing EOL + bare LF + leading dot (+1 for bare LF, +2 for appended CRLF)
+        inbox.store(GreenMailUtil.newMimeMessage(
+            "Subject: no-eol\r\nFrom: from@localhost\r\n\r\nfirst\n."));
+        // 4) Consecutive bare CR before CRLF + 8-bit octets + missing trailing EOL
+        inbox.store(GreenMailUtil.newMimeMessage(
+            "Subject: mixed\r\nFrom: from@localhost\r\n\r\nh\u00e9llo\r\r\nworld"));
+        // 5) Real SMTP-delivered message (SmtpConnection.readData strips trailing CRLF before '.')
+        GreenMailUtil.sendTextEmail(to, "from@localhost", "smtp",
+            "line1\r\n.\r\n.dot\r\nlast", greenMail.getSmtp().getServerSetup());
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
+
+        int messageCount = 5;
+        int[] expectedStuffedDotLines = {2, 2, 1, 0, 2};
+
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream out = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+             InputStream in = socket.getInputStream()) {
+            assertThat(readCrlfLine(in)).startsWith("+OK POP3 GreenMail Server v");
+            out.print("USER " + to + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+            out.print("PASS pwd" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+
+            // Retrieve each message via RETR and compute exact unstuffed octet count per RFC 1939 §§3, 11.
+            long[] retrUnstuffedSizes = new long[messageCount];
+            long expectedTotal = 0;
+            for (int i = 1; i <= messageCount; i++) {
+                out.print("RETR " + i + CRLF);
+                out.flush();
+                assertThat(readCrlfLine(in)).isEqualTo("+OK");
+                String wireWithTerminator = readRawMultiLineBody(in);
+                String wirePayload = wireWithTerminator.substring(0, wireWithTerminator.length() - ".\r\n".length());
+                String unstuffed = unstuffPop3Lines(wirePayload);
+                retrUnstuffedSizes[i - 1] = unstuffed.length();
+                expectedTotal += retrUnstuffedSizes[i - 1];
+
+                // Verify byte-stuffed leading '.' characters were added on wire and stripped on unstuff.
+                assertThat(wirePayload.length() - unstuffed.length())
+                    .as("byte-stuffed dot count for message %d", i)
+                    .isEqualTo(expectedStuffedDotLines[i - 1]);
+            }
+
+            // STAT must report the exact sum of CRLF-normalized, unstuffed octets.
+            out.print("STAT" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK " + messageCount + " " + expectedTotal);
+
+            // LIST (multi-line) must match each message's exact unstuffed RETR octet count.
+            out.print("LIST" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+            for (int i = 1; i <= messageCount; i++) {
+                assertThat(readCrlfLine(in)).isEqualTo(i + " " + retrUnstuffedSizes[i - 1]);
+            }
+            assertThat(readCrlfLine(in)).isEqualTo(".");
+
+            // LIST <msg> (single-line) must match each message's exact unstuffed RETR octet count.
+            for (int i = 1; i <= messageCount; i++) {
+                out.print("LIST " + i + CRLF);
+                out.flush();
+                assertThat(readCrlfLine(in)).isEqualTo("+OK " + i + " " + retrUnstuffedSizes[i - 1]);
+            }
+
+            // Deleting message 5 (SMTP message) reduces STAT by its exact POP3 octet size.
+            out.print("DELE 5" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).startsWith("+OK");
+            out.print("STAT" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in))
+                .isEqualTo("+OK " + (messageCount - 1) + " " + (expectedTotal - retrUnstuffedSizes[4]));
+
+            out.print("QUIT" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).startsWith("+OK");
+        }
+    }
+
+    private static String unstuffPop3Lines(String wirePayload) {
+        StringBuilder out = new StringBuilder(wirePayload.length());
+        int pos = 0;
+        while (pos < wirePayload.length()) {
+            int crlf = wirePayload.indexOf("\r\n", pos);
+            assertThat(crlf).as("every POP3 line must end with CRLF").isGreaterThanOrEqualTo(0);
+            String line = wirePayload.substring(pos, crlf);
+            if (line.startsWith("..")) {
+                out.append(line.substring(1));
+            } else {
+                out.append(line);
+            }
+            out.append("\r\n");
+            pos = crlf + 2;
+        }
+        return out.toString();
+    }
+
     private static String readCrlfLine(InputStream in) throws IOException {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         int prev = -1;

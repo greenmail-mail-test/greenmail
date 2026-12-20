@@ -16,12 +16,17 @@ import com.icegreen.greenmail.user.NoSuchUserException;
 import com.icegreen.greenmail.user.UserException;
 import com.icegreen.greenmail.user.UserManager;
 import jakarta.mail.Flags;
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 
@@ -36,6 +41,9 @@ public class Pop3State {
     private final ImapHostManager imapHostManager;
     private List<StoredMessage> sessionMessages = Collections.emptyList();
     private final Set<Long> deletedMessageUids = new HashSet<>();
+    // Per-session POP3 octet size cache for sessionMessages; kept across DELE/RSET and cleared on
+    // re-authentication (not cleared in expungeDeleted/releaseLock, as Pop3State is discarded on quit/disconnect).
+    private final Map<StoredMessage, Long> messageOctetSizes = new IdentityHashMap<>();
 
     public Pop3State(UserManager manager) {
         this.manager = manager;
@@ -87,6 +95,7 @@ public class Pop3State {
                 lockedInbox = userInbox;
             }
             sessionMessages = Collections.unmodifiableList(userInbox.getMessages());
+            messageOctetSizes.clear();
         } catch (RuntimeException e) {
             releaseLock();
             throw e;
@@ -156,7 +165,7 @@ public class Pop3State {
      */
     public List<StoredMessage> getNonDeletedMessages() {
         List<StoredMessage> nonDeleted = new ArrayList<>();
-        for (StoredMessage msg : sessionMessages) {
+        for (StoredMessage msg : getMessages()) {
             if (!isDeleted(msg)) {
                 nonDeleted.add(msg);
             }
@@ -182,6 +191,106 @@ public class Pop3State {
         deletedMessageUids.clear();
         if (!ranges.isEmpty()) {
             inbox.expunge(ranges.toArray(new IdRange[0]));
+        }
+    }
+
+    /**
+     * Returns the exact POP3 octet size of the given message as transmitted by {@code RETR} after
+     * CRLF normalization and excluding byte-stuffed termination octets (RFC 1939 §§5, 11).
+     * Results are cached per session snapshot.
+     *
+     * @param message the stored message
+     * @return exact POP3 message size in octets
+     * @throws IOException        if serializing the message fails
+     * @throws MessagingException if serializing the message fails
+     */
+    public long getMessageSize(StoredMessage message) throws IOException, MessagingException {
+        Long cached = messageOctetSizes.get(message);
+        if (cached != null) {
+            return cached;
+        }
+        long size = computeMessageOctetSize(message.getMimeMessage());
+        messageOctetSizes.put(message, size);
+        return size;
+    }
+
+    /**
+     * Computes the exact POP3 octet size of a {@link MimeMessage} per RFC 1939 §11:
+     * every line break ({@code \r\n}, bare {@code \n}, bare {@code \r}) is counted as 2 octets
+     * ({@code CRLF}), a non-empty message without a trailing line break includes the trailing
+     * {@code CRLF} appended before the terminating {@code .} line, and byte-stuffed leading
+     * {@code '.'} octets are not counted twice.
+     *
+     * @param message the MIME message
+     * @return exact POP3 message size in octets
+     * @throws IOException        if writing the message fails
+     * @throws MessagingException if serializing the message fails
+     */
+    public static long computeMessageOctetSize(MimeMessage message) throws IOException, MessagingException {
+        Pop3OctetCountOutputStream out = new Pop3OctetCountOutputStream();
+        message.writeTo(out);
+        return out.getOctetCount();
+    }
+
+    private static final class Pop3OctetCountOutputStream extends OutputStream {
+        private long octets;
+        private boolean pendingCr;
+        private boolean atLineStart = true;
+        private boolean anyByteWritten;
+
+        @Override
+        public void write(int b) {
+            int octet = b & 0xFF;
+            anyByteWritten = true;
+            if (pendingCr) {
+                if (octet == '\n') {
+                    // CRLF pair counts as 2 octets.
+                    octets += 2;
+                    pendingCr = false;
+                    atLineStart = true;
+                    return;
+                }
+                // Bare CR followed by non-LF is normalized to CRLF (2 octets).
+                octets += 2;
+                pendingCr = false;
+                atLineStart = true;
+            }
+            if (octet == '\r') {
+                pendingCr = true;
+            } else if (octet == '\n') {
+                // Bare LF is normalized to CRLF (2 octets).
+                octets += 2;
+                atLineStart = true;
+            } else {
+                // RFC 1939 §11: byte-stuffed leading '.' is stripped by the client and not counted twice.
+                octets++;
+                atLineStart = false;
+            }
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+            if (b == null) {
+                throw new NullPointerException();
+            }
+            if (off < 0 || len < 0 || off > b.length - len) {
+                throw new IndexOutOfBoundsException();
+            }
+            for (int i = off; i < off + len; i++) {
+                write(b[i]);
+            }
+        }
+
+        long getOctetCount() {
+            long total = octets;
+            if (pendingCr) {
+                // Trailing bare CR is normalized to CRLF (2 octets).
+                total += 2;
+            } else if (anyByteWritten && !atLineStart) {
+                // Non-empty message without trailing EOL gets CRLF appended by RETR (2 octets).
+                total += 2;
+            }
+            return total;
         }
     }
 

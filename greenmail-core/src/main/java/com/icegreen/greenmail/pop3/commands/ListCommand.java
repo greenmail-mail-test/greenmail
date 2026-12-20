@@ -38,14 +38,14 @@ public class ListCommand
                     return;
                 }
 
-                conn.println("+OK " + msgNum + " " + msg.getAttributes().getSize());
+                conn.println("+OK " + msgNum + " " + state.getMessageSize(msg));
             } else if (cmdLine.length == 1) {
                 List<StoredMessage> messages = state.getMessages();
                 List<String> lines = new ArrayList<>();
                 for (int i = 0; i < messages.size(); i++) {
                     StoredMessage msg = messages.get(i);
                     if (!state.isDeleted(msg)) {
-                        lines.add((i + 1) + " " + msg.getAttributes().getSize());
+                        lines.add((i + 1) + " " + state.getMessageSize(msg));
                     }
                 }
                 conn.println("+OK");
