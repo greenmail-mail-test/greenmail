@@ -3,10 +3,10 @@ package com.icegreen.greenmail.pop3;
 import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 import com.icegreen.greenmail.pop3.commands.ListCommand;
 import com.icegreen.greenmail.pop3.commands.RetrCommand;
+import com.icegreen.greenmail.pop3.commands.StatCommand;
 import com.icegreen.greenmail.pop3.commands.TopCommand;
 import com.icegreen.greenmail.pop3.commands.UidlCommand;
 import com.icegreen.greenmail.store.InMemoryStore;
-import com.icegreen.greenmail.store.MailMessageAttributes;
 import com.icegreen.greenmail.store.StoredMessage;
 import com.icegreen.greenmail.store.TestStoredMessage;
 import com.icegreen.greenmail.user.UserManager;
@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -80,21 +81,28 @@ public class Pop3MultiLineErrorResponseTest {
     }
 
     @Test
-    public void listEmitsOnlySingleLineErrWhenSecondMessageAttributesFail() throws Exception {
+    public void listEmitsOnlySingleLineErrWhenSecondMessageSerializationFails() throws Exception {
         MimeMessage mime = GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n");
         StoredMessage okMsg = new TestStoredMessage(mime, new Date(), 1L);
-        StoredMessage failingAttrsMsg = new TestStoredMessage(mime, new Date(), 2L) {
-            @Override
-            public MailMessageAttributes getAttributes() {
-                throw new IllegalStateException("simulated attributes failure");
-            }
-        };
+        StoredMessage failingMsg = failingSerializationMessage(2L);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        new ListCommand().execute(connectionWritingTo(out), stateWith(Arrays.asList(okMsg, failingAttrsMsg)), "LIST");
+        new ListCommand().execute(connectionWritingTo(out), stateWith(Arrays.asList(okMsg, failingMsg)), "LIST");
 
         String wire = out.toString(StandardCharsets.ISO_8859_1);
-        assertThat(wire).isEqualTo("-ERR simulated attributes failure\r\n");
+        assertThat(wire).isEqualTo("-ERR simulated serialization failure\r\n");
+        assertThat(wire).doesNotContain("+OK");
+    }
+
+    @Test
+    public void statEmitsOnlySingleLineErrWhenSerializationFails() throws Exception {
+        StoredMessage failingMsg = failingSerializationMessage(1L);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        new StatCommand().execute(connectionWritingTo(out), stateWith(Collections.singletonList(failingMsg)), "STAT");
+
+        String wire = out.toString(StandardCharsets.ISO_8859_1);
+        assertThat(wire).isEqualTo("-ERR simulated serialization failure\r\n");
         assertThat(wire).doesNotContain("+OK");
     }
 
@@ -127,13 +135,7 @@ public class Pop3MultiLineErrorResponseTest {
     @Test
     public void errResponseSanitizesExceptionLineBreaksControlCharsAndCapsLengthAt512Octets() throws Exception {
         String longMaliciousMessage = "failure\r\n+OK forged\u0000\t\u007F\u0085" + "X".repeat(1000);
-        MimeMessage valid = GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n");
-        StoredMessage failingMsg = new TestStoredMessage(valid, new Date(), 1L) {
-            @Override
-            public MailMessageAttributes getAttributes() {
-                throw new IllegalStateException(longMaliciousMessage);
-            }
-        };
+        StoredMessage failingMsg = failingSerializationMessage(1L, longMaliciousMessage);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         new ListCommand().execute(connectionWritingTo(out), stateWith(Collections.singletonList(failingMsg)), "LIST");
@@ -166,7 +168,62 @@ public class Pop3MultiLineErrorResponseTest {
         assertThat(Pop3Connection.formatErrResponse(strippedThenExact)).isEqualTo("-ERR " + exactMax);
     }
 
+    @Test
+    public void pop3OctetSizeHandlesBoundaryLineEndingsAndCachesPerSession() throws Exception {
+        // Boundary inputs written verbatim by a custom MimeMessage.writeTo(OutputStream)
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage(""))).isEqualTo(0L);
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage("\n"))).isEqualTo(2L);
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage("\r"))).isEqualTo(2L);
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage("\r\n"))).isEqualTo(2L);
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage("\r\r"))).isEqualTo(4L);
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage("\r\r\n"))).isEqualTo(4L);
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage("\n\r"))).isEqualTo(4L);
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage("."))).isEqualTo(3L);
+        assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage("..\n.a"))).isEqualTo(8L);
+
+        // Caching: repeated getMessageSize calls within a session serialize only once.
+        AtomicInteger writeCount = new AtomicInteger();
+        MimeMessage valid = GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody");
+        StoredMessage countingMsg = new TestStoredMessage(valid, new Date(), 1L) {
+            @Override
+            public MimeMessage getMimeMessage() {
+                try {
+                    return new MimeMessage(valid) {
+                        @Override
+                        public void writeTo(OutputStream os) throws IOException, MessagingException {
+                            writeCount.incrementAndGet();
+                            super.writeTo(os);
+                        }
+                    };
+                } catch (MessagingException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        };
+
+        Pop3State state = stateWith(Collections.singletonList(countingMsg));
+        long expected = "Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n".length();
+        assertThat(state.getMessageSize(countingMsg)).isEqualTo(expected);
+        assertThat(state.getMessageSize(countingMsg)).isEqualTo(expected);
+        assertThat(writeCount.get()).isEqualTo(1);
+    }
+
+    private static MimeMessage rawWritingMessage(String raw) throws MessagingException {
+        MimeMessage base = GreenMailUtil.newMimeMessage("Subject: s\r\n\r\n");
+        byte[] bytes = raw.getBytes(StandardCharsets.ISO_8859_1);
+        return new MimeMessage(base) {
+            @Override
+            public void writeTo(OutputStream os) throws IOException {
+                os.write(bytes);
+            }
+        };
+    }
+
     private static StoredMessage failingSerializationMessage(long uid) {
+        return failingSerializationMessage(uid, "simulated serialization failure");
+    }
+
+    private static StoredMessage failingSerializationMessage(long uid, String errorMessage) {
         MimeMessage valid = GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n");
         return new TestStoredMessage(valid, new Date(), uid) {
             @Override
@@ -175,7 +232,7 @@ public class Pop3MultiLineErrorResponseTest {
                     return new MimeMessage(valid) {
                         @Override
                         public void writeTo(OutputStream os) throws MessagingException {
-                            throw new MessagingException("simulated serialization failure");
+                            throw new MessagingException(errorMessage);
                         }
                     };
                 } catch (MessagingException e) {

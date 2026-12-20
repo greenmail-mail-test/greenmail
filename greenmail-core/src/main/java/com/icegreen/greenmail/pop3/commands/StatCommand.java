@@ -9,7 +9,9 @@ package com.icegreen.greenmail.pop3.commands;
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.StoredMessage;
+import jakarta.mail.MessagingException;
 
+import java.io.IOException;
 import java.util.List;
 
 
@@ -28,7 +30,7 @@ public class StatCommand
         }
         try {
             List<StoredMessage> messages = state.getNonDeletedMessages();
-            long size = sumMessageSizes(messages);
+            long size = sumMessageSizes(state, messages);
             conn.println("+OK " + messages.size() + " " + size);
         } catch (Exception me) {
             log.warn("STAT command failed", me);
@@ -36,11 +38,11 @@ public class StatCommand
         }
     }
 
-    long sumMessageSizes(List<StoredMessage> messages) {
+    long sumMessageSizes(Pop3State state, List<StoredMessage> messages) throws IOException, MessagingException {
         long total = 0;
 
         for (StoredMessage msg : messages) {
-            total += msg.getAttributes().getSize();
+            total += state.getMessageSize(msg);
         }
 
         return total;
