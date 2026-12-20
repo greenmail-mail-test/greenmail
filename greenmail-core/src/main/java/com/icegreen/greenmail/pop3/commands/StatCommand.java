@@ -32,7 +32,7 @@ public class StatCommand
             conn.println("+OK " + messages.size() + " " + size);
         } catch (Exception me) {
             log.warn("STAT command failed", me);
-            conn.println("-ERR " + errorMessage(me));
+            conn.printlnErr(errorMessage(me));
         }
     }
 

@@ -25,7 +25,7 @@ public class PassCommand
                         String cmd) {
         GreenMailUser user = state.getUser();
         if (user == null) {
-            conn.println("-ERR USER required");
+            conn.printlnErr("USER required");
 
             return;
         }
@@ -33,7 +33,7 @@ public class PassCommand
         int spaceIndex = cmd.indexOf(' ');
         if (spaceIndex < 0 || spaceIndex == cmd.length() - 1) {
             state.setUser(null);
-            conn.println("-ERR Required syntax: PASS <password>");
+            conn.printlnErr("Required syntax: PASS <password>");
 
             return;
         }
@@ -44,11 +44,11 @@ public class PassCommand
             conn.println("+OK");
         } catch (MaildropLockedException e) {
             state.setUser(null);
-            conn.println("-ERR [IN-USE] " + e.getMessage());
+            conn.printlnErr("[IN-USE] " + errorMessage(e));
         } catch (Exception e) {
             state.setUser(null);
             log.debug("PASS authentication failed for user <{}>", user.getLogin(), e);
-            conn.println("-ERR Authentication failed: " + errorMessage(e));
+            conn.printlnErr("Authentication failed: " + errorMessage(e));
         }
     }
 }

@@ -87,11 +87,11 @@ public abstract class Pop3Command {
     protected static StoredMessage getNonDeletedMessage(Pop3State state, int msgNum, Pop3Connection conn) {
         StoredMessage msg = getMessage(state, msgNum);
         if (msg == null) {
-            conn.println("-ERR no such message");
+            conn.printlnErr("no such message");
             return null;
         }
         if (state.isDeleted(msg)) {
-            conn.println("-ERR message deleted");
+            conn.printlnErr("message deleted");
             return null;
         }
         return msg;
@@ -122,7 +122,7 @@ public abstract class Pop3Command {
      */
     protected static boolean requireNoArguments(String cmd, String commandName, Pop3Connection conn) {
         if (cmd.indexOf(' ') >= 0) {
-            conn.println("-ERR Required syntax: " + commandName);
+            conn.printlnErr("Required syntax: " + commandName);
             return false;
         }
         return true;

@@ -33,7 +33,7 @@ public class QuitCommand
         } catch (Exception me) {
             state.releaseLock();
             log.warn("QUIT command failed to expunge deleted messages", me);
-            conn.println("-ERR Signing off, but message deletion failed");
+            conn.printlnErr("Signing off, but message deletion failed");
             conn.quit();
         }
     }

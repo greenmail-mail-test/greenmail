@@ -26,7 +26,7 @@ public class UserCommand
         try {
             String[] args = cmd.split(" ", -1);
             if (args.length != 2 || args[1].isEmpty()) {
-                conn.println("-ERR Required syntax: USER <username>");
+                conn.printlnErr("Required syntax: USER <username>");
                 return;
             }
 
@@ -36,7 +36,7 @@ public class UserCommand
             conn.println("+OK");
         } catch (UserException nsue) {
             log.debug("USER command failed", nsue);
-            conn.println("-ERR " + errorMessage(nsue));
+            conn.printlnErr(errorMessage(nsue));
         }
     }
 }

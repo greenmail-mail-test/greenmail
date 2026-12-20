@@ -30,7 +30,7 @@ public class UidlCommand
             if (cmdLine.length == 2) {
                 int msgNum = parseMessageNumber(cmdLine[1]);
                 if (msgNum < 1) {
-                    conn.println("-ERR invalid message number");
+                    conn.printlnErr("invalid message number");
                     return;
                 }
 
@@ -57,11 +57,11 @@ public class UidlCommand
 
                 conn.println(".");
             } else {
-                conn.println("-ERR Required syntax: UIDL [msg]");
+                conn.printlnErr("Required syntax: UIDL [msg]");
             }
         } catch (Exception me) {
             log.warn("UIDL command failed", me);
-            conn.println("-ERR " + errorMessage(me));
+            conn.printlnErr(errorMessage(me));
         }
     }
 }

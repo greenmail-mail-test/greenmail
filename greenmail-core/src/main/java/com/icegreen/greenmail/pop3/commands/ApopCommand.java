@@ -21,6 +21,6 @@ public class ApopCommand
     @Override
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
-        conn.println("-ERR APOP not supported");
+        conn.printlnErr("APOP not supported");
     }
 }

@@ -1982,4 +1982,101 @@ public class POP3CommandTest {
         });
     }
 
+    @Test
+    public void errResponsesAreSanitizedAndCappedAt512Octets() throws Exception {
+        greenMail.getUserManager().setAuthRequired(true);
+        String longToken = "X".repeat(1000);
+        String longUserWithControls = "user\u0007\t\u007F" + "u".repeat(1000);
+
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream out = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+             InputStream in = socket.getInputStream()) {
+            assertThat(readCrlfLine(in)).startsWith("+OK POP3 GreenMail Server v");
+
+            // 1) Oversized unrecognized command
+            out.print(longToken + CRLF);
+            out.flush();
+            String resp = readCrlfLine(in);
+            assertValidErrLine(resp);
+            assertThat(resp.length()).isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+            assertThat(resp).startsWith("-ERR Command 'XXXX");
+
+            // 2) Unrecognized command with NUL, TAB, BEL, DEL
+            out.print("FOO\u0000\t\u0007\u007FBAR" + CRLF);
+            out.flush();
+            resp = readCrlfLine(in);
+            assertValidErrLine(resp);
+            assertThat(resp).isEqualTo("-ERR Command 'FOOBAR' not recognized");
+
+            // 3) Oversized unsupported AUTH mechanism with control characters
+            out.print("AUTH MECH\u0000\t" + longToken + CRLF);
+            out.flush();
+            resp = readCrlfLine(in);
+            assertValidErrLine(resp);
+            assertThat(resp.length()).isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+            assertThat(resp).startsWith("-ERR Required syntax: AUTH mechanism <MECHXXXX");
+
+            // 4) Oversized unknown USER argument with control characters
+            out.print("USER " + longUserWithControls + CRLF);
+            out.flush();
+            resp = readCrlfLine(in);
+            assertValidErrLine(resp);
+            assertThat(resp.length()).isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+            assertThat(resp).startsWith("-ERR Unable to find or create user 'useruuuu");
+
+            // 5) Oversized unknown username in AUTH PLAIN (with control chars)
+            out.print("AUTH PLAIN " + base64("\u0000" + longUserWithControls + "\u0000pwd") + CRLF);
+            out.flush();
+            resp = readCrlfLine(in);
+            assertValidErrLine(resp);
+            assertThat(resp.length()).isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+            assertThat(resp).startsWith("-ERR Authentication failed: User <useruuuu");
+
+            // 6) Oversized unknown username in AUTH LOGIN (with NUL and TAB)
+            out.print("AUTH LOGIN " + base64("login\u0000\t" + "u".repeat(1000)) + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+            out.print(base64("pwd") + CRLF);
+            out.flush();
+            resp = readCrlfLine(in);
+            assertValidErrLine(resp);
+            assertThat(resp.length()).isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+            assertThat(resp).startsWith("-ERR Authentication failed: User <loginuuuu");
+
+            // 7) Oversized unknown username in AUTH XOAUTH2 (with control chars)
+            out.print("AUTH XOAUTH2 " + base64("user=" + longUserWithControls + "\u0001auth=Bearer tok\u0001\u0001") + CRLF);
+            out.flush();
+            resp = readCrlfLine(in);
+            assertValidErrLine(resp);
+            assertThat(resp.length()).isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+            assertThat(resp).startsWith("-ERR Authentication failed: User <useruuuu");
+
+            // 8) Oversized unknown username in AUTH OAUTHBEARER (via failOAuthBearer)
+            out.print("AUTH OAUTHBEARER " + base64("n,a=" + longUserWithControls + ",\u0001auth=Bearer tok\u0001\u0001") + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            out.print(base64("\u0001") + CRLF);
+            out.flush();
+            resp = readCrlfLine(in);
+            assertValidErrLine(resp);
+            assertThat(resp.length()).isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+            assertThat(resp).startsWith("-ERR Authentication failed: User <useruuuu");
+
+            // Session remains cleanly synchronized
+            out.print("QUIT" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).startsWith("+OK");
+        }
+    }
+
+    private static void assertValidErrLine(String line) {
+        assertThat(line).startsWith("-ERR");
+        // RFC 1939 §3, RFC 2449 §4: max 512 octets including CRLF (510 octets before CRLF).
+        assertThat(line.length()).isLessThanOrEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            assertThat(c).as("character at index %d", i).isBetween((char) 0x20, (char) 0x7E);
+        }
+    }
+
 }

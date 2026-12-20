@@ -76,14 +76,14 @@ public class AuthCommand
     @Override
     public void execute(Pop3Connection conn, Pop3State state, String cmd) throws IOException {
         if (state.isAuthenticated()) {
-            conn.println("-ERR Already authenticated");
+            conn.printlnErr("Already authenticated");
             return;
         }
         state.setUser(null);
 
         String[] args = cmd.split(" ", -1);
         if (args.length < 2 || args[1].isEmpty()) {
-            conn.println("-ERR Required syntax: AUTH mechanism [initial-response]");
+            conn.printlnErr("Required syntax: AUTH mechanism [initial-response]");
             return;
         }
 
@@ -97,7 +97,7 @@ public class AuthCommand
         } else if (Pop3SaslAuthMechanism.OAUTHBEARER.name().equalsIgnoreCase(mechanism)) {
             authOAuthBearer(conn, state, args);
         } else {
-            conn.println("-ERR Required syntax: AUTH mechanism <" + stripLineBreaks(mechanism) +
+            conn.printlnErr("Required syntax: AUTH mechanism <" + mechanism +
                 "> not supported, expected one of " + Arrays.toString(Pop3SaslAuthMechanism.values()));
         }
     }
@@ -119,12 +119,12 @@ public class AuthCommand
             } else {
                 log.warn("Invalid SASL PLAIN authentication response. Enable debug logging for details.");
             }
-            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            conn.printlnErr("Authentication failed, expected base64 encoding : " + errorMessage(ex));
             return;
         }
 
         if (saslMessage.getAuthcid().trim().isEmpty()) {
-            conn.println("-ERR Authentication failed: empty username");
+            conn.printlnErr("Authentication failed: empty username");
             return;
         }
 
@@ -147,7 +147,7 @@ public class AuthCommand
             } else {
                 log.warn("Invalid base64 in AUTH LOGIN username. Enable debug logging for details.");
             }
-            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            conn.printlnErr("Authentication failed, expected base64 encoding : " + errorMessage(ex));
             return;
         }
 
@@ -166,12 +166,12 @@ public class AuthCommand
             } else {
                 log.warn("Invalid base64 in AUTH LOGIN password. Enable debug logging for details.");
             }
-            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            conn.printlnErr("Authentication failed, expected base64 encoding : " + errorMessage(ex));
             return;
         }
 
         if (username.trim().isEmpty() || containsLineBreak(username) || containsLineBreak(password)) {
-            conn.println("-ERR Authentication failed: invalid credentials");
+            conn.printlnErr("Authentication failed: invalid credentials");
             return;
         }
 
@@ -197,7 +197,7 @@ public class AuthCommand
             } else {
                 log.warn("Invalid base64 in XOAUTH2 authentication response. Enable debug logging for details.");
             }
-            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            conn.printlnErr("Authentication failed, expected base64 encoding : " + errorMessage(ex));
             return;
         }
 
@@ -210,12 +210,12 @@ public class AuthCommand
             } else {
                 log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
             }
-            conn.println("-ERR Authentication failed, expected XOAUTH2 format : " + ex.getMessage());
+            conn.printlnErr("Authentication failed, expected XOAUTH2 format : " + errorMessage(ex));
             return;
         }
 
         if (xoauth2Message.getUsername().trim().isEmpty()) {
-            conn.println("-ERR Authentication failed: empty username");
+            conn.printlnErr("Authentication failed: empty username");
             return;
         }
 
@@ -239,7 +239,7 @@ public class AuthCommand
             } else {
                 log.warn("Invalid base64 in OAUTHBEARER authentication response. Enable debug logging for details.");
             }
-            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            conn.printlnErr("Authentication failed, expected base64 encoding : " + errorMessage(ex));
             return;
         }
 
@@ -252,12 +252,12 @@ public class AuthCommand
             } else {
                 log.warn("Invalid OAUTHBEARER authentication response. Enable debug logging for details.");
             }
-            failOAuthBearer(conn, "-ERR Authentication failed, expected OAUTHBEARER format : " + ex.getMessage());
+            failOAuthBearer(conn, "Authentication failed, expected OAUTHBEARER format : " + errorMessage(ex));
             return;
         }
 
         if (oauthBearerMessage.getUsername() == null || oauthBearerMessage.getUsername().trim().isEmpty()) {
-            failOAuthBearer(conn, "-ERR Authentication failed: empty username");
+            failOAuthBearer(conn, "Authentication failed: empty username");
             return;
         }
 
@@ -273,7 +273,7 @@ public class AuthCommand
                 : state.findOrCreateUser(username);
         } catch (UserException e) {
             log.error("Can not get user <{}>", username, e);
-            failOAuthBearer(conn, "-ERR Authentication failed: " + e.getMessage());
+            failOAuthBearer(conn, "Authentication failed: " + errorMessage(e));
             return;
         }
 
@@ -284,14 +284,14 @@ public class AuthCommand
         } catch (UserException e) {
             state.setUser(null);
             log.error("Can not authenticate using user <{}>", user.getLogin(), e);
-            failOAuthBearer(conn, "-ERR Authentication failed: " + e.getMessage());
+            failOAuthBearer(conn, "Authentication failed: " + errorMessage(e));
         } catch (MaildropLockedException e) {
             state.setUser(null);
-            conn.println("-ERR [IN-USE] " + e.getMessage());
+            conn.printlnErr("[IN-USE] " + errorMessage(e));
         } catch (FolderException e) {
             state.setUser(null);
             log.error("Can not authenticate using user {}, internal error", user, e);
-            conn.println("-ERR Authentication failed, internal error: " + e.getMessage());
+            conn.printlnErr("Authentication failed, internal error: " + errorMessage(e));
         }
     }
 
@@ -300,7 +300,7 @@ public class AuthCommand
      * base64-encoded JSON error challenge, awaiting the client's dummy {@code %x01} ({@code AQ==})
      * completion response (or {@code "*"} to cancel), and replying with {@code -ERR}.
      */
-    private void failOAuthBearer(Pop3Connection conn, String errorMessage) throws IOException {
+    private void failOAuthBearer(Pop3Connection conn, String errorDetail) throws IOException {
         conn.println(OAUTHBEARER_ERROR_CHALLENGE);
         String clientAck = readContinuationResponse(conn);
         if (clientAck == null) {
@@ -314,10 +314,10 @@ public class AuthCommand
             } else {
                 log.warn("Invalid base64 in OAUTHBEARER error acknowledgement. Enable debug logging for details.");
             }
-            conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
+            conn.printlnErr("Authentication failed, expected base64 encoding : " + errorMessage(ex));
             return;
         }
-        conn.println(errorMessage);
+        conn.printlnErr(errorDetail);
     }
 
     /**
@@ -342,7 +342,7 @@ public class AuthCommand
         } else if (args.length == 3 && !args[2].isEmpty()) {
             return "=".equals(args[2]) ? "" : args[2];
         } else {
-            conn.println("-ERR Invalid syntax, expected initial-response : AUTH " + mechanism + " [initial-response]");
+            conn.printlnErr("Invalid syntax, expected initial-response : AUTH " + mechanism + " [initial-response]");
             return null;
         }
     }
@@ -354,11 +354,11 @@ public class AuthCommand
             return null;
         }
         if (line.length() > MAX_CONTINUATION_LINE_LENGTH) {
-            conn.println("-ERR Authentication response too long");
+            conn.printlnErr("Authentication response too long");
             return null;
         }
         if ("*".equals(line)) {
-            conn.println("-ERR Authentication cancelled");
+            conn.printlnErr("Authentication cancelled");
             return null;
         }
         return line;
@@ -373,7 +373,7 @@ public class AuthCommand
                 : state.findOrCreateUser(username);
         } catch (UserException e) {
             log.error("Can not get user <{}>", username, e);
-            conn.println("-ERR Authentication failed: " + e.getMessage() /* GreenMail is just a test server */);
+            conn.printlnErr("Authentication failed: " + errorMessage(e) /* GreenMail is just a test server */);
             return;
         }
 
@@ -381,7 +381,7 @@ public class AuthCommand
             && !authzid.equalsIgnoreCase(username)
             && !authzid.equalsIgnoreCase(user.getLogin())
             && !authzid.equalsIgnoreCase(user.getEmail())) {
-            conn.println("-ERR Authentication failed: authorization identity mismatch");
+            conn.printlnErr("Authentication failed: authorization identity mismatch");
             return;
         }
 
@@ -392,25 +392,18 @@ public class AuthCommand
         } catch (UserException e) {
             state.setUser(null);
             log.error("Can not authenticate using user <{}>", user.getLogin(), e);
-            conn.println("-ERR Authentication failed: " + e.getMessage());
+            conn.printlnErr("Authentication failed: " + errorMessage(e));
         } catch (MaildropLockedException e) {
             state.setUser(null);
-            conn.println("-ERR [IN-USE] " + e.getMessage());
+            conn.printlnErr("[IN-USE] " + errorMessage(e));
         } catch (FolderException e) {
             state.setUser(null);
             log.error("Can not authenticate using user {}, internal error", user, e);
-            conn.println("-ERR Authentication failed, internal error: " + e.getMessage());
+            conn.printlnErr("Authentication failed, internal error: " + errorMessage(e));
         }
     }
 
     private static boolean containsLineBreak(String value) {
         return value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0;
-    }
-
-    private static String stripLineBreaks(String value) {
-        if (value == null || (value.indexOf('\r') < 0 && value.indexOf('\n') < 0)) {
-            return value;
-        }
-        return value.replace("\r", "").replace("\n", "");
     }
 }

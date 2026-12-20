@@ -25,6 +25,14 @@ import java.net.InetAddress;
 import java.net.Socket;
 
 public class Pop3Connection {
+    /**
+     * Maximum length of a POP3 single-line status response excluding the terminating CRLF
+     * (RFC 1939 §3, RFC 2449 §4: 512 octets including CRLF).
+     */
+    public static final int MAX_STATUS_LINE_LENGTH = 510;
+
+    private static final String ERR_PREFIX = "-ERR";
+
     // Logger.
     protected final Logger log = LoggerFactory.getLogger(getClass());
     // protocol stuff
@@ -94,6 +102,49 @@ public class Pop3Connection {
 
     public void println(String line) {
         out.println(line);
+    }
+
+    /**
+     * Writes a sanitized single-line POP3 {@code -ERR} response capped to
+     * {@link #MAX_STATUS_LINE_LENGTH} octets before the terminating CRLF (RFC 1939 §3, RFC 2449 §4).
+     *
+     * @param message optional human-readable error detail (non-printable-ASCII characters are stripped)
+     */
+    public void printlnErr(String message) {
+        println(formatErrResponse(message));
+    }
+
+    /**
+     * Formats a single-line POP3 {@code -ERR} response by keeping only printable US-ASCII characters
+     * ({@code 0x20}–{@code 0x7E}, stripping CR/LF, NUL, TAB, and other control/non-ASCII characters)
+     * and truncating to {@link #MAX_STATUS_LINE_LENGTH} octets (512 octets including CRLF per
+     * RFC 1939 §3 and RFC 2449 §4).
+     *
+     * @param message optional human-readable error detail
+     * @return sanitized {@code -ERR} response line without trailing CRLF
+     */
+    static String formatErrResponse(String message) {
+        if (message == null || message.isEmpty()) {
+            return ERR_PREFIX;
+        }
+        int maxDetailLength = MAX_STATUS_LINE_LENGTH - ERR_PREFIX.length() - 1;
+        StringBuilder sb = new StringBuilder(
+            Math.min(ERR_PREFIX.length() + 1 + message.length(), MAX_STATUS_LINE_LENGTH));
+        sb.append(ERR_PREFIX);
+        boolean hasDetail = false;
+        int detailLen = 0;
+        for (int i = 0; i < message.length() && detailLen < maxDetailLength; i++) {
+            char c = message.charAt(i);
+            if (c >= 0x20 && c <= 0x7E) {
+                if (!hasDetail) {
+                    sb.append(' ');
+                    hasDetail = true;
+                }
+                sb.append(c);
+                detailLen++;
+            }
+        }
+        return sb.toString();
     }
 
     /**
