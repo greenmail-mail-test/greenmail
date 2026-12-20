@@ -14,7 +14,13 @@ import com.icegreen.greenmail.util.LoggingOutputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.*;
+import javax.net.ssl.SSLSocket;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.Reader;
 import java.net.InetAddress;
 import java.net.Socket;
 
@@ -34,17 +40,16 @@ public class Pop3Connection {
 
     public Pop3Connection(Pop3Handler handler, Socket socket)
             throws IOException {
+        this.handler = handler;
         configureSocket(socket);
         configureStreams();
-
-        this.handler = handler;
     }
 
     private void configureStreams()
             throws IOException {
         // Output
         OutputStream o = socket.getOutputStream();
-        if(log.isDebugEnabled()) {
+        if (log.isDebugEnabled()) {
             o = new LoggingOutputStream(o, "S: ");
         }
         out = InternetPrintWriter.createForEncoding(o, true, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
@@ -70,12 +75,8 @@ public class Pop3Connection {
         handler.close();
     }
 
-    public Pop3Handler getHandler() {
-        return handler;
-    }
-
     public boolean isSecure() {
-        return socket instanceof javax.net.ssl.SSLSocket;
+        return socket instanceof SSLSocket;
     }
 
     public boolean isStartTlsEnabled() {
@@ -95,6 +96,10 @@ public class Pop3Connection {
         out.println(line);
     }
 
+    /**
+     * @deprecated Unused legacy method; use {@link #println(String)}.
+     */
+    @Deprecated
     public void println() {
         out.println();
     }
@@ -103,16 +108,28 @@ public class Pop3Connection {
         out.print(line);
     }
 
+    /**
+     * @deprecated Unused legacy method; use {@link #print(String)}.
+     */
+    @Deprecated
     public void print(Reader in) throws IOException {
         StreamUtils.copy(in, out);
         out.flush();
     }
 
+    /**
+     * @deprecated Unused legacy method; use {@link #println(String)}.
+     */
+    @Deprecated
     public void println(Reader in) throws IOException {
         StreamUtils.copy(in, out);
-        println();
+        out.println();
     }
 
+    /**
+     * @deprecated Unbounded line read; use {@link #readLine(int)} instead.
+     */
+    @Deprecated
     public String readLine() throws IOException {
         return in.readLine();
     }
@@ -154,6 +171,10 @@ public class Pop3Connection {
         }
     }
 
+    /**
+     * @deprecated Unused legacy accessor.
+     */
+    @Deprecated
     public String getClientAddress() {
         return clientAddress.toString();
     }

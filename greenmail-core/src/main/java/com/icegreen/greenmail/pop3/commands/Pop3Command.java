@@ -26,7 +26,7 @@ public abstract class Pop3Command {
     public abstract boolean isValidForState(Pop3State state);
 
     public abstract void execute(Pop3Connection conn, Pop3State state,
-                                 String cmd) throws java.io.IOException;
+                                 String cmd) throws IOException;
 
     /**
      * Parses a POP3 1-based message number (RFC 1939).
@@ -126,5 +126,16 @@ public abstract class Pop3Command {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Formats an exception for a POP3 {@code -ERR} response without exposing the Java class FQN.
+     *
+     * @param e the exception
+     * @return the exception message if non-empty, or the simple class name
+     */
+    protected static String errorMessage(Exception e) {
+        String message = e.getMessage();
+        return (message != null && !message.isEmpty()) ? message : e.getClass().getSimpleName();
     }
 }

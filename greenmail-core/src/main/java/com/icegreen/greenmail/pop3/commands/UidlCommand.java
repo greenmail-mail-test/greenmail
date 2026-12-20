@@ -60,7 +60,8 @@ public class UidlCommand
                 conn.println("-ERR Required syntax: UIDL [msg]");
             }
         } catch (Exception me) {
-            conn.println("-ERR " + me);
+            log.warn("UIDL command failed", me);
+            conn.println("-ERR " + errorMessage(me));
         }
     }
 }

@@ -63,7 +63,7 @@ public class Pop3MultiLineErrorResponseTest {
         new RetrCommand().execute(connectionWritingTo(out), stateWith(Collections.singletonList(failingWriteMsg)), "RETR 1");
 
         String wire = out.toString(StandardCharsets.ISO_8859_1);
-        assertThat(wire).startsWith("-ERR ");
+        assertThat(wire).isEqualTo("-ERR simulated serialization failure\r\n");
         assertThat(wire).doesNotContain("+OK");
     }
 
@@ -75,7 +75,7 @@ public class Pop3MultiLineErrorResponseTest {
         new TopCommand().execute(connectionWritingTo(out), stateWith(Collections.singletonList(failingWriteMsg)), "TOP 1 5");
 
         String wire = out.toString(StandardCharsets.ISO_8859_1);
-        assertThat(wire).startsWith("-ERR ");
+        assertThat(wire).isEqualTo("-ERR simulated serialization failure\r\n");
         assertThat(wire).doesNotContain("+OK");
     }
 
@@ -94,7 +94,7 @@ public class Pop3MultiLineErrorResponseTest {
         new ListCommand().execute(connectionWritingTo(out), stateWith(Arrays.asList(okMsg, failingAttrsMsg)), "LIST");
 
         String wire = out.toString(StandardCharsets.ISO_8859_1);
-        assertThat(wire).startsWith("-ERR ");
+        assertThat(wire).isEqualTo("-ERR simulated attributes failure\r\n");
         assertThat(wire).doesNotContain("+OK");
     }
 
@@ -120,7 +120,7 @@ public class Pop3MultiLineErrorResponseTest {
         new UidlCommand().execute(connectionWritingTo(out), stateWith(Arrays.asList(okMsg, failingUidMsg)), "UIDL");
 
         String wire = out.toString(StandardCharsets.ISO_8859_1);
-        assertThat(wire).startsWith("-ERR ");
+        assertThat(wire).isEqualTo("-ERR simulated uid failure\r\n");
         assertThat(wire).doesNotContain("+OK");
     }
 

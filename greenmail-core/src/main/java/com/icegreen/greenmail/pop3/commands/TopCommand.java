@@ -59,7 +59,8 @@ public class TopCommand
                 collectLines(in, responseLines, numLines);
             }
         } catch (Exception e) {
-            conn.println("-ERR " + e);
+            log.warn("TOP command failed", e);
+            conn.println("-ERR " + errorMessage(e));
             return;
         }
 

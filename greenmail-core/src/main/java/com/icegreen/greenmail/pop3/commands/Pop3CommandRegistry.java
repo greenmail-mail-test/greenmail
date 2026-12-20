@@ -6,32 +6,35 @@
  */
 package com.icegreen.greenmail.pop3.commands;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
 
 public class Pop3CommandRegistry {
-    private static final Map<String, Pop3Command> commands = new HashMap<>();
+    private static final Map<String, Pop3Command> COMMANDS;
 
     static {
-        commands.put("QUIT", new QuitCommand());
-        commands.put("STAT", new StatCommand());
-        commands.put("APOP", new ApopCommand());
-        commands.put("USER", new UserCommand());
-        commands.put("PASS", new PassCommand());
-        commands.put("LIST", new ListCommand());
-        commands.put("UIDL", new UidlCommand());
-        commands.put("TOP", new TopCommand());
-        commands.put("RETR", new RetrCommand());
-        commands.put("DELE", new DeleCommand());
-        commands.put("NOOP", new NoopCommand());
-        commands.put("RSET", new RsetCommand());
-        commands.put("CAPA", new CapaCommand());
-        commands.put("AUTH", new AuthCommand());
-        commands.put("STLS", new StlsCommand());
+        Map<String, Pop3Command> map = new HashMap<>();
+        map.put("QUIT", new QuitCommand());
+        map.put("STAT", new StatCommand());
+        map.put("APOP", new ApopCommand());
+        map.put("USER", new UserCommand());
+        map.put("PASS", new PassCommand());
+        map.put("LIST", new ListCommand());
+        map.put("UIDL", new UidlCommand());
+        map.put("TOP", new TopCommand());
+        map.put("RETR", new RetrCommand());
+        map.put("DELE", new DeleCommand());
+        map.put("NOOP", new NoopCommand());
+        map.put("RSET", new RsetCommand());
+        map.put("CAPA", new CapaCommand());
+        map.put("AUTH", new AuthCommand());
+        map.put("STLS", new StlsCommand());
+        COMMANDS = Collections.unmodifiableMap(map);
     }
 
     public Pop3Command getCommand(String name) {
-        return commands.get(name);
+        return COMMANDS.get(name);
     }
 }

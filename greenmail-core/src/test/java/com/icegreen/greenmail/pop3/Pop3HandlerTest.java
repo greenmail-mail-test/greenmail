@@ -9,6 +9,7 @@ import org.junit.Test;
 
 import javax.net.ssl.SSLException;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -56,6 +57,25 @@ public class Pop3HandlerTest {
         assertThatCode(handler::run).doesNotThrowAnyException();
 
         // Maildrop lock must have been released on SSLException.
+        Pop3State nextSession = new Pop3State(userManager);
+        nextSession.setUser(userManager.getUser("user"));
+        nextSession.authenticate("pwd");
+        assertThat(nextSession.isAuthenticated()).isTrue();
+        nextSession.releaseLock();
+    }
+
+    @Test
+    public void genericIoExceptionExitsCleanlyAndReleasesLock() throws Exception {
+        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        userManager.createUser("user@localhost", "user", "pwd");
+
+        byte[] authInput = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        Socket socket = socketThatThrowsAfterInput(authInput, new EOFException("Unexpected EOF"));
+        Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
+
+        assertThatCode(handler::run).doesNotThrowAnyException();
+
+        // Maildrop lock must have been released on IOException.
         Pop3State nextSession = new Pop3State(userManager);
         nextSession.setUser(userManager.getUser("user"));
         nextSession.authenticate("pwd");

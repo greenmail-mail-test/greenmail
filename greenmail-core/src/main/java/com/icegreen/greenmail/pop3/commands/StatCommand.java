@@ -31,7 +31,8 @@ public class StatCommand
             long size = sumMessageSizes(messages);
             conn.println("+OK " + messages.size() + " " + size);
         } catch (Exception me) {
-            conn.println("-ERR " + me);
+            log.warn("STAT command failed", me);
+            conn.println("-ERR " + errorMessage(me));
         }
     }
 

@@ -8,6 +8,7 @@ package com.icegreen.greenmail.pop3.commands;
 
 import com.icegreen.greenmail.pop3.MaildropLockedException;
 import com.icegreen.greenmail.pop3.Pop3Connection;
+import com.icegreen.greenmail.pop3.Pop3Handler;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.user.GreenMailUser;
@@ -42,7 +43,7 @@ public class AuthCommand
     public static final String LOGIN_PASSWORD_CHALLENGE = CONTINUATION + "UGFzc3dvcmQ6"; // "Password:"
     public static final String OAUTHBEARER_ERROR_CHALLENGE = CONTINUATION
         + Base64.getEncoder().encodeToString("{\"status\":\"invalid_token\"}".getBytes(StandardCharsets.UTF_8));
-    static final int MAX_CONTINUATION_LINE_LENGTH = 12288;
+    static final int MAX_CONTINUATION_LINE_LENGTH = Pop3Handler.MAX_COMMAND_LINE_LENGTH;
 
     @Override
     public boolean isValidForState(Pop3State state) {
@@ -115,8 +116,9 @@ public class AuthCommand
         } catch (IllegalArgumentException ex) { // Invalid Base64 or malformed SASL PLAIN
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded SASL PLAIN message", ex);
+            } else {
+                log.warn("Invalid SASL PLAIN authentication response. Enable debug logging for details.");
             }
-            log.warn("Invalid SASL PLAIN authentication response. Enable debug logging for details.");
             conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
             return;
         }
@@ -142,8 +144,9 @@ public class AuthCommand
         } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded username for AUTH LOGIN", ex);
+            } else {
+                log.warn("Invalid base64 in AUTH LOGIN username. Enable debug logging for details.");
             }
-            log.warn("Invalid base64 in AUTH LOGIN username. Enable debug logging for details.");
             conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
             return;
         }
@@ -160,8 +163,9 @@ public class AuthCommand
         } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded password for AUTH LOGIN", ex);
+            } else {
+                log.warn("Invalid base64 in AUTH LOGIN password. Enable debug logging for details.");
             }
-            log.warn("Invalid base64 in AUTH LOGIN password. Enable debug logging for details.");
             conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
             return;
         }
@@ -190,8 +194,9 @@ public class AuthCommand
         } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded XOAUTH2 message", ex);
+            } else {
+                log.warn("Invalid base64 in XOAUTH2 authentication response. Enable debug logging for details.");
             }
-            log.warn("Invalid base64 in XOAUTH2 authentication response. Enable debug logging for details.");
             conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
             return;
         }
@@ -202,8 +207,9 @@ public class AuthCommand
         } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Invalid XOAUTH2 message payload", ex);
+            } else {
+                log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
             }
-            log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
             conn.println("-ERR Authentication failed, expected XOAUTH2 format : " + ex.getMessage());
             return;
         }
@@ -230,8 +236,9 @@ public class AuthCommand
         } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded OAUTHBEARER message", ex);
+            } else {
+                log.warn("Invalid base64 in OAUTHBEARER authentication response. Enable debug logging for details.");
             }
-            log.warn("Invalid base64 in OAUTHBEARER authentication response. Enable debug logging for details.");
             conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
             return;
         }
@@ -242,8 +249,9 @@ public class AuthCommand
         } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Invalid OAUTHBEARER message payload", ex);
+            } else {
+                log.warn("Invalid OAUTHBEARER authentication response. Enable debug logging for details.");
             }
-            log.warn("Invalid OAUTHBEARER authentication response. Enable debug logging for details.");
             failOAuthBearer(conn, "-ERR Authentication failed, expected OAUTHBEARER format : " + ex.getMessage());
             return;
         }
@@ -303,8 +311,9 @@ public class AuthCommand
         } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded OAUTHBEARER error acknowledgement", ex);
+            } else {
+                log.warn("Invalid base64 in OAUTHBEARER error acknowledgement. Enable debug logging for details.");
             }
-            log.warn("Invalid base64 in OAUTHBEARER error acknowledgement. Enable debug logging for details.");
             conn.println("-ERR Authentication failed, expected base64 encoding : " + ex.getMessage());
             return;
         }

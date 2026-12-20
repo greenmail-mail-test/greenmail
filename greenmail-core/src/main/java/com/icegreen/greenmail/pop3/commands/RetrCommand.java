@@ -48,7 +48,8 @@ public class RetrCommand
             // by CRLF, and any line beginning with '.' must be byte-stuffed with an extra '.'.
             email = normalizeAndByteStuff(getRawMessage(msg.getMimeMessage()));
         } catch (Exception e) {
-            conn.println("-ERR " + e);
+            log.warn("RETR command failed", e);
+            conn.println("-ERR " + errorMessage(e));
             return;
         }
 

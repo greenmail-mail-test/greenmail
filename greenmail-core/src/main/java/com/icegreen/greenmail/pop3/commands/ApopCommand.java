@@ -22,25 +22,5 @@ public class ApopCommand
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
         conn.println("-ERR APOP not supported");
-
-        /*
-                try
-                {
-                    String[] arguments = cmd.split(" ");
-                    String username = arguments[1];
-                    state.setUser(state.getUser(username));
-                    conn.send("+OK");
-                }
-                catch (MailboxException me)
-                {
-                    getLogger().warn("APOP exception", me);
-                    conn.send("-ERR " + me);
-                }
-                catch (UserException nsue)
-                {
-                    getLogger().warn("APOP exception", nsue);
-                    conn.send("-ERR " + nsue);
-                }
-        */
     }
 }
