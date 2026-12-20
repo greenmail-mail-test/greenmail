@@ -76,21 +76,20 @@ public class Pop3State {
             user.authenticate(pass);
         }
         MailFolder userInbox = imapHostManager.getInbox(user);
-        if (userInbox != null) {
-            if (!LOCKED_MAILDROPS.add(userInbox)) {
-                throw new MaildropLockedException("Maildrop already locked");
+        if (userInbox == null) {
+            throw new FolderException("No inbox found for user '" + user.getLogin() + "'");
+        }
+        if (!LOCKED_MAILDROPS.add(userInbox)) {
+            throw new MaildropLockedException("Maildrop already locked");
+        }
+        try {
+            synchronized (this) {
+                lockedInbox = userInbox;
             }
-            try {
-                synchronized (this) {
-                    lockedInbox = userInbox;
-                }
-                sessionMessages = Collections.unmodifiableList(userInbox.getMessages());
-            } catch (RuntimeException e) {
-                releaseLock();
-                throw e;
-            }
-        } else {
-            sessionMessages = Collections.emptyList();
+            sessionMessages = Collections.unmodifiableList(userInbox.getMessages());
+        } catch (RuntimeException e) {
+            releaseLock();
+            throw e;
         }
         inbox = userInbox;
     }

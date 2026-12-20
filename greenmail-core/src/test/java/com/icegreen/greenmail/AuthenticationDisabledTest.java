@@ -79,9 +79,13 @@ public class AuthenticationDisabledTest {
         Pop3State status = new Pop3State(userManager);
         userManager.setAuthRequired(false);
 
-        UserImpl user = new UserImpl("email@example.com", "user", "pwd", null);
-        status.setUser(user);
+        status.setUser(userManager.createUser("email@example.com", "user", "pwd"));
         status.authenticate("pass");
+        try {
+            assertThat(status.isAuthenticated()).isTrue();
+        } finally {
+            status.releaseLock();
+        }
     }
 
     @Test(expected = UserException.class)
