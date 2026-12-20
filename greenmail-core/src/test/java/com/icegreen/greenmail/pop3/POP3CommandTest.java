@@ -1062,6 +1062,44 @@ public class POP3CommandTest {
     }
 
     @Test
+    public void authContinuationSocketTimeoutSendsPop3ErrAndClosesConnection() throws Exception {
+        greenMail.getPop3().setClientSocketTimeout(150);
+        try {
+            // 1) Timeout waiting for AUTH PLAIN continuation line sends -ERR and closes cleanly.
+            try (Socket socket = new Socket(hostAddress, port);
+                 PrintStream printStream = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+                 BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1))) {
+                assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+                printStream.print("AUTH PLAIN" + CRLF);
+                printStream.flush();
+                assertThat(reader.readLine()).isEqualTo(AuthCommand.CONTINUATION);
+
+                String timeoutResponse = reader.readLine();
+                assertThat(timeoutResponse).startsWith("-ERR ").contains("SO_TIMEOUT: 150ms");
+                assertThat(reader.readLine()).isNull();
+            }
+
+            // 2) Timeout waiting for AUTH LOGIN password continuation sends -ERR and closes cleanly.
+            try (Socket socket = new Socket(hostAddress, port);
+                 PrintStream printStream = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+                 BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1))) {
+                assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+                printStream.print("AUTH LOGIN " + base64("user") + CRLF);
+                printStream.flush();
+                assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
+
+                String timeoutResponse = reader.readLine();
+                assertThat(timeoutResponse).startsWith("-ERR ").contains("SO_TIMEOUT: 150ms");
+                assertThat(reader.readLine()).isNull();
+            }
+        } finally {
+            greenMail.getPop3().setClientSocketTimeout(5000);
+        }
+    }
+
+    @Test
     public void emptyAndWhitespaceLinesReturnErrWithoutClosingConnection() throws Exception {
         String to = "test@localhost";
         greenMail.setUser(to, "pwd");

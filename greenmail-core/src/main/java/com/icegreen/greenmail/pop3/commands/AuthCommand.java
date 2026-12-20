@@ -73,7 +73,7 @@ public class AuthCommand
     }
 
     @Override
-    public void execute(Pop3Connection conn, Pop3State state, String cmd) {
+    public void execute(Pop3Connection conn, Pop3State state, String cmd) throws IOException {
         if (state.isAuthenticated()) {
             conn.println("-ERR Already authenticated");
             return;
@@ -101,7 +101,7 @@ public class AuthCommand
         }
     }
 
-    private void authPlain(Pop3Connection conn, Pop3State state, String[] args) {
+    private void authPlain(Pop3Connection conn, Pop3State state, String[] args) throws IOException {
         // https://www.rfc-editor.org/rfc/rfc4616
         String initialResponse = readInitialResponse(conn, args, "PLAIN");
         if (null == initialResponse) {
@@ -129,7 +129,7 @@ public class AuthCommand
         authenticateUser(conn, state, saslMessage.getAuthcid(), saslMessage.getPasswd(), saslMessage.getAuthzid());
     }
 
-    private void authLogin(Pop3Connection conn, Pop3State state, String[] args) {
+    private void authLogin(Pop3Connection conn, Pop3State state, String[] args) throws IOException {
         // RFC 5034 §4: AUTH LOGIN supports an optional initial-response carrying the base64 username.
         String usernameB64 = readInitialResponse(conn, args, "LOGIN", "VXNlcm5hbWU6"); // "Username:"
         if (null == usernameB64) {
@@ -174,7 +174,7 @@ public class AuthCommand
         authenticateUser(conn, state, username, password, null);
     }
 
-    private void authXoauth2(Pop3Connection conn, Pop3State state, String[] args) {
+    private void authXoauth2(Pop3Connection conn, Pop3State state, String[] args) throws IOException {
         // args: [AUTH, XOAUTH2, <xoauth2-auth-string>]
         String initialResponse = readInitialResponse(conn, args, "XOAUTH2");
         if (null == initialResponse) {
@@ -216,7 +216,7 @@ public class AuthCommand
         authenticateUser(conn, state, xoauth2Message.getUsername(), xoauth2Message.getAccessToken(), null);
     }
 
-    private void authOAuthBearer(Pop3Connection conn, Pop3State state, String[] args) {
+    private void authOAuthBearer(Pop3Connection conn, Pop3State state, String[] args) throws IOException {
         // https://www.rfc-editor.org/rfc/rfc7628
         String initialResponse = readInitialResponse(conn, args, "OAUTHBEARER");
         if (null == initialResponse) {
@@ -256,7 +256,8 @@ public class AuthCommand
         authenticateOAuthBearerUser(conn, state, oauthBearerMessage.getUsername(), oauthBearerMessage.getAccessToken());
     }
 
-    private void authenticateOAuthBearerUser(Pop3Connection conn, Pop3State state, String username, String accessToken) {
+    private void authenticateOAuthBearerUser(Pop3Connection conn, Pop3State state, String username, String accessToken)
+            throws IOException {
         GreenMailUser user;
         try {
             user = state.isAuthRequired()
@@ -291,7 +292,7 @@ public class AuthCommand
      * base64-encoded JSON error challenge, awaiting the client's dummy {@code %x01} ({@code AQ==})
      * completion response (or {@code "*"} to cancel), and replying with {@code -ERR}.
      */
-    private void failOAuthBearer(Pop3Connection conn, String errorMessage) {
+    private void failOAuthBearer(Pop3Connection conn, String errorMessage) throws IOException {
         conn.println(OAUTHBEARER_ERROR_CHALLENGE);
         String clientAck = readContinuationResponse(conn);
         if (clientAck == null) {
@@ -320,11 +321,12 @@ public class AuthCommand
      *
      * @return the base64 response string, or {@code null} if the exchange already terminated
      */
-    private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism) {
+    private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism) throws IOException {
         return readInitialResponse(conn, args, mechanism, "");
     }
 
-    private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism, String challenge) {
+    private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism, String challenge)
+            throws IOException {
         if (args.length == 2) {
             conn.println(CONTINUATION + challenge);
             return readContinuationResponse(conn);
@@ -336,14 +338,8 @@ public class AuthCommand
         }
     }
 
-    private String readContinuationResponse(Pop3Connection conn) {
-        final String line;
-        try {
-            line = conn.readLine(MAX_CONTINUATION_LINE_LENGTH);
-        } catch (IOException e) {
-            conn.quit();
-            return null;
-        }
+    private String readContinuationResponse(Pop3Connection conn) throws IOException {
+        final String line = conn.readLine(MAX_CONTINUATION_LINE_LENGTH);
         if (line == null) {
             conn.quit();
             return null;
