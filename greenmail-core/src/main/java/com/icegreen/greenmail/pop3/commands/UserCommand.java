@@ -25,7 +25,7 @@ public class UserCommand
         state.setUser(null);
         try {
             String[] args = cmd.split(" ", -1);
-            if (args.length != 2 || args[1].isEmpty()) {
+            if (args.length != 2 || !isValidUsername(args[1])) {
                 conn.printlnErr("Required syntax: USER <username>");
                 return;
             }
@@ -38,5 +38,22 @@ public class UserCommand
             log.debug("USER command failed", nsue);
             conn.printlnErr(errorMessage(nsue));
         }
+    }
+
+    /**
+     * Validates that a POP3 {@code USER} argument is non-empty and consists solely of printable
+     * non-whitespace US-ASCII characters ({@code 0x21}–{@code 0x7E}) per RFC 1939 §3.
+     */
+    private static boolean isValidUsername(String username) {
+        if (username.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < username.length(); i++) {
+            char c = username.charAt(i);
+            if (c < 0x21 || c > 0x7E) {
+                return false;
+            }
+        }
+        return true;
     }
 }
