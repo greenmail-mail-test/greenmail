@@ -29,13 +29,13 @@ public class RetrCommand
         try {
             String[] cmdLine = cmd.split(" ", -1);
             if (cmdLine.length != 2) {
-                conn.println("-ERR Required syntax: RETR <msg>");
+                conn.printlnErr("Required syntax: RETR <msg>");
                 return;
             }
 
             int msgNum = parseMessageNumber(cmdLine[1]);
             if (msgNum < 1) {
-                conn.println("-ERR invalid message number");
+                conn.printlnErr("invalid message number");
                 return;
             }
 
@@ -49,7 +49,7 @@ public class RetrCommand
             email = normalizeAndByteStuff(getRawMessage(msg.getMimeMessage()));
         } catch (Exception e) {
             log.warn("RETR command failed", e);
-            conn.println("-ERR " + errorMessage(e));
+            conn.printlnErr(errorMessage(e));
             return;
         }
 

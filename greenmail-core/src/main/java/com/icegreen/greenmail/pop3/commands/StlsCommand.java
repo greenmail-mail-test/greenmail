@@ -26,11 +26,11 @@ public class StlsCommand extends Pop3Command {
             return;
         }
         if (conn.isSecure()) {
-            conn.println("-ERR TLS already active");
+            conn.printlnErr("TLS already active");
             return;
         }
         if (!conn.isStartTlsEnabled()) {
-            conn.println("-ERR STLS not available");
+            conn.printlnErr("STLS not available");
             return;
         }
         conn.println("+OK");

@@ -31,19 +31,19 @@ public class TopCommand
         try {
             String[] cmdLine = cmd.split(" ", -1);
             if (cmdLine.length != 3) {
-                conn.println("-ERR Required syntax: TOP <msg> <lines>");
+                conn.printlnErr("Required syntax: TOP <msg> <lines>");
                 return;
             }
 
             int msgNum = parseMessageNumber(cmdLine[1]);
             if (msgNum < 1) {
-                conn.println("-ERR invalid message number");
+                conn.printlnErr("invalid message number");
                 return;
             }
 
             int numLines = parseLineCount(cmdLine[2]);
             if (numLines < 0) {
-                conn.println("-ERR invalid line count");
+                conn.printlnErr("invalid line count");
                 return;
             }
 
@@ -60,7 +60,7 @@ public class TopCommand
             }
         } catch (Exception e) {
             log.warn("TOP command failed", e);
-            conn.println("-ERR " + errorMessage(e));
+            conn.printlnErr(errorMessage(e));
             return;
         }
 

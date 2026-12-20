@@ -124,6 +124,48 @@ public class Pop3MultiLineErrorResponseTest {
         assertThat(wire).doesNotContain("+OK");
     }
 
+    @Test
+    public void errResponseSanitizesExceptionLineBreaksControlCharsAndCapsLengthAt512Octets() throws Exception {
+        String longMaliciousMessage = "failure\r\n+OK forged\u0000\t\u007F\u0085" + "X".repeat(1000);
+        MimeMessage valid = GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n");
+        StoredMessage failingMsg = new TestStoredMessage(valid, new Date(), 1L) {
+            @Override
+            public MailMessageAttributes getAttributes() {
+                throw new IllegalStateException(longMaliciousMessage);
+            }
+        };
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        new ListCommand().execute(connectionWritingTo(out), stateWith(Collections.singletonList(failingMsg)), "LIST");
+
+        byte[] wireBytes = out.toByteArray();
+        assertThat(wireBytes.length).isEqualTo(512);
+        String wire = out.toString(StandardCharsets.ISO_8859_1);
+        assertThat(wire).endsWith("\r\n");
+        String line = wire.substring(0, wire.length() - 2);
+        assertThat(line).startsWith("-ERR failure+OK forgedXXXX");
+        assertThat(line).doesNotContain("\r", "\n", "\u0000", "\t");
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            assertThat(c).isBetween((char) 0x20, (char) 0x7E);
+        }
+    }
+
+    @Test
+    public void formatErrResponseHandlesEmptyControlOnlyAndBoundaryInputs() {
+        assertThat(Pop3Connection.formatErrResponse(null)).isEqualTo("-ERR");
+        assertThat(Pop3Connection.formatErrResponse("")).isEqualTo("-ERR");
+        assertThat(Pop3Connection.formatErrResponse("\r\n\u0000\t\u001B\u007F\u0085\u00E9")).isEqualTo("-ERR");
+
+        String exactMax = "A".repeat(Pop3Connection.MAX_STATUS_LINE_LENGTH - 5);
+        assertThat(Pop3Connection.formatErrResponse(exactMax)).isEqualTo("-ERR " + exactMax);
+        assertThat(Pop3Connection.formatErrResponse(exactMax).length())
+            .isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+
+        String strippedThenExact = "\r\n\u0000\t" + exactMax + "EXTRA";
+        assertThat(Pop3Connection.formatErrResponse(strippedThenExact)).isEqualTo("-ERR " + exactMax);
+    }
+
     private static StoredMessage failingSerializationMessage(long uid) {
         MimeMessage valid = GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n");
         return new TestStoredMessage(valid, new Date(), uid) {

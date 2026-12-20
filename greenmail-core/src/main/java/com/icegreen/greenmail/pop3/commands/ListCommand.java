@@ -29,7 +29,7 @@ public class ListCommand
             if (cmdLine.length == 2) {
                 int msgNum = parseMessageNumber(cmdLine[1]);
                 if (msgNum < 1) {
-                    conn.println("-ERR invalid message number");
+                    conn.printlnErr("invalid message number");
                     return;
                 }
 
@@ -54,11 +54,11 @@ public class ListCommand
                 }
                 conn.println(".");
             } else {
-                conn.println("-ERR Required syntax: LIST [msg]");
+                conn.printlnErr("Required syntax: LIST [msg]");
             }
         } catch (Exception me) {
             log.warn("LIST command failed", me);
-            conn.println("-ERR " + errorMessage(me));
+            conn.printlnErr(errorMessage(me));
         }
     }
 }

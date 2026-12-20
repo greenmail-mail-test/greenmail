@@ -56,7 +56,7 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
                 state.releaseLock();
             }
             if (conn != null) {
-                conn.println("-ERR Connection timed out, closing connection " +
+                conn.printlnErr("Connection timed out, closing connection " +
                     "(socket timeout, SO_TIMEOUT: " + getSoTimeout() + "ms)");
                 conn.quit();
             }
@@ -99,7 +99,7 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
 
         if (currentLine.length() > MAX_COMMAND_LINE_LENGTH) {
             clearPendingUser();
-            conn.println("-ERR Command line too long");
+            conn.printlnErr("Command line too long");
             return;
         }
 
@@ -111,19 +111,19 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
             clearPendingUser();
         }
         if (commandName.trim().isEmpty()) {
-            conn.println("-ERR Invalid command");
+            conn.printlnErr("Invalid command");
             return;
         }
 
         Pop3Command command = registry.getCommand(commandName);
 
         if (command == null) {
-            conn.println("-ERR Command '" + commandName + "' not recognized");
+            conn.printlnErr("Command '" + commandName + "' not recognized");
             return;
         }
 
         if (!command.isValidForState(state)) {
-            conn.println("-ERR Command '" + commandName + "' not valid for this state");
+            conn.printlnErr("Command '" + commandName + "' not valid for this state");
             return;
         }
 

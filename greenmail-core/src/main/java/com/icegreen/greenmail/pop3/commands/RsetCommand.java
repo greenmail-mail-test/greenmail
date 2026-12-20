@@ -49,7 +49,7 @@ public class RsetCommand extends Pop3Command {
             conn.println("+OK maildrop has " + count + " messages undeleted.");
         } catch (Exception e) {
             log.warn("RSET command failed", e);
-            conn.println("-ERR " + errorMessage(e));
+            conn.printlnErr(errorMessage(e));
         }
     }
 }

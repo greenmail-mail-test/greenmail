@@ -25,31 +25,31 @@ public class DeleCommand
         try {
             String[] cmdLine = cmd.split(" ", -1);
             if (cmdLine.length != 2) {
-                conn.println("-ERR Required syntax: DELE <msg>");
+                conn.printlnErr("Required syntax: DELE <msg>");
                 return;
             }
 
             int msgNum = parseMessageNumber(cmdLine[1]);
             if (msgNum < 1) {
-                conn.println("-ERR invalid message number");
+                conn.printlnErr("invalid message number");
                 return;
             }
 
             StoredMessage msg = getMessage(state, msgNum);
             if (msg == null) {
-                conn.println("-ERR no such message");
+                conn.printlnErr("no such message");
                 return;
             }
 
             if (!state.markDeleted(msg)) {
-                conn.println("-ERR message already deleted");
+                conn.printlnErr("message already deleted");
                 return;
             }
 
             conn.println("+OK message scheduled for deletion");
         } catch (Exception e) {
             log.warn("DELE command failed", e);
-            conn.println("-ERR " + errorMessage(e));
+            conn.printlnErr(errorMessage(e));
         }
     }
 }
