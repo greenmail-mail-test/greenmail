@@ -4,14 +4,16 @@
  */
 package com.icegreen.greenmail.util;
 
-import javax.net.ssl.X509TrustManager;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.X509ExtendedTrustManager;
+import java.net.Socket;
 import java.security.cert.X509Certificate;
 
 
 /**
  * DummyTrustManager - NOT SECURE
  */
-public class DummyTrustManager implements X509TrustManager {
+public class DummyTrustManager extends X509ExtendedTrustManager {
 
     @Override
     public void checkClientTrusted(X509Certificate[] cert, String authType) {
@@ -20,6 +22,26 @@ public class DummyTrustManager implements X509TrustManager {
 
     @Override
     public void checkServerTrusted(X509Certificate[] cert, String authType) {
+        // everything is trusted
+    }
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] cert, String authType, Socket socket) {
+        // everything is trusted
+    }
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] cert, String authType, Socket socket) {
+        // everything is trusted
+    }
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] cert, String authType, SSLEngine engine) {
+        // everything is trusted
+    }
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] cert, String authType, SSLEngine engine) {
         // everything is trusted
     }
 
