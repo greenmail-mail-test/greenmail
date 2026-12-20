@@ -2016,8 +2016,8 @@ public class POP3CommandTest {
             assertThat(resp.length()).isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
             assertThat(resp).startsWith("-ERR Required syntax: AUTH mechanism <MECHXXXX");
 
-            // 4) Oversized unknown USER argument with control characters
-            out.print("USER " + longUserWithControls + CRLF);
+            // 4) Oversized unknown printable-ASCII USER argument
+            out.print("USER user" + "u".repeat(1000) + CRLF);
             out.flush();
             resp = readCrlfLine(in);
             assertValidErrLine(resp);
@@ -2063,6 +2063,94 @@ public class POP3CommandTest {
             assertThat(resp).startsWith("-ERR Authentication failed: User <useruuuu");
 
             // Session remains cleanly synchronized
+            out.print("QUIT" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).startsWith("+OK");
+        }
+    }
+
+    @Test
+    public void userRejectsWhitespaceControlAndNonAsciiUsernames() throws Exception {
+        String[] invalidUsernames = {
+            "",
+            " ",
+            "\t",
+            "\t\t",
+            "\u000B",
+            "\u000C",
+            "\u0000",
+            "\u0007",
+            "\u001F",
+            "\u007F",
+            "\talice",
+            "alice\t",
+            "ali\u0000ce",
+            "alice\u007F",
+            "\u0080",
+            "\u00A0",
+            "user\u00FC"
+        };
+
+        // When authRequired == false, invalid USER arguments must be rejected and must never auto-create users.
+        greenMail.getUserManager().setAuthRequired(false);
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream out = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+             InputStream in = socket.getInputStream()) {
+            assertThat(readCrlfLine(in)).startsWith("+OK POP3 GreenMail Server v");
+
+            for (String invalid : invalidUsernames) {
+                out.print("USER " + invalid + CRLF);
+                out.flush();
+                assertThat(readCrlfLine(in))
+                    .as("USER with invalid username (len=%d)", invalid.length())
+                    .isEqualTo("-ERR Required syntax: USER <username>");
+            }
+
+            assertThat(greenMail.getUserManager().listUser()).isEmpty();
+
+            // Boundary printable non-whitespace US-ASCII (0x21 '!' and 0x7E '~') is accepted.
+            String validBoundaryUser = "!valid~@localhost";
+            out.print("USER " + validBoundaryUser + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+
+            out.print("PASS anypass" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+
+            out.print("QUIT" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).startsWith("+OK");
+        }
+        assertThat(greenMail.getUserManager().getUser("!valid~@localhost")).isNotNull();
+
+        // When authRequired == true, invalid USER arguments must also be rejected and clear pending USER.
+        greenMail.getUserManager().setAuthRequired(true);
+        greenMail.setUser("alice@localhost", "alice", "secret");
+        try (Socket socket = new Socket(hostAddress, port);
+             PrintStream out = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
+             InputStream in = socket.getInputStream()) {
+            assertThat(readCrlfLine(in)).startsWith("+OK POP3 GreenMail Server v");
+
+            for (String invalid : invalidUsernames) {
+                out.print("USER " + invalid + CRLF);
+                out.flush();
+                assertThat(readCrlfLine(in))
+                    .as("USER with invalid username (authRequired=true, len=%d)", invalid.length())
+                    .isEqualTo("-ERR Required syntax: USER <username>");
+            }
+
+            // Invalid USER after a valid USER clears the pending user so PASS is rejected.
+            out.print("USER alice" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("+OK");
+            out.print("USER \t" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("-ERR Required syntax: USER <username>");
+            out.print("PASS secret" + CRLF);
+            out.flush();
+            assertThat(readCrlfLine(in)).isEqualTo("-ERR USER required");
+
             out.print("QUIT" + CRLF);
             out.flush();
             assertThat(readCrlfLine(in)).startsWith("+OK");
