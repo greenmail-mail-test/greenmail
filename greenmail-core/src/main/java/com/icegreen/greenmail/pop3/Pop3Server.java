@@ -17,6 +17,7 @@ import jakarta.mail.NoSuchProviderException;
 import java.net.Socket;
 
 public class Pop3Server extends AbstractServer {
+    private static final Pop3CommandRegistry COMMAND_REGISTRY = new Pop3CommandRegistry();
 
     public Pop3Server(ServerSetup setup, Managers managers) {
         super(setup, managers);
@@ -24,7 +25,7 @@ public class Pop3Server extends AbstractServer {
 
     @Override
     protected ProtocolHandler createProtocolHandler(final Socket clientSocket) {
-        return new Pop3Handler(new Pop3CommandRegistry(), managers.getUserManager(), clientSocket, setup);
+        return new Pop3Handler(COMMAND_REGISTRY, managers.getUserManager(), clientSocket, setup);
     }
 
     @Override

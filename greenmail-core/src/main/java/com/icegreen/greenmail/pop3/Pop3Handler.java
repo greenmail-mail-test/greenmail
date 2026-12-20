@@ -28,11 +28,10 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
      */
     public static final int MAX_COMMAND_LINE_LENGTH = 12288;
 
-    final Pop3CommandRegistry registry;
-    Pop3Connection conn;
-    final UserManager manager;
-    Pop3State state;
-    String currentLine;
+    private final Pop3CommandRegistry registry;
+    private Pop3Connection conn;
+    private final UserManager manager;
+    private Pop3State state;
 
     public Pop3Handler(Pop3CommandRegistry registry,
                        UserManager manager, Socket socket, ServerSetup setup) {
@@ -52,8 +51,6 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
             while (!isQuitting()) {
                 handleCommand();
             }
-
-            conn.close();
         } catch (SocketTimeoutException ste) {
             if (state != null) {
                 state.releaseLock();
@@ -70,6 +67,10 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
         } catch (SocketException e) {
             if (!isQuitting()) {
                 log.debug("Client disconnected abruptly from POP3 connection", e);
+            }
+        } catch (IOException e) {
+            if (!isQuitting()) {
+                log.debug("I/O error on POP3 connection", e);
             }
         } catch (Exception e) {
             if (!isQuitting()) {
@@ -88,7 +89,7 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
     }
 
     void handleCommand() throws IOException {
-        currentLine = conn.readLine(MAX_COMMAND_LINE_LENGTH);
+        String currentLine = conn.readLine(MAX_COMMAND_LINE_LENGTH);
 
         if (currentLine == null) {
             state.releaseLock();
@@ -97,9 +98,7 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
         }
 
         if (currentLine.length() > MAX_COMMAND_LINE_LENGTH) {
-            if (!state.isAuthenticated()) {
-                state.setUser(null);
-            }
+            clearPendingUser();
             conn.println("-ERR Command line too long");
             return;
         }
@@ -107,10 +106,11 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
         int spaceIndex = currentLine.indexOf(' ');
         String commandName = (spaceIndex >= 0 ? currentLine.substring(0, spaceIndex) : currentLine)
             .toUpperCase(Locale.ROOT);
+        // RFC 1939 §7: PASS may only be given immediately after a successful USER command.
+        if (!"PASS".equals(commandName)) {
+            clearPendingUser();
+        }
         if (commandName.trim().isEmpty()) {
-            if (!state.isAuthenticated()) {
-                state.setUser(null);
-            }
             conn.println("-ERR Invalid command");
             return;
         }
@@ -118,26 +118,21 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
         Pop3Command command = registry.getCommand(commandName);
 
         if (command == null) {
-            if (!state.isAuthenticated()) {
-                state.setUser(null);
-            }
             conn.println("-ERR Command '" + commandName + "' not recognized");
             return;
         }
 
         if (!command.isValidForState(state)) {
-            if (!state.isAuthenticated()) {
-                state.setUser(null);
-            }
             conn.println("-ERR Command '" + commandName + "' not valid for this state");
             return;
         }
 
-        // RFC 1939 §7: PASS may only be given immediately after a successful USER command.
-        if (!state.isAuthenticated() && !"PASS".equals(commandName)) {
+        command.execute(conn, state, currentLine);
+    }
+
+    private void clearPendingUser() {
+        if (!state.isAuthenticated()) {
             state.setUser(null);
         }
-
-        command.execute(conn, state, currentLine);
     }
 }

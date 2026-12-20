@@ -32,14 +32,11 @@ public class UserCommand
 
             String username = args[1];
             GreenMailUser user = state.findOrCreateUser(username);
-            if (null == user) {
-                conn.println("-ERR User '" + username + "' not found");
-                return;
-            }
             state.setUser(user);
             conn.println("+OK");
         } catch (UserException nsue) {
-            conn.println("-ERR " + nsue);
+            log.debug("USER command failed", nsue);
+            conn.println("-ERR " + errorMessage(nsue));
         }
     }
 }

@@ -57,7 +57,8 @@ public class ListCommand
                 conn.println("-ERR Required syntax: LIST [msg]");
             }
         } catch (Exception me) {
-            conn.println("-ERR " + me);
+            log.warn("LIST command failed", me);
+            conn.println("-ERR " + errorMessage(me));
         }
     }
 }

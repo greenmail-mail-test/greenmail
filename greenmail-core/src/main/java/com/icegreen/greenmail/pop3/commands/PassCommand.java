@@ -47,7 +47,8 @@ public class PassCommand
             conn.println("-ERR [IN-USE] " + e.getMessage());
         } catch (Exception e) {
             state.setUser(null);
-            conn.println("-ERR Authentication failed: " + e);
+            log.debug("PASS authentication failed for user <{}>", user.getLogin(), e);
+            conn.println("-ERR Authentication failed: " + errorMessage(e));
         }
     }
 }

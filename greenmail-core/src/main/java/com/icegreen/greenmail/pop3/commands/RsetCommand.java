@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2014 Wael Chatila / Icegreen Technologies. All Rights Reserved.
+ * This software is released under the Apache license 2.0
+ */
 package com.icegreen.greenmail.pop3.commands;
 
 import com.icegreen.greenmail.pop3.Pop3Connection;
@@ -44,7 +48,8 @@ public class RsetCommand extends Pop3Command {
 
             conn.println("+OK maildrop has " + count + " messages undeleted.");
         } catch (Exception e) {
-            conn.println("-ERR " + e);
+            log.warn("RSET command failed", e);
+            conn.println("-ERR " + errorMessage(e));
         }
     }
 }

@@ -27,13 +27,13 @@ import java.util.Set;
 
 public class Pop3State {
     private static final Set<MailFolder> LOCKED_MAILDROPS =
-        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<MailFolder, Boolean>()));
+        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
-    UserManager manager;
-    GreenMailUser user;
-    MailFolder inbox;
+    private final UserManager manager;
+    private GreenMailUser user;
+    private MailFolder inbox;
     private MailFolder lockedInbox;
-    private ImapHostManager imapHostManager;
+    private final ImapHostManager imapHostManager;
     private List<StoredMessage> sessionMessages = Collections.emptyList();
     private final Set<Long> deletedMessageUids = new HashSet<>();
 
@@ -47,11 +47,11 @@ public class Pop3State {
     }
 
     public GreenMailUser getUser(String username) throws UserException {
-        GreenMailUser user = manager.getUser(username);
-        if (null == user) {
+        GreenMailUser foundUser = manager.getUser(username);
+        if (null == foundUser) {
             throw new NoSuchUserException("User <" + username + "> doesn't exist");
         }
-        return user;
+        return foundUser;
     }
 
     public void setUser(GreenMailUser user) {
@@ -68,8 +68,9 @@ public class Pop3State {
 
     public void authenticate(String pass)
             throws UserException, FolderException {
-        if (user == null)
+        if (user == null) {
             throw new UserException("No user selected");
+        }
 
         if (manager.isAuthRequired()) {
             user.authenticate(pass);
@@ -193,7 +194,7 @@ public class Pop3State {
         if (!manager.isAuthRequired()) {
             return manager.getOrCreateUser(username, username, username);
         }
-        throw new UserException("Unable to find or create user '" + username +"'");
+        throw new UserException("Unable to find or create user '" + username + "'");
     }
 
 }
