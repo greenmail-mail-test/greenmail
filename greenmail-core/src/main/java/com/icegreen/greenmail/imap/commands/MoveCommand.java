@@ -9,6 +9,7 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.store.StoredMessage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -68,13 +69,12 @@ class MoveCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         List<Long> uidsFilteredByIdSet = new ArrayList<>();
-        currentMailbox.getMessages().forEach(storedMessage -> {
+        final List<StoredMessage> messages = currentMailbox.getMessages();
+        messages.forEach(storedMessage -> {
             final long uid = storedMessage.getUid();
+            final boolean isLastMessage = uid == messages.get(messages.size() - 1).getUid();
             try {
-                if( useUids
-                    ? includes(idSet, uid)
-                    : includes(idSet, currentMailbox.getMsn(uid))
-                ) {
+                if (includes(idSet, useUids ? uid : currentMailbox.getMsn(uid), isLastMessage)) {
                     uidsFilteredByIdSet.add(uid);
                 }
             } catch (FolderException e) {

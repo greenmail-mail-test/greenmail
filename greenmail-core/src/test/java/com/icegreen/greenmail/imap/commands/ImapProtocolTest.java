@@ -4,6 +4,7 @@ import com.icegreen.greenmail.imap.ImapConstants;
 import com.icegreen.greenmail.imap.ImapHostManager;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.FolderException;
+import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
@@ -506,6 +507,55 @@ public class ImapProtocolTest {
         } finally {
             store.close();
         }
+    }
+
+    @Test
+    public void testStoreCopyAndMoveIncludeLastMessageForWildcard() throws Exception {
+        final ImapHostManager imapHostManager = greenMail.getManagers().getImapHostManager();
+        final MailFolder inbox = imapHostManager.getInbox(user);
+        final MailFolder trash = imapHostManager.createMailbox(user, "Trash");
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            for (String command : new String[]{"STORE *", "STORE 99:*", "UID STORE *", "UID STORE 9999:*"}) {
+                doOkCommand(folder, "STORE 1:10 -FLAGS (\\Flagged)");
+                doOkCommand(folder, command + " +FLAGS (\\Flagged)");
+                assertThat(inbox.getMessages()).as(command).filteredOn(m -> m.isSet(Flags.Flag.FLAGGED))
+                    .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 9");
+            }
+
+            for (String command : new String[]{"COPY *", "COPY 99:*", "UID COPY *", "UID COPY 9999:*"}) {
+                doOkCommand(folder, command + " Trash");
+                assertThat(trash.getMessages()).as(command)
+                    .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 9");
+                trash.deleteAllMessages();
+            }
+
+            // Each MOVE makes the message before it the last one
+            int expected = 9;
+            for (String command : new String[]{"MOVE *", "MOVE 99:*", "UID MOVE *", "UID MOVE 9999:*"}) {
+                doOkCommand(folder, command + " Trash");
+                assertThat(trash.getMessages()).as(command)
+                    .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search " + expected--);
+                trash.deleteAllMessages();
+            }
+            assertThat(inbox.getMessageCount()).isEqualTo(6);
+
+            // The last message is used only once if a number and the wildcard both match it
+            doOkCommand(folder, "COPY 5:6,* Trash");
+            assertThat(trash.getMessages())
+                .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 4", "Test search 5");
+        } finally {
+            store.close();
+        }
+    }
+
+    private static void doOkCommand(IMAPFolder folder, String command) throws MessagingException {
+        Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
+        assertThat(ret[ret.length - 1].isOK()).as(command).isTrue();
     }
 
     @Test

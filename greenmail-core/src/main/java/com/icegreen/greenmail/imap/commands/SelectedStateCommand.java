@@ -36,4 +36,12 @@ abstract class SelectedStateCommand extends CommandTemplate {
         }
         return false;
     }
+
+    /**
+     * Same as {@link #includes(IdRange[], long)}, but a wildcard always includes the last message,
+     * as per <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8">rfc3501#section-6.4.8</a>
+     */
+    protected boolean includes(IdRange[] idSet, long id, boolean isLastMessage) {
+        return includes(idSet, id) || (isLastMessage && includes(idSet, IdRange.VALUE_WILDCARD));
+    }
 }
