@@ -25,12 +25,12 @@ public class ImapCommandFactory {
         imapCommands.put(CapabilityCommand.NAME, CapabilityCommand.class);
         imapCommands.put(NoopCommand.NAME, NoopCommand.class);
         imapCommands.put(LogoutCommand.NAME, LogoutCommand.class);
-        imapCommands.put(StartTlsCommand.NAME, StartTlsCommand.class);
 
         // Commands valid in NON_AUTHENTICATED state.
-        // AUTHENTICATE and LOGIN
+        // AUTHENTICATE, LOGIN, and STARTTLS
         imapCommands.put(AuthenticateCommand.NAME, AuthenticateCommand.class);
         imapCommands.put(LoginCommand.NAME, LoginCommand.class);
+        imapCommands.put(StartTlsCommand.NAME, StartTlsCommand.class);
 
         // Commands valid in AUTHENTICATED or SELECTED state.
         // RFC 3501: SELECT, EXAMINE, CREATE, DELETE, RENAME, SUBSCRIBE, UNSUBSCRIBE, LIST, LSUB, STATUS, and APPEND

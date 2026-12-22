@@ -9,6 +9,7 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
+import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 
@@ -48,8 +49,9 @@ class CapabilityCommand extends CommandTemplate {
         if( session.getHost().getStore().isQuotaSupported()) {
             capabilities.append(SP).append("QUOTA");
         }
-        // StartTLS?
-        if (session.getHandler().isStartTlsAvailable()) {
+        // StartTLS? (RFC 3501 §6.2.1: only valid in NON_AUTHENTICATED state)
+        if (session.getState() == ImapSessionState.NON_AUTHENTICATED
+                && session.getHandler().isStartTlsAvailable()) {
             capabilities.append(SP).append(StartTlsCommand.NAME);
         }
 
