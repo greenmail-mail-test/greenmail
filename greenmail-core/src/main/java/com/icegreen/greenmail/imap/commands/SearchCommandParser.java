@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 import java.util.Deque;
 import java.util.LinkedList;
+import java.util.Locale;
 
 import static com.icegreen.greenmail.imap.commands.IdRange.SEQUENCE;
 
@@ -93,7 +94,7 @@ class SearchCommandParser extends CommandParser {
                     stack.push(SearchTermBuilder.create(SearchKey.SEQUENCE_SET).addParameter(token).build());
                 }
                 // Charset?
-                else if (CHARSET_TOKEN.equals(token)) {
+                else if (CHARSET_TOKEN.equalsIgnoreCase(token)) {
                     // If the server does not support the specified [CHARSET], it MUST
                     // return a tagged NO response (not a BAD).  This response SHOULD
                     // contain the BADCHARSET response code, which MAY list the
@@ -108,7 +109,7 @@ class SearchCommandParser extends CommandParser {
                     }
                 } else {
                     // Term?
-                    SearchKey key = SearchKey.valueOf(token);
+                    SearchKey key = SearchKey.valueOf(token.toUpperCase(Locale.ROOT));
                     // Operator?
                     if (key == SearchKey.NOT) {
                         stack.push(SearchOperator.NOT);

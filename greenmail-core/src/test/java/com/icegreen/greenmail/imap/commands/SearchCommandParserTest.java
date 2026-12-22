@@ -78,6 +78,23 @@ public class SearchCommandParserTest {
     }
 
     @Test
+    public void testSearchKeysIgnoreCaseButArgumentsKeepIt() throws ProtocolException {
+        Flags flags = new Flags();
+        flags.add("aBc");
+        SearchTerm expectedTerm = new AndTerm(new SearchTerm[]{
+            new NotTerm(new FlagTerm(flags, true)),
+            new OrTerm(
+                new HeaderTerm("X-Id", "Ab"),
+                new FlagTerm(new Flags(Flags.Flag.SEEN), true)
+            )
+        });
+
+        SearchTerm searchTerm = parse("not keyword aBc Or header X-Id Ab seen");
+
+        assertThat(searchTerm).isEqualTo(expectedTerm);
+    }
+
+    @Test
     public void testSimpleOr() throws ProtocolException {
         SearchTerm expectedTerm = new OrTerm(
             new FlagTerm(new Flags(Flags.Flag.DRAFT), true),

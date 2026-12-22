@@ -11,6 +11,7 @@ import jakarta.mail.*;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
+import org.assertj.core.api.SoftAssertions;
 import org.eclipse.angus.mail.iap.Argument;
 import org.eclipse.angus.mail.iap.ByteArray;
 import org.eclipse.angus.mail.iap.Response;
@@ -1062,6 +1063,35 @@ public class ImapProtocolTest {
             IMAPResponse response = (IMAPResponse) ret[0];
             assertThat(response.isBAD()).isFalse();
             assertThat(response.getRest()).isEqualTo("1 4 5 6 7 8 9 10" /* 2 and 3 set to answered */);
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testSearchAndSortKeysAreCaseInsensitive() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+            folder.setFlags(new int[]{2, 3}, new Flags(Flags.Flag.ANSWERED), true);
+
+            SoftAssertions softly = new SoftAssertions();
+            for (final String[] cmdAndExpected : new String[][]{
+                {"SEARCH ANSWERED", "2 3"},
+                {"SEARCH answered", "2 3"},
+                {"SEARCH Not Answered", "1 4 5 6 7 8 9 10"},
+                {"SEARCH or answered 5", "2 3 5"},
+                {"SEARCH subject \"search 4\"", "5"},
+                {"SEARCH charset utf-8 answered", "2 3"},
+                {"SORT (DATE) UTF-8 answered", "2 3"},
+                {"SORT (date) UTF-8 ANSWERED", "2 3"}
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmdAndExpected[0], null));
+                softly.assertThat(ret[ret.length - 1].isOK()).as("%s returned %s", cmdAndExpected[0], ret[ret.length - 1]).isTrue();
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+            }
+            softly.assertAll();
         } finally {
             store.close();
         }
