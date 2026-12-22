@@ -42,15 +42,15 @@ public class CapaCommand extends Pop3Command {
         if (!requireNoArguments(cmd, "CAPA", conn)) {
             return;
         }
-        conn.println("+OK");
-        conn.println("IMPLEMENTATION GreenMail Server v" + BuildInfo.INSTANCE.getProjectVersion());
-        conn.println("UIDL");
-        conn.println("TOP");
-        conn.println("USER");
-        conn.println("RESP-CODES");
-        conn.println("SASL " + AuthCommand.Pop3SaslAuthMechanism.list());
+        conn.printlnOk();
+        conn.printlnResponseLine("IMPLEMENTATION GreenMail Server v" + BuildInfo.INSTANCE.getProjectVersion());
+        conn.printlnResponseLine("UIDL");
+        conn.printlnResponseLine("TOP");
+        conn.printlnResponseLine("USER");
+        conn.printlnResponseLine("RESP-CODES");
+        conn.printlnResponseLine("SASL " + AuthCommand.Pop3SaslAuthMechanism.list());
         if (!state.isAuthenticated() && conn.isStartTlsAvailable()) {
-            conn.println("STLS");
+            conn.printlnResponseLine("STLS");
         }
         conn.println(".");
     }

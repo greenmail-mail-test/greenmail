@@ -38,7 +38,7 @@ public class ListCommand
                     return;
                 }
 
-                conn.println("+OK " + msgNum + " " + state.getMessageSize(msg));
+                conn.printlnOk(msgNum + " " + state.getMessageSize(msg));
             } else if (cmdLine.length == 1) {
                 List<StoredMessage> messages = state.getMessages();
                 List<String> lines = new ArrayList<>();
@@ -48,9 +48,9 @@ public class ListCommand
                         lines.add((i + 1) + " " + state.getMessageSize(msg));
                     }
                 }
-                conn.println("+OK");
+                conn.printlnOk();
                 for (String line : lines) {
-                    conn.println(line);
+                    conn.printlnResponseLine(line);
                 }
                 conn.println(".");
             } else {

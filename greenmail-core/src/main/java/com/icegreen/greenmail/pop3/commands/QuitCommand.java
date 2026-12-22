@@ -28,7 +28,7 @@ public class QuitCommand
             state.expungeDeleted();
             state.releaseLock();
 
-            conn.println("+OK bye see you soon");
+            conn.printlnOk("bye see you soon");
             conn.quit();
         } catch (Exception me) {
             state.releaseLock();

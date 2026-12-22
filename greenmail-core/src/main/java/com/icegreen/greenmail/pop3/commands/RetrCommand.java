@@ -53,7 +53,7 @@ public class RetrCommand
             return;
         }
 
-        conn.println("+OK");
+        conn.printlnOk();
         if (!email.isEmpty()) {
             conn.print(email);
         }

@@ -169,6 +169,70 @@ public class Pop3MultiLineErrorResponseTest {
     }
 
     @Test
+    public void formatOkResponseAndPrintlnOkSanitizeAndCapAt512Octets() throws Exception {
+        assertThat(Pop3Connection.formatOkResponse(null)).isEqualTo("+OK");
+        assertThat(Pop3Connection.formatOkResponse("")).isEqualTo("+OK");
+        assertThat(Pop3Connection.formatOkResponse("\r\n\u0000\t\u001B\u007F\u0085\u00E9")).isEqualTo("+OK");
+
+        String exactMax = "B".repeat(Pop3Connection.MAX_STATUS_LINE_LENGTH - 4);
+        assertThat(Pop3Connection.formatOkResponse(exactMax)).isEqualTo("+OK " + exactMax);
+        assertThat(Pop3Connection.formatOkResponse(exactMax).length())
+            .isEqualTo(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+
+        String strippedThenExact = "\r\n\u0000\t" + exactMax + "EXTRA";
+        assertThat(Pop3Connection.formatOkResponse(strippedThenExact)).isEqualTo("+OK " + exactMax);
+
+        ByteArrayOutputStream bareOut = new ByteArrayOutputStream();
+        connectionWritingTo(bareOut).printlnOk();
+        assertThat(bareOut.toString(StandardCharsets.ISO_8859_1)).isEqualTo("+OK\r\n");
+
+        ByteArrayOutputStream cappedOut = new ByteArrayOutputStream();
+        connectionWritingTo(cappedOut).printlnOk("ready\r\n-ERR forged\u0000\t" + "Z".repeat(1000));
+        byte[] wireBytes = cappedOut.toByteArray();
+        assertThat(wireBytes.length).isEqualTo(512);
+        String wire = cappedOut.toString(StandardCharsets.ISO_8859_1);
+        assertThat(wire).startsWith("+OK ready-ERR forgedZZZZ").endsWith("\r\n");
+        String line = wire.substring(0, wire.length() - 2);
+        assertThat(line).doesNotContain("\r", "\n", "\u0000", "\t");
+    }
+
+    @Test
+    public void formatResponseLineAndPrintlnResponseLineSanitizeCapAndPreserveSaslContinuationSpace() throws Exception {
+        assertThat(Pop3Connection.formatResponseLine(null)).isEqualTo("");
+        assertThat(Pop3Connection.formatResponseLine("")).isEqualTo("");
+        assertThat(Pop3Connection.formatResponseLine("\r\n\u0000\t\u001B\u007F\u0085\u00E9")).isEqualTo("");
+        // RFC 5034 §4: empty SASL continuation challenge requires "+ " with trailing space
+        assertThat(Pop3Connection.formatResponseLine("+ ")).isEqualTo("+ ");
+
+        String exactMax = "C".repeat(Pop3Connection.MAX_STATUS_LINE_LENGTH);
+        assertThat(Pop3Connection.formatResponseLine(exactMax)).isEqualTo(exactMax);
+        assertThat(Pop3Connection.formatResponseLine("\r\n\u0000\t" + exactMax + "EXTRA")).isEqualTo(exactMax);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        connectionWritingTo(out).printlnResponseLine("IMPLEMENTATION GreenMail\r\n\u0000\t" + "V".repeat(1000));
+        byte[] wireBytes = out.toByteArray();
+        assertThat(wireBytes.length).isEqualTo(512);
+        String wire = out.toString(StandardCharsets.ISO_8859_1);
+        assertThat(wire).startsWith("IMPLEMENTATION GreenMailVVVV").endsWith("\r\n");
+        String line = wire.substring(0, wire.length() - 2);
+        assertThat(line).doesNotContain("\r", "\n", "\u0000", "\t");
+    }
+
+    @Test
+    public void topPreservesLongMessageLinesAndFoldedTabHeaders() throws Exception {
+        String longBodyLine = "L".repeat(700);
+        String raw = "Subject: folded\r\n\theader-value\r\nFrom: f@localhost\r\n\r\n" + longBodyLine + "\r\n";
+        MimeMessage mime = GreenMailUtil.newMimeMessage(raw);
+        StoredMessage msg = new TestStoredMessage(mime, new Date(), 1L);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        new TopCommand().execute(connectionWritingTo(out), stateWith(Collections.singletonList(msg)), "TOP 1 1");
+
+        String wire = out.toString(StandardCharsets.ISO_8859_1);
+        assertThat(wire).isEqualTo("+OK\r\n" + raw + ".\r\n");
+    }
+
+    @Test
     public void pop3OctetSizeHandlesBoundaryLineEndingsAndCachesPerSession() throws Exception {
         // Boundary inputs written verbatim by a custom MimeMessage.writeTo(OutputStream)
         assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage(""))).isEqualTo(0L);

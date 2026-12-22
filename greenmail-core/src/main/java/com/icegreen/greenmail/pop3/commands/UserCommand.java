@@ -33,7 +33,7 @@ public class UserCommand
             String username = args[1];
             GreenMailUser user = state.findOrCreateUser(username);
             state.setUser(user);
-            conn.println("+OK");
+            conn.printlnOk();
         } catch (UserException nsue) {
             log.debug("USER command failed", nsue);
             conn.printlnErr(errorMessage(nsue));
