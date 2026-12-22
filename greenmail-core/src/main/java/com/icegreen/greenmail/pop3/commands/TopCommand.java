@@ -64,7 +64,7 @@ public class TopCommand
             return;
         }
 
-        conn.println("+OK");
+        conn.printlnOk();
         for (String line : responseLines) {
             writeLine(conn, line);
         }

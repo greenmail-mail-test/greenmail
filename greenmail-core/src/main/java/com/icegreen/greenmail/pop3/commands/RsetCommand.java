@@ -46,7 +46,7 @@ public class RsetCommand extends Pop3Command {
         try {
             int count = state.resetDeleted();
 
-            conn.println("+OK maildrop has " + count + " messages undeleted.");
+            conn.printlnOk("maildrop has " + count + " messages undeleted.");
         } catch (Exception e) {
             log.warn("RSET command failed", e);
             conn.printlnErr(errorMessage(e));

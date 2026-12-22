@@ -85,7 +85,7 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
     }
 
     void sendGreetings() {
-        conn.println("+OK POP3 GreenMail Server v" + BuildInfo.INSTANCE.getProjectVersion() + " ready");
+        conn.printlnOk("POP3 GreenMail Server v" + BuildInfo.INSTANCE.getProjectVersion() + " ready");
     }
 
     void handleCommand() throws IOException {

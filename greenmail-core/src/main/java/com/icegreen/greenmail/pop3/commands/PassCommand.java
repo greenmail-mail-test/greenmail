@@ -41,7 +41,7 @@ public class PassCommand
         try {
             String pass = cmd.substring(spaceIndex + 1);
             state.authenticate(pass);
-            conn.println("+OK");
+            conn.printlnOk();
         } catch (MaildropLockedException e) {
             state.setUser(null);
             conn.printlnErr("[IN-USE] " + errorMessage(e));

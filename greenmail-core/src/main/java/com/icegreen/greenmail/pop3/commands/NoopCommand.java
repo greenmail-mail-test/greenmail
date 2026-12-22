@@ -24,6 +24,6 @@ public class NoopCommand extends Pop3Command {
         if (!requireNoArguments(cmd, "NOOP", conn)) {
             return;
         }
-        conn.println("+OK noop rimes with poop");
+        conn.printlnOk("noop rimes with poop");
     }
 }

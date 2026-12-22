@@ -26,11 +26,12 @@ import java.net.Socket;
 
 public class Pop3Connection {
     /**
-     * Maximum length of a POP3 single-line status response excluding the terminating CRLF
-     * (RFC 1939 §3, RFC 2449 §4: 512 octets including CRLF).
+     * Maximum length of a POP3 single-line status or protocol response excluding the terminating CRLF
+     * (RFC 1939 §3, RFC 2449 §§4–5: 512 octets including CRLF).
      */
     public static final int MAX_STATUS_LINE_LENGTH = 510;
 
+    private static final String OK_PREFIX = "+OK";
     private static final String ERR_PREFIX = "-ERR";
 
     // Logger.
@@ -100,8 +101,35 @@ public class Pop3Connection {
         configureStreams();
     }
 
+    /**
+     * Writes a raw CRLF-terminated line without length capping or character filtering.
+     * <p>
+     * Use this for multi-line message data (e.g., {@code TOP}) or termination markers;
+     * use {@link #printlnOk()}, {@link #printlnOk(String)}, {@link #printlnErr(String)}, or
+     * {@link #printlnResponseLine(String)} for POP3 protocol response lines bounded to
+     * {@link #MAX_STATUS_LINE_LENGTH} octets (RFC 1939 §3, RFC 2449 §§4–5).
+     *
+     * @param line raw line without trailing CRLF
+     */
     public void println(String line) {
         out.println(line);
+    }
+
+    /**
+     * Writes a POP3 {@code +OK} status response.
+     */
+    public void printlnOk() {
+        println(OK_PREFIX);
+    }
+
+    /**
+     * Writes a sanitized single-line POP3 {@code +OK} response capped to
+     * {@link #MAX_STATUS_LINE_LENGTH} octets before the terminating CRLF (RFC 1939 §3, RFC 2449 §4).
+     *
+     * @param message optional human-readable status detail (non-printable-ASCII characters are stripped)
+     */
+    public void printlnOk(String message) {
+        println(formatOkResponse(message));
     }
 
     /**
@@ -115,6 +143,30 @@ public class Pop3Connection {
     }
 
     /**
+     * Writes a sanitized single-line POP3 protocol response line (such as a {@code CAPA} capability,
+     * {@code LIST}/{@code UIDL} scan line, or SASL continuation challenge) capped to
+     * {@link #MAX_STATUS_LINE_LENGTH} octets before the terminating CRLF (RFC 1939 §3, RFC 2449 §§4–5).
+     *
+     * @param line protocol response line without trailing CRLF (non-printable-ASCII characters are stripped)
+     */
+    public void printlnResponseLine(String line) {
+        println(formatResponseLine(line));
+    }
+
+    /**
+     * Formats a single-line POP3 {@code +OK} response by keeping only printable US-ASCII characters
+     * ({@code 0x20}–{@code 0x7E}, stripping CR/LF, NUL, TAB, and other control/non-ASCII characters)
+     * and truncating to {@link #MAX_STATUS_LINE_LENGTH} octets (512 octets including CRLF per
+     * RFC 1939 §3 and RFC 2449 §4).
+     *
+     * @param message optional human-readable status detail
+     * @return sanitized {@code +OK} response line without trailing CRLF
+     */
+    static String formatOkResponse(String message) {
+        return formatStatusResponse(OK_PREFIX, message);
+    }
+
+    /**
      * Formats a single-line POP3 {@code -ERR} response by keeping only printable US-ASCII characters
      * ({@code 0x20}–{@code 0x7E}, stripping CR/LF, NUL, TAB, and other control/non-ASCII characters)
      * and truncating to {@link #MAX_STATUS_LINE_LENGTH} octets (512 octets including CRLF per
@@ -124,13 +176,39 @@ public class Pop3Connection {
      * @return sanitized {@code -ERR} response line without trailing CRLF
      */
     static String formatErrResponse(String message) {
-        if (message == null || message.isEmpty()) {
-            return ERR_PREFIX;
+        return formatStatusResponse(ERR_PREFIX, message);
+    }
+
+    /**
+     * Formats a single-line POP3 protocol response line by keeping only printable US-ASCII characters
+     * ({@code 0x20}–{@code 0x7E}) and truncating to {@link #MAX_STATUS_LINE_LENGTH} octets
+     * (512 octets including CRLF per RFC 1939 §3 and RFC 2449 §§4–5).
+     *
+     * @param line protocol response line without trailing CRLF
+     * @return sanitized response line without trailing CRLF (empty string if {@code null})
+     */
+    static String formatResponseLine(String line) {
+        if (line == null || line.isEmpty()) {
+            return "";
         }
-        int maxDetailLength = MAX_STATUS_LINE_LENGTH - ERR_PREFIX.length() - 1;
+        StringBuilder sb = new StringBuilder(Math.min(line.length(), MAX_STATUS_LINE_LENGTH));
+        for (int i = 0; i < line.length() && sb.length() < MAX_STATUS_LINE_LENGTH; i++) {
+            char c = line.charAt(i);
+            if (c >= 0x20 && c <= 0x7E) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String formatStatusResponse(String prefix, String message) {
+        if (message == null || message.isEmpty()) {
+            return prefix;
+        }
+        int maxDetailLength = MAX_STATUS_LINE_LENGTH - prefix.length() - 1;
         StringBuilder sb = new StringBuilder(
-            Math.min(ERR_PREFIX.length() + 1 + message.length(), MAX_STATUS_LINE_LENGTH));
-        sb.append(ERR_PREFIX);
+            Math.min(prefix.length() + 1 + message.length(), MAX_STATUS_LINE_LENGTH));
+        sb.append(prefix);
         boolean hasDetail = false;
         int detailLen = 0;
         for (int i = 0; i < message.length() && detailLen < maxDetailLength; i++) {

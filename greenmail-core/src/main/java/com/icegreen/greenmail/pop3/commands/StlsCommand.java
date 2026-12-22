@@ -33,7 +33,7 @@ public class StlsCommand extends Pop3Command {
             conn.printlnErr("STLS not available");
             return;
         }
-        conn.println("+OK");
+        conn.printlnOk();
         conn.upgradeToSsl();
         state.setUser(null);
     }

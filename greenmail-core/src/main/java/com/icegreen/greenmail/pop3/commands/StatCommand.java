@@ -31,7 +31,7 @@ public class StatCommand
         try {
             List<StoredMessage> messages = state.getNonDeletedMessages();
             long size = sumMessageSizes(state, messages);
-            conn.println("+OK " + messages.size() + " " + size);
+            conn.printlnOk(messages.size() + " " + size);
         } catch (Exception me) {
             log.warn("STAT command failed", me);
             conn.printlnErr(errorMessage(me));

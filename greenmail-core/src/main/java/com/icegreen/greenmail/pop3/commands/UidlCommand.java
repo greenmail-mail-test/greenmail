@@ -39,7 +39,7 @@ public class UidlCommand
                     return;
                 }
 
-                conn.println("+OK " + msgNum + " " + msg.getUid());
+                conn.printlnOk(msgNum + " " + msg.getUid());
             } else if (cmdLine.length == 1) {
                 List<StoredMessage> messages = state.getMessages();
                 List<String> lines = new ArrayList<>();
@@ -50,9 +50,9 @@ public class UidlCommand
                     }
                 }
 
-                conn.println("+OK");
+                conn.printlnOk();
                 for (String line : lines) {
-                    conn.println(line);
+                    conn.printlnResponseLine(line);
                 }
 
                 conn.println(".");

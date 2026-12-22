@@ -46,7 +46,7 @@ public class DeleCommand
                 return;
             }
 
-            conn.println("+OK message scheduled for deletion");
+            conn.printlnOk("message scheduled for deletion");
         } catch (Exception e) {
             log.warn("DELE command failed", e);
             conn.printlnErr(errorMessage(e));

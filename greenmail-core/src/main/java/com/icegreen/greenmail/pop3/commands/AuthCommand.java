@@ -151,7 +151,7 @@ public class AuthCommand
             return;
         }
 
-        conn.println(LOGIN_PASSWORD_CHALLENGE);
+        conn.printlnResponseLine(LOGIN_PASSWORD_CHALLENGE);
         String pwdB64 = readContinuationResponse(conn);
         if (null == pwdB64) {
             return;
@@ -280,7 +280,7 @@ public class AuthCommand
         state.setUser(user);
         try {
             state.authenticate(accessToken);
-            conn.println("+OK");
+            conn.printlnOk();
         } catch (UserException e) {
             state.setUser(null);
             log.error("Can not authenticate using user <{}>", user.getLogin(), e);
@@ -301,7 +301,7 @@ public class AuthCommand
      * completion response (or {@code "*"} to cancel), and replying with {@code -ERR}.
      */
     private void failOAuthBearer(Pop3Connection conn, String errorDetail) throws IOException {
-        conn.println(OAUTHBEARER_ERROR_CHALLENGE);
+        conn.printlnResponseLine(OAUTHBEARER_ERROR_CHALLENGE);
         String clientAck = readContinuationResponse(conn);
         if (clientAck == null) {
             return;
@@ -337,7 +337,7 @@ public class AuthCommand
     private String readInitialResponse(Pop3Connection conn, String[] args, String mechanism, String challenge)
             throws IOException {
         if (args.length == 2) {
-            conn.println(CONTINUATION + challenge);
+            conn.printlnResponseLine(CONTINUATION + challenge);
             return readContinuationResponse(conn);
         } else if (args.length == 3 && !args[2].isEmpty()) {
             return "=".equals(args[2]) ? "" : args[2];
@@ -388,7 +388,7 @@ public class AuthCommand
         state.setUser(user);
         try {
             state.authenticate(credentials);
-            conn.println("+OK");
+            conn.printlnOk();
         } catch (UserException e) {
             state.setUser(null);
             log.error("Can not authenticate using user <{}>", user.getLogin(), e);
