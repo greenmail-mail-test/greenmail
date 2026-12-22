@@ -3,6 +3,8 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ProtocolException;
 
+import java.util.Locale;
+
 /**
  * Created on 10/03/2016.
  *
@@ -24,7 +26,7 @@ class SortCommandParser extends CommandParser {
                 sb.append(next);
             } else {
                 if (buffering) {
-                    sortTerm.getSortCriteria().add(SortKey.valueOf(sb.toString()));
+                    sortTerm.getSortCriteria().add(SortKey.valueOf(sb.toString().toUpperCase(Locale.ROOT)));
                     sb = new StringBuilder();
                 } else {
                     buffering = next == '(';
