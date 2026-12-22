@@ -11,6 +11,7 @@ import jakarta.mail.*;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
+import org.assertj.core.api.SoftAssertions;
 import org.eclipse.angus.mail.iap.Argument;
 import org.eclipse.angus.mail.iap.ByteArray;
 import org.eclipse.angus.mail.iap.Response;
@@ -949,6 +950,45 @@ public class ImapProtocolTest {
     }
 
     @Test
+    public void testSearchSequenceSetWildcard() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+            final long lastUid = folder.getUID(folder.getMessage(10));
+
+            // Expunge the first two messages, so that MSNs (1 to 8) and UIDs differ
+            folder.setFlags(new int[]{1, 2}, new Flags(Flags.Flag.DELETED), true);
+            folder.expunge();
+            folder.setFlags(new int[]{3}, new Flags(Flags.Flag.SEEN), true);
+
+            SoftAssertions softly = new SoftAssertions();
+            for (final String[] cmdAndExpected : new String[][]{
+                {"SEARCH 1:*", "1 2 3 4 5 6 7 8"},
+                {"SEARCH 1:* UNSEEN", "1 2 4 5 6 7 8"},
+                {"SEARCH UNSEEN 2:*", "2 4 5 6 7 8"},
+                {"SEARCH (1:* SEEN)", "3"},
+                {"SEARCH *:7", "7 8"},
+                {"SEARCH *", "8"},
+                {"SEARCH 2,*", "2 8"},
+                {"SEARCH 20:*", "8"},
+                {"SEARCH NOT *", "1 2 3 4 5 6 7"},
+                {"UID SEARCH *", String.valueOf(lastUid)},
+                {"UID SEARCH UID *", String.valueOf(lastUid)},
+                {"UID SEARCH UID " + (lastUid + 1) + ":*", String.valueOf(lastUid)},
+                {"SORT (DATE) UTF-8 7:*", "7 8"}
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmdAndExpected[0], null));
+                softly.assertThat(ret[ret.length - 1].isOK()).as("%s returned %s", cmdAndExpected[0], ret[ret.length - 1]).isTrue();
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+            }
+            softly.assertAll();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     public void testMalformedSearchReturnsBadWithoutClosingConnection() throws MessagingException {
         store.connect("foo@localhost", "pwd");
         try {
@@ -956,7 +996,10 @@ public class ImapProtocolTest {
             folder.open(Folder.READ_ONLY);
 
             for (final String cmd : new String[]{
-                "SEARCH *",
+                "SEARCH %",
+                "SEARCH 1:",
+                "SEARCH 1:*x",
+                "SEARCH KEYWORD foo*",
                 "SEARCH )",
                 "SEARCH (",
                 "SEARCH OR",

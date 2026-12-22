@@ -418,6 +418,19 @@ public abstract class SearchTermBuilder {
         public abstract boolean match(Message msg);
 
         /**
+         * Checks if the sequence includes the wildcard '*' and the message is the one '*' refers to,
+         * which is the last message even if the sequence starts above it, such as in "20:*".
+         *
+         * @param msg the message
+         * @return true, if matching
+         */
+        protected boolean matchWildcard(Message msg) {
+            return msg instanceof StoredMessage.UidAwareMimeMessage
+                && ((StoredMessage.UidAwareMimeMessage) msg).isLastMessage()
+                && match(IdRange.VALUE_WILDCARD);
+        }
+
+        /**
          * Matches id against sequence numbers.
          *
          * @param id the identifier
@@ -448,7 +461,7 @@ public abstract class SearchTermBuilder {
 
         @Override
         public boolean match(Message msg) {
-            return match(msg.getMessageNumber());
+            return match(msg.getMessageNumber()) || matchWildcard(msg);
         }
     }
 
@@ -469,7 +482,7 @@ public abstract class SearchTermBuilder {
         public boolean match(Message msg) {
             if (msg instanceof StoredMessage.UidAwareMimeMessage) {
                 long uid = ((StoredMessage.UidAwareMimeMessage) msg).getUid();
-                return match(uid);
+                return match(uid) || matchWildcard(msg);
             } else {
                 final Logger log = LoggerFactory.getLogger(UidSearchTerm.class);
                 log.warn("No uid support for message {}, failing to match.", msg);

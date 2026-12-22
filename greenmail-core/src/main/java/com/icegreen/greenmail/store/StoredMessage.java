@@ -34,6 +34,7 @@ public class StoredMessage {
     public static class UidAwareMimeMessage extends MimeMessage {
         private long uid;
         private Date receivedDate;
+        private boolean lastMessage;
 
         public UidAwareMimeMessage(MimeMessage source, long uid, Date receivedDate) throws MessagingException {
             super(source);
@@ -60,6 +61,17 @@ public class StoredMessage {
          */
         public void updateMessageNumber(int messageNumber) {
             setMessageNumber(messageNumber);
+        }
+
+        /**
+         * @return true, if this was the last message of its folder when the folder was last searched.
+         */
+        public boolean isLastMessage() {
+            return lastMessage;
+        }
+
+        void setLastMessage(boolean lastMessage) {
+            this.lastMessage = lastMessage;
         }
     }
 
@@ -135,5 +147,9 @@ public class StoredMessage {
      */
     public void updateMessageNumber(int messageNumber) {
         mimeMessage.updateMessageNumber(messageNumber);
+    }
+
+    void setLastMessage(boolean lastMessage) {
+        mimeMessage.setLastMessage(lastMessage);
     }
 }

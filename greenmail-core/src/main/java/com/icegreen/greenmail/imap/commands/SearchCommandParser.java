@@ -70,7 +70,7 @@ class SearchCommandParser extends CommandParser {
         while ((next = request.nextChar()) != '\n' && next != CHR_CR /* \r */) {
             next = request.consumeAll(CHR_SPACE);
 
-            if (isAtomSpecial(next)) {
+            if (isAtomSpecial(next) && next != '*') {
                 // Parentheses?
                 if (next == '(') {
                     request.consume();
@@ -87,7 +87,7 @@ class SearchCommandParser extends CommandParser {
                     throw new ProtocolException("Unsupported or misplaced character <" + next + "> in search criteria");
                 }
             } else {
-                String token = atomOnly(request);
+                String token = consumeWordOnly(request, new SearchTokenCharValidator());
                 // Sequence-set?
                 if (SEQUENCE.matcher(token).matches()) {
                     stack.push(SearchTermBuilder.create(SearchKey.SEQUENCE_SET).addParameter(token).build());
@@ -164,6 +164,9 @@ class SearchCommandParser extends CommandParser {
                 break;
             case ATOM:
                 paramValue = atomOnly(request);
+                if (request.nextChar() == '*') { // Not part of an atom, and no new sequence-set either
+                    throw new ProtocolException("Invalid character: '*' in argument of " + key);
+                }
                 break;
             default:
                 throw new IllegalStateException("Argument type " + key.getArgDataFormat() + " not implemented for key " + key);
@@ -213,6 +216,16 @@ class SearchCommandParser extends CommandParser {
             throw new ProtocolException("Incomplete search criteria");
         } else {
             return params.pop();
+        }
+    }
+
+    /**
+     * An atom, or a sequence-set where '*' stands for the largest number in use.
+     */
+    private class SearchTokenCharValidator extends AtomCharValidator {
+        @Override
+        public boolean isValid(char chr) {
+            return chr == '*' || super.isValid(chr);
         }
     }
 

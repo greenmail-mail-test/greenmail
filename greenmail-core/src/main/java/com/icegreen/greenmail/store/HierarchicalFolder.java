@@ -389,6 +389,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
                 // Update message sequence number for potential sequence set search
                 // https://www.rfc-editor.org/rfc/rfc3501#page-10
                 mailMessage.updateMessageNumber(i + 1);
+                mailMessage.setLastMessage(i == mailMessages.size() - 1);
                 if (searchTerm.match(mailMessage.getMimeMessage())) {
                     matchedMessages.add(mailMessage);
                 }
