@@ -12,6 +12,7 @@ import com.icegreen.greenmail.imap.commands.ImapCommandFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.net.ssl.SSLException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
@@ -45,6 +46,10 @@ public final class ImapRequestHandler {
         try {
             request.nextChar();
         } catch (ProtocolException e) {
+            if (e.getCause() instanceof SSLException
+                    && (session.getHandler() == null || !session.getHandler().isQuitting())) {
+                log.debug("TLS handshake or transport failed for IMAP connection", e.getCause());
+            }
             return false;
         }
 

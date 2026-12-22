@@ -26,7 +26,7 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
     private final ImapRequestHandler requestHandler = new ImapRequestHandler();
     private ImapSession session;
 
-    private ImapResponse response;
+    private volatile ImapResponse response;
 
     private final UserManager userManager;
     private final ImapHostManager imapHost;

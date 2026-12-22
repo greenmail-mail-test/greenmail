@@ -8,16 +8,16 @@ import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ProtocolException;
-import com.icegreen.greenmail.store.FolderException;
 
 import java.io.IOException;
 
 /**
  * STARTTLS command.
  * <p>
- * <a href="https://www.rfc-editor.org/rfc/rfc2595">RFC 2595</a>
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.2.1">RFC 3501 §6.2.1</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc2595#section-3.1">RFC 2595 §3.1</a>
  */
-class StartTlsCommand extends CommandTemplate {
+class StartTlsCommand extends NonAuthenticatedStateCommand {
     public static final String NAME = "STARTTLS";
 
     StartTlsCommand() {
@@ -28,15 +28,17 @@ class StartTlsCommand extends CommandTemplate {
     protected void doProcess(ImapRequestLineReader request,
                              ImapResponse response,
                              ImapSession session)
-            throws ProtocolException, FolderException {
+            throws ProtocolException {
+        // Leaves '\n' buffered in ImapRequestLineReader so ImapRequestHandler.consumeLine()
+        // does not read from the pre-TLS stream after upgradeConnectionToSsl().
         parser.endLine(request);
 
         if (session.getHandler().isSecure()) {
-            response.badResponse("TLS already active");
+            response.commandError("TLS already active");
             return;
         }
         if (!session.getHandler().isStartTlsEnabled()) {
-            response.badResponse("STARTTLS not available");
+            response.commandError("STARTTLS not available");
             return;
         }
 
@@ -45,7 +47,10 @@ class StartTlsCommand extends CommandTemplate {
             session.getHandler().upgradeConnectionToSsl();
             session.resetState();
         } catch (IOException e) {
-            throw new ProtocolException("Failed to upgrade to STARTTLS", e);
+            if (!session.getHandler().isQuitting()) {
+                log.warn("Failed to upgrade IMAP connection to STARTTLS", e);
+            }
+            session.closeConnection();
         }
     }
 }

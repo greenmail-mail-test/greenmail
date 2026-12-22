@@ -55,9 +55,8 @@ public class StartTlsDoubleRejectionIT {
 
             // Send STARTTLS again — should be rejected since TLS is already active
             session.send("A2 STARTTLS");
-            // IMAP sends "* BAD TLS already active" (untagged response)
             String response = session.readLine();
-            assertThat(response).contains("BAD");
+            assertThat(response).startsWith("A2 BAD");
             assertThat(response).contains("TLS already active");
         }
     }

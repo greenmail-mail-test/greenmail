@@ -24,6 +24,7 @@ public class ImapStartTlsIT {
         props.setProperty("mail.imap.host", "127.0.0.1");
         props.setProperty("mail.imap.port", String.valueOf(greenMail.getImap().getPort()));
         props.setProperty("mail.imap.starttls.enable", "true");
+        props.setProperty("mail.imap.starttls.required", "true");
         props.setProperty("mail.imap.ssl.trust", "*");
         props.setProperty("mail.imap.ssl.checkserveridentity", "false");
 

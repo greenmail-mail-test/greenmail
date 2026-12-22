@@ -49,7 +49,7 @@ public class StartTlsDisabledRejectionIT {
             assertThat(session.readLine()).startsWith("* OK");
             session.send("A1 STARTTLS");
 
-            assertThat(session.readLine()).startsWith("* BAD");
+            assertThat(session.readLine()).startsWith("A1 BAD");
         }
     }
 
