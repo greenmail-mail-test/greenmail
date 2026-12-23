@@ -431,7 +431,7 @@ public class CommandParser {
         } else if (flagString.equalsIgnoreCase(MessageFlags.SEEN)) {
             flags.add(Flags.Flag.SEEN);
         } else if (flagString.equalsIgnoreCase(MessageFlags.RECENT)) {
-            flags.add(Flags.Flag.RECENT);
+            throw new ProtocolException("\\Recent flag is read-only and cannot be set by client");
         } else {
             // User flag (flag-keyword = atom). Keywords are echoed verbatim in
             // FLAGS/PERMANENTFLAGS/FETCH FLAGS responses, so reject anything that is

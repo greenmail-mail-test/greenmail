@@ -1641,6 +1641,62 @@ public class ImapProtocolTest {
     }
 
     @Test
+    public void testRecentFlagRejectedInStoreAndAppend() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+            long uid1 = folder.getUID(folder.getMessage(1));
+
+            for (final String cmd : new String[]{
+                "STORE 1 +FLAGS (\\Recent)",
+                "STORE 1 -FLAGS (\\Recent)",
+                "STORE 1 FLAGS (\\Seen \\recent)",
+                "UID STORE " + uid1 + " +FLAGS (\\Recent)",
+                "APPEND INBOX (\\Recent) {5}"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as(cmd).isTrue();
+            }
+
+            // Connection stays usable and message 1 flags are unchanged
+            Response[] fetchRet = (Response[]) folder.doCommand(protocol -> protocol.command("FETCH 1 (FLAGS)", null));
+            assertThat(fetchRet[fetchRet.length - 1].isOK()).isTrue();
+            assertThat(folder.getMessage(1).getFlags().contains(Flags.Flag.RECENT)).isFalse();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testStoreReplaceFlagsPreservesRecentFlag() throws Exception {
+        GreenMailUser recentUser = greenMail.setUser("testRecentPreserve@localhost", "pwd");
+        store.connect("testRecentPreserve@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            // Deliver a message while INBOX is selected so \Recent is set and not yet reset
+            GreenMailUtil.sendTextEmail(recentUser.getEmail(), recentUser.getEmail(), "recent test", "body",
+                greenMail.getSmtp().getServerSetup());
+            greenMail.waitForIncomingEmail(1);
+
+            MailFolder mailFolder = greenMail.getManagers().getImapHostManager().getInbox(recentUser);
+            assertThat(mailFolder.getMessages()).hasSize(1);
+            assertThat(mailFolder.getMessages().get(0).isSet(Flags.Flag.RECENT)).isTrue();
+
+            // Replace flags via STORE FLAGS (\Seen); \Recent must not be cleared before unsolicited RECENT reporting
+            Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command("STORE 1 FLAGS (\\Seen)", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+            assertThat(ret)
+                .extracting(r -> r.toString().trim())
+                .contains("* 1 RECENT");
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     public void testQuta() throws MessagingException {
         // JavaMail only uses GETQUOTAROOT, not GETQUOTA
         greenMail.setUser("foo2@localhost", "pwd");
