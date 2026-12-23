@@ -23,12 +23,16 @@ import jakarta.mail.search.SearchTerm;
 import java.util.*;
 
 public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder {
+    private static final int[] EMPTY_EXPUNGED = new int[0];
+
     private MailFolder folder;
     private ImapSession session;
     private boolean readonly;
-    private volatile boolean sizeChanged;
-    private final List<Integer> expungedMsns = Collections.synchronizedList(new LinkedList<>());
-    private final Map<Integer, FlagUpdate> modifiedFlags = Collections.synchronizedMap(new TreeMap<>());
+    private final Object pendingUpdatesLock = new Object();
+    private boolean sizeChanged;
+    private int pendingExistsCount = -1;
+    private final List<Integer> expungedMsns = new LinkedList<>();
+    private final Map<Integer, FlagUpdate> modifiedFlags = new TreeMap<>();
 
     public ImapSessionFolder(MailFolder folder, ImapSession session, boolean readonly) {
         this.folder = folder;
@@ -80,7 +84,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     }
 
     public int[] getExpunged() {
-        synchronized (expungedMsns) {
+        synchronized (pendingUpdatesLock) {
             int[] expungedMsnsArray = new int[this.expungedMsns.size()];
             for (int i = 0; i < expungedMsnsArray.length; i++) {
                 int msn = this.expungedMsns.get(i);
@@ -88,7 +92,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
             }
             this.expungedMsns.clear();
 
-            // TODO - renumber any cached ids (for now we assume the modifiedFlags has been cleared)\
+            // TODO - renumber any cached ids (for now we assume the modifiedFlags has been cleared)
             // A pending size change holds no message number, so it does not have to be reported first.
             if (!modifiedFlags.isEmpty()) {
                 throw new IllegalStateException("Need to do this properly...");
@@ -98,31 +102,99 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     }
 
     public List<ImapSessionFolder.FlagUpdate> getFlagUpdates() {
-        if (modifiedFlags.isEmpty()) {
-            return Collections.emptyList();
-        }
+        synchronized (pendingUpdatesLock) {
+            if (modifiedFlags.isEmpty()) {
+                return Collections.emptyList();
+            }
 
-        List<FlagUpdate> retVal = new ArrayList<>(modifiedFlags.values());
-        modifiedFlags.clear();
-        return retVal;
+            List<FlagUpdate> retVal = new ArrayList<>(modifiedFlags.values());
+            modifiedFlags.clear();
+            return retVal;
+        }
+    }
+
+    /**
+     * Atomically drains pending mailbox updates for unsolicited responses.
+     */
+    PendingUpdates drainPendingUpdates(boolean omitExpunged) {
+        synchronized (pendingUpdatesLock) {
+            boolean hadSizeChange = this.sizeChanged;
+            int existsCount = this.pendingExistsCount;
+            this.sizeChanged = false;
+            this.pendingExistsCount = -1;
+
+            List<FlagUpdate> flagUpdates = this.modifiedFlags.isEmpty()
+                    ? Collections.emptyList()
+                    : new ArrayList<>(this.modifiedFlags.values());
+            this.modifiedFlags.clear();
+
+            int[] expunged;
+            int remainingExpungedCount;
+            if (omitExpunged || this.expungedMsns.isEmpty()) {
+                expunged = EMPTY_EXPUNGED;
+                remainingExpungedCount = this.expungedMsns.size();
+            } else {
+                expunged = new int[this.expungedMsns.size()];
+                for (int i = 0; i < expunged.length; i++) {
+                    expunged[i] = this.expungedMsns.get(i);
+                }
+                this.expungedMsns.clear();
+                remainingExpungedCount = 0;
+            }
+            return new PendingUpdates(hadSizeChange, existsCount, flagUpdates, expunged, remainingExpungedCount);
+        }
+    }
+
+    /**
+     * Atomically drains pending flag and expunge updates without clearing any pending size change.
+     */
+    PendingUpdates drainFlagAndExpungedUpdates() {
+        synchronized (pendingUpdatesLock) {
+            List<FlagUpdate> flagUpdates = this.modifiedFlags.isEmpty()
+                    ? Collections.emptyList()
+                    : new ArrayList<>(this.modifiedFlags.values());
+            this.modifiedFlags.clear();
+
+            int[] expunged;
+            if (this.expungedMsns.isEmpty()) {
+                expunged = EMPTY_EXPUNGED;
+            } else {
+                expunged = new int[this.expungedMsns.size()];
+                for (int i = 0; i < expunged.length; i++) {
+                    expunged[i] = this.expungedMsns.get(i);
+                }
+                this.expungedMsns.clear();
+            }
+            return new PendingUpdates(false, -1, flagUpdates, expunged, 0);
+        }
     }
 
     @Override
     public void expunged(int msn) {
-        synchronized (expungedMsns) {
+        synchronized (pendingUpdatesLock) {
             expungedMsns.add(msn);
         }
     }
 
     @Override
     public void added(int msn) {
-        sizeChanged = true;
+        synchronized (pendingUpdatesLock) {
+            sizeChanged = true;
+            // Account for any expunges not yet reported to the client so EXISTS reflects
+            // the pre-EXPUNGE client-visible mailbox size.
+            int clientVisibleCount = msn + expungedMsns.size();
+            if (clientVisibleCount > pendingExistsCount) {
+                pendingExistsCount = clientVisibleCount;
+            }
+        }
     }
 
     @Override
     public void flagsUpdated(int msn, Flags flags, Long uid) {
-        // This will overwrite any earlier changes
-        modifiedFlags.put(msn, new FlagUpdate(msn, uid, flags));
+        synchronized (pendingUpdatesLock) {
+            // This will overwrite any earlier changes
+            modifiedFlags.put(msn, new FlagUpdate(msn, uid, flags));
+        }
     }
 
     @Override
@@ -177,7 +249,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     public int adjustMsnForExpunged(int absoluteMsn) {
         int correctedMsn = absoluteMsn;
         // Loop through the expunged list backwards, adjusting the msn as we go.
-        synchronized (expungedMsns) {
+        synchronized (pendingUpdatesLock) {
             for (int i = expungedMsns.size() - 1; i >= 0; i--) {
                 int expunged = expungedMsns.get(i);
                 if (expunged <= absoluteMsn) {
@@ -274,11 +346,18 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     }
 
     public boolean isSizeChanged() {
-        return sizeChanged;
+        synchronized (pendingUpdatesLock) {
+            return sizeChanged;
+        }
     }
 
     public void setSizeChanged(boolean sizeChanged) {
-        this.sizeChanged = sizeChanged;
+        synchronized (pendingUpdatesLock) {
+            this.sizeChanged = sizeChanged;
+            if (!sizeChanged) {
+                this.pendingExistsCount = -1;
+            }
+        }
     }
 
     private UIDFolder unwrapUIDFolder() {
@@ -316,6 +395,43 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     @Override
     public long getUIDNext() {
         return folder.getUIDNext();
+    }
+
+    static final class PendingUpdates {
+        private final boolean sizeChanged;
+        private final int existsCount;
+        private final List<FlagUpdate> flagUpdates;
+        private final int[] expunged;
+        private final int pendingExpungedCount;
+
+        PendingUpdates(boolean sizeChanged, int existsCount, List<FlagUpdate> flagUpdates,
+                       int[] expunged, int pendingExpungedCount) {
+            this.sizeChanged = sizeChanged;
+            this.existsCount = existsCount;
+            this.flagUpdates = flagUpdates;
+            this.expunged = expunged;
+            this.pendingExpungedCount = pendingExpungedCount;
+        }
+
+        boolean isSizeChanged() {
+            return sizeChanged;
+        }
+
+        int getExistsCount() {
+            return existsCount;
+        }
+
+        List<FlagUpdate> getFlagUpdates() {
+            return flagUpdates;
+        }
+
+        int[] getExpunged() {
+            return expunged;
+        }
+
+        int getPendingExpungedCount() {
+            return pendingExpungedCount;
+        }
     }
 
     static final class FlagUpdate {

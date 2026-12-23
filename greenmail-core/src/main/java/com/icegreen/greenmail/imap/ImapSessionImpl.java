@@ -54,19 +54,29 @@ public final class ImapSessionImpl implements ImapSession {
     public void unsolicitedResponses(ImapResponse response, boolean omitExpunged) throws FolderException {
         ImapSessionFolder selected = getSelected();
         if (selected != null) {
+            ImapSessionFolder.PendingUpdates updates = selected.drainPendingUpdates(omitExpunged);
+
             // New message response
-            if (selected.isSizeChanged()) {
-                response.existsResponse(selected.getMessageCount());
-                response.recentResponse(selected.getRecentCount(true));
-                selected.setSizeChanged(false);
+            if (updates.isSizeChanged()) {
+                int existsCount = updates.getExistsCount();
+                if (existsCount < 0) {
+                    existsCount = selected.getMessageCount()
+                            + updates.getExpunged().length
+                            + updates.getPendingExpungedCount();
+                }
+                response.existsResponse(existsCount);
+                // RFC 3501 §6.3.2: EXAMINE (read-only) must not clear \Recent flags
+                response.recentResponse(selected.getRecentCount(!selected.isReadonly()));
             }
 
             // Message updates
-            flagUpdateResponses(selected, response);
+            flagUpdateResponses(updates.getFlagUpdates(), response);
 
             // Expunged messages
             if (!omitExpunged) {
-                expungeResponses(selected, response);
+                for (int msn : updates.getExpunged()) {
+                    response.expungeResponse(msn);
+                }
             }
         }
     }
@@ -75,14 +85,16 @@ public final class ImapSessionImpl implements ImapSession {
     public void expungedResponses(ImapResponse response) {
         ImapSessionFolder selected = getSelected();
         if (selected != null) {
+            ImapSessionFolder.PendingUpdates updates = selected.drainFlagAndExpungedUpdates();
             // The flag updates refer to the message numbers before the expunge, so they go first
-            flagUpdateResponses(selected, response);
-            expungeResponses(selected, response);
+            flagUpdateResponses(updates.getFlagUpdates(), response);
+            for (int msn : updates.getExpunged()) {
+                response.expungeResponse(msn);
+            }
         }
     }
 
-    private void flagUpdateResponses(ImapSessionFolder selected, ImapResponse response) {
-        final List<ImapSessionFolder.FlagUpdate> flagUpdates = selected.getFlagUpdates();
+    private void flagUpdateResponses(List<ImapSessionFolder.FlagUpdate> flagUpdates, ImapResponse response) {
         for (ImapSessionFolder.FlagUpdate update : flagUpdates) {
             int msn = update.getMsn();
             Flags updatedFlags = update.getFlags();
@@ -93,13 +105,6 @@ public final class ImapSessionImpl implements ImapSession {
                 out.append(update.getUid());
             }
             response.fetchResponse(msn, out.toString());
-        }
-    }
-
-    private void expungeResponses(ImapSessionFolder selected, ImapResponse response) {
-        int[] expunged = selected.getExpunged();
-        for (int msn : expunged) {
-            response.expungeResponse(msn);
         }
     }
 

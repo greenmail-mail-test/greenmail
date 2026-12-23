@@ -57,6 +57,10 @@ public final class ImapRequestHandler {
 
         doProcessRequest(request, response, session);
 
+        if (session.getHandler() != null && session.getHandler().isQuitting()) {
+            return false;
+        }
+
         // Consume the rest of the line, throwing away any extras. This allows us
         // to clean up after a protocol error.
         request.consumeLine();

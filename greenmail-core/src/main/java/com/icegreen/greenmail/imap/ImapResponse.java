@@ -19,15 +19,19 @@ import java.io.OutputStream;
  * to the client.
  */
 public class ImapResponse implements ImapConstants {
+    private final OutputStream output;
     private final InternetPrintWriter writer;
     private String tag = UNTAGGED;
 
     public ImapResponse(OutputStream output) {
+        this.output = output;
         this.writer = InternetPrintWriter.createForEncoding(output, true, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
     }
 
     public void setTag(String tag) {
-        this.tag = tag;
+        synchronized (output) {
+            this.tag = tag;
+        }
     }
 
     /**
@@ -51,12 +55,14 @@ public class ImapResponse implements ImapConstants {
      * @param responseCode A string response code to send to the client.
      */
     public void commandComplete(ImapCommand command, String responseCode) {
-        tag();
-        message(OK);
-        responseCode(responseCode);
-        commandName(command);
-        message("completed.");
-        end();
+        synchronized (output) {
+            tag();
+            message(OK);
+            responseCode(responseCode);
+            commandName(command);
+            message("completed.");
+            end();
+        }
     }
 
     /**
@@ -85,13 +91,15 @@ public class ImapResponse implements ImapConstants {
     public void commandFailed(ImapCommand command,
                               String responseCode,
                               String reason) {
-        tag();
-        message(NO);
-        responseCode(responseCode);
-        commandName(command);
-        message("failed.");
-        message(stripLineBreaks(reason));
-        end();
+        synchronized (output) {
+            tag();
+            message(NO);
+            responseCode(responseCode);
+            commandName(command);
+            message("failed.");
+            message(stripLineBreaks(reason));
+            end();
+        }
     }
 
     /**
@@ -103,20 +111,24 @@ public class ImapResponse implements ImapConstants {
      * @param message The descriptive error message.
      */
     public void commandError(String message) {
-        tag();
-        message(BAD);
-        message(stripLineBreaks(message));
-        end();
+        synchronized (output) {
+            tag();
+            message(BAD);
+            message(stripLineBreaks(message));
+            end();
+        }
     }
 
     /**
      * Writes a standard untagged BAD response, together with a descriptive message.
      */
     public void badResponse(String message) {
-        untagged();
-        message(BAD);
-        message(stripLineBreaks(message));
-        end();
+        synchronized (output) {
+            untagged();
+            message(BAD);
+            message(stripLineBreaks(message));
+            end();
+        }
     }
 
     /**
@@ -127,54 +139,68 @@ public class ImapResponse implements ImapConstants {
      * @param message      The message to follow the []
      */
     public void okResponse(String responseCode, String message) {
-        untagged();
-        message(OK);
-        responseCode(responseCode);
-        message(message);
-        end();
+        synchronized (output) {
+            untagged();
+            message(OK);
+            responseCode(responseCode);
+            message(message);
+            end();
+        }
     }
 
     public void flagsResponse(Flags flags) {
-        untagged();
-        message("FLAGS");
-        message(MessageFlags.format(flags));
-        end();
+        synchronized (output) {
+            untagged();
+            message("FLAGS");
+            message(MessageFlags.format(flags));
+            end();
+        }
     }
 
     public void existsResponse(int count) {
-        untagged();
-        message(count);
-        message("EXISTS");
-        end();
+        synchronized (output) {
+            untagged();
+            message(count);
+            message("EXISTS");
+            end();
+        }
     }
 
     public void recentResponse(int count) {
-        untagged();
-        message(count);
-        message("RECENT");
-        end();
+        synchronized (output) {
+            untagged();
+            message(count);
+            message("RECENT");
+            end();
+        }
     }
 
     public void expungeResponse(int msn) {
-        untagged();
-        message(msn);
-        message("EXPUNGE");
-        end();
+        synchronized (output) {
+            untagged();
+            message(msn);
+            message("EXPUNGE");
+            end();
+        }
     }
 
     public void fetchResponse(int msn, String msgData) {
-        untagged();
-        message(msn);
-        message("FETCH");
-        message('(' + msgData + ')');
-        end();
+        synchronized (output) {
+            untagged();
+            message(msn);
+            message("FETCH");
+            message('(' + msgData + ')');
+            end();
+        }
     }
 
     public void commandResponse(ImapCommand command, String message) {
-        untagged();
-        commandName(command);
-        message(message);
-        end();
+        synchronized (output) {
+            untagged();
+            commandName(command);
+            message(message);
+            end();
+        }
     }
 
     /**
@@ -184,9 +210,11 @@ public class ImapResponse implements ImapConstants {
      * @param message The message to write to the client.
      */
     public void taggedResponse(String message) {
-        tag();
-        message(message);
-        end();
+        synchronized (output) {
+            tag();
+            message(message);
+            end();
+        }
     }
 
     /**
@@ -196,9 +224,11 @@ public class ImapResponse implements ImapConstants {
      * @param message The message to write to the client.
      */
     public void untaggedResponse(String message) {
-        untagged();
-        message(message);
-        end();
+        synchronized (output) {
+            untagged();
+            message(message);
+            end();
+        }
     }
 
     public void byeResponse(String message) {
@@ -210,8 +240,33 @@ public class ImapResponse implements ImapConstants {
      * (RFC 3501 §6.2.2 / §7.5).
      */
     public void continuationResponse() {
-        writer.print("+ ");
-        end();
+        synchronized (output) {
+            writer.print("+ ");
+            end();
+        }
+    }
+
+    /**
+     * Writes an IMAP command continuation request ({@code "+ <message>\r\n"})
+     * per RFC 3501 §7.5 / RFC 2177 §3.
+     *
+     * @param message descriptive continuation text (e.g. {@code "idling"}).
+     */
+    public void continuationResponse(String message) {
+        synchronized (output) {
+            writer.print("+");
+            message(stripLineBreaks(message));
+            end();
+        }
+    }
+
+    /**
+     * Flushes the underlying writer and returns {@code true} if an output error occurred.
+     */
+    public boolean checkError() {
+        synchronized (output) {
+            return writer.checkError();
+        }
     }
 
     private void untagged() {
@@ -275,9 +330,11 @@ public class ImapResponse implements ImapConstants {
     }
 
     public void permanentFlagsResponse(Flags flags) {
-        untagged();
-        message(OK);
-        responseCode("PERMANENTFLAGS " + MessageFlags.format(flags));
-        end();
+        synchronized (output) {
+            untagged();
+            message(OK);
+            responseCode("PERMANENTFLAGS " + MessageFlags.format(flags));
+            end();
+        }
     }
 }
