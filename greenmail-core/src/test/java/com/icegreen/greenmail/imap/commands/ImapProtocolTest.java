@@ -1352,6 +1352,7 @@ public class ImapProtocolTest {
                 "STATUS \"" + namespace + "." + user.getQualifiedMailboxName() + "..INBOX\" (MESSAGES)",
                 "CREATE \"" + fooNamespace + ".planted\"",
                 "SUBSCRIBE \"" + fooNamespace + ".INBOX\"",
+                "UNSUBSCRIBE \"" + fooNamespace + ".INBOX\"",
                 "COPY 1 \"" + fooNamespace + ".INBOX\"",
                 "EXAMINE \"" + fooNamespace + ".INBOX\"",
                 "SELECT \"" + fooNamespace + ".INBOX\""
@@ -1829,6 +1830,112 @@ public class ImapProtocolTest {
             folder.open(Folder.READ_WRITE);
             assertThat(folder.getMessage(1).isSet(Flags.Flag.SEEN)).isFalse();
             folder.close(false);
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testLsubRetainsDeletedSubscribedMailboxWithNoselectAndAllowsUnsubscribe() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command("CREATE \"SubFolder\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+
+            // Duplicate SUBSCRIBE must not produce duplicate LSUB responses
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("SUBSCRIBE \"SubFolder\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("SUBSCRIBE \"SubFolder\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"*\"", null));
+            assertThat(ret).hasSize(2);
+            assertThat(ret[0].toString().trim()).isEqualTo("* LSUB () \".\" \"SubFolder\"");
+            assertThat(ret[1].isOK()).isTrue();
+
+            // RFC 3501 §§6.3.4, 6.3.9: DELETE MUST NOT unilaterally remove subscription; LSUB reports \Noselect
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("DELETE \"SubFolder\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+
+            for (String lsubCmd : new String[]{"LSUB \"\" \"*\"", "LSUB \"\" \"%\"", "LSUB \"\" \"SubFolder\""}) {
+                ret = (Response[]) folder.doCommand(protocol -> protocol.command(lsubCmd, null));
+                assertThat(ret).as(lsubCmd).hasSize(2);
+                assertThat(ret[0].toString().trim()).as(lsubCmd).isEqualTo("* LSUB (\\Noselect) \".\" \"SubFolder\"");
+                assertThat(ret[1].isOK()).as(lsubCmd).isTrue();
+            }
+
+            // Recreating the mailbox restores selectable status in LSUB
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("CREATE \"SubFolder\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"*\"", null));
+            assertThat(ret).hasSize(2);
+            assertThat(ret[0].toString().trim()).isEqualTo("* LSUB () \".\" \"SubFolder\"");
+            assertThat(ret[1].isOK()).isTrue();
+
+            // Delete again and UNSUBSCRIBE the deleted mailbox (RFC 3501 §6.3.7)
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("DELETE \"SubFolder\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("UNSUBSCRIBE \"SubFolder\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"*\"", null));
+            assertThat(ret).hasSize(1);
+            assertThat(ret[0].isOK()).isTrue();
+
+            // UNSUBSCRIBE on a non-existent, non-subscribed mailbox returns NO
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("UNSUBSCRIBE \"SubFolder\"", null));
+            assertThat(ret[ret.length - 1].isNO()).isTrue();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testLsubPercentReturnsNoselectForUnsubscribedParentOfSubscribedChild() throws MessagingException {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command("CREATE \"Parent.Child\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("SUBSCRIBE \"Parent.Child\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+
+            // RFC 3501 §6.3.9: '%' returns unsubscribed hierarchy level with \Noselect
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"%\"", null));
+            assertThat(ret).hasSize(2);
+            assertThat(ret[0].toString().trim()).isEqualTo("* LSUB (\\Noselect) \".\" \"Parent\"");
+            assertThat(ret[1].isOK()).isTrue();
+
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"Parent.%\"", null));
+            assertThat(ret).hasSize(2);
+            assertThat(ret[0].toString().trim()).isEqualTo("* LSUB () \".\" \"Parent.Child\"");
+            assertThat(ret[1].isOK()).isTrue();
+
+            // After deleting Parent.Child, LSUB '*' returns Parent.Child (\Noselect) and '%' returns Parent (\Noselect)
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("DELETE \"Parent.Child\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"*\"", null));
+            assertThat(ret).hasSize(2);
+            assertThat(ret[0].toString().trim()).isEqualTo("* LSUB (\\Noselect) \".\" \"Parent.Child\"");
+            assertThat(ret[1].isOK()).isTrue();
+
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"%\"", null));
+            assertThat(ret).hasSize(2);
+            assertThat(ret[0].toString().trim()).isEqualTo("* LSUB (\\Noselect) \".\" \"Parent\"");
+            assertThat(ret[1].isOK()).isTrue();
+
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("UNSUBSCRIBE \"Parent.Child\"", null));
+            assertThat(ret[ret.length - 1].isOK()).isTrue();
+
+            ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"%\"", null));
+            assertThat(ret).hasSize(1);
+            assertThat(ret[0].isOK()).isTrue();
         } finally {
             store.close();
         }
