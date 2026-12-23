@@ -7,14 +7,22 @@ on:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
-      - ".circleci/**"
+      - ".editorconfig"
+      - ".gitignore"
+      - "license.txt"
       - ".github/dependabot.yml"
+      - ".github/release.yml"
+      - ".github/ISSUE_TEMPLATE/**"
   pull_request:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
-      - ".circleci/**"
+      - ".editorconfig"
+      - ".gitignore"
+      - "license.txt"
       - ".github/dependabot.yml"
+      - ".github/release.yml"
+      - ".github/ISSUE_TEMPLATE/**"
   workflow_dispatch: # Manual trigger
     inputs:
       runner:
