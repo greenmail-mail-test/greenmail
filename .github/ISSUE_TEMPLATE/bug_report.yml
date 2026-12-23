@@ -1,0 +1,56 @@
+name: Bug Report
+description: Report unexpected or incorrect behavior
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues before submitting.
+        Include enough detail for maintainers to reproduce the problem.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Minimal code, test, or executable steps to reproduce the issue
+      placeholder: |
+        1. Configure ...
+        2. Send ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: GreenMail and Java versions, protocol or client, build tool, and OS
+      placeholder: |
+        GreenMail::
+        Java:
+        Protocol:
+        OS:
+        Build tool:
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output
+      render: text
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context
+      description: Anything else that may help diagnose the issue
