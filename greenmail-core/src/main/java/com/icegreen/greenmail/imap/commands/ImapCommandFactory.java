@@ -34,6 +34,7 @@ public class ImapCommandFactory {
 
         // Commands valid in AUTHENTICATED or SELECTED state.
         // RFC 3501: SELECT, EXAMINE, CREATE, DELETE, RENAME, SUBSCRIBE, UNSUBSCRIBE, LIST, LSUB, STATUS, and APPEND
+        // RFC 2177: IDLE
         imapCommands.put(SelectCommand.NAME, SelectCommand.class);
         imapCommands.put(ExamineCommand.NAME, ExamineCommand.class);
         imapCommands.put(CreateCommand.NAME, CreateCommand.class);
@@ -45,6 +46,7 @@ public class ImapCommandFactory {
         imapCommands.put(LsubCommand.NAME, LsubCommand.class);
         imapCommands.put(StatusCommand.NAME, StatusCommand.class);
         imapCommands.put(AppendCommand.NAME, AppendCommand.class);
+        imapCommands.put(IdleCommand.NAME, IdleCommand.class);
 
 //        // RFC2342 NAMESPACE
 //        imapCommands.put( "NAMESPACE", NamespaceCommand.class );
@@ -74,9 +76,6 @@ public class ImapCommandFactory {
         imapCommands.put(SetQuotaCommand.NAME, SetQuotaCommand.class);
         imapCommands.put(GetQuotaCommand.NAME, GetQuotaCommand.class);
         imapCommands.put(GetQuotaRootCommand.NAME, GetQuotaRootCommand.class);
-
-        // RFC2177: IDLE
-        imapCommands.put(IdleCommand.NAME, IdleCommand.class);
     }
 
     public ImapCommand getCommand(String commandName) {

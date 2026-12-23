@@ -7,7 +7,7 @@ import jakarta.mail.Flags;
 
 import java.net.SocketTimeoutException;
 
-class IdleCommand extends SelectedStateCommand {
+class IdleCommand extends AuthenticatedStateCommand {
     public static final String NAME = "IDLE";
     public static final String ARGS = null;
     public static final String CAPABILITY = "IDLE";
@@ -24,14 +24,19 @@ class IdleCommand extends SelectedStateCommand {
         session.unsolicitedResponses(response);
         request.commandContinuationRequest();
         ImapSessionFolder folder = session.getSelected();
-        IdleFolderListener listener = new IdleFolderListener(response, session);
+        IdleFolderListener listener = null;
         try {
-            folder.addListener(listener);
+            if (folder != null) {
+                listener = new IdleFolderListener(response, session);
+                folder.addListener(listener);
+            }
             waitForClientDone(request);
             session.unsolicitedResponses(response);
             response.commandComplete(this);
         } finally {
-            folder.removeListener(listener);
+            if (folder != null && listener != null) {
+                folder.removeListener(listener);
+            }
         }
     }
 
