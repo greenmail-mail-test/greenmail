@@ -6,8 +6,14 @@
  */
 package com.icegreen.greenmail.imap;
 
+import com.icegreen.greenmail.foedus.util.MsgRangeFilter;
+import com.icegreen.greenmail.imap.commands.IdRange;
+import com.icegreen.greenmail.mail.MovingMessage;
 import com.icegreen.greenmail.store.*;
 import com.icegreen.greenmail.user.GreenMailUser;
+import jakarta.mail.Flags;
+import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.search.SearchTerm;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -114,6 +120,9 @@ public class ImapHostManagerImpl
 
             // Delete quota
             getStore().deleteQuota(user.getQualifiedMailboxName());
+
+            // Delete subscriptions
+            subscriptions.clear(user);
         } catch (FolderException e) {
             throw new IllegalStateException("Can not delete private mail account for " + user, e);
         }
@@ -267,17 +276,50 @@ public class ImapHostManagerImpl
     public Collection<MailFolder> listSubscribedMailboxes(GreenMailUser user,
                                                           String mailboxPattern)
         throws FolderException {
-        return listMailboxes(user, mailboxPattern, true);
-    }
+        String qualifiedPattern = getQualifiedMailboxName(user, mailboxPattern);
+        if (null == qualifiedPattern) {
+            return Collections.emptyList(); // Not accessible for user
+        }
+        String normalizedPattern = normalizeQualifiedName(qualifiedPattern);
+        String personalNamespace = USER_NAMESPACE + HIERARCHY_DELIMITER + user.getQualifiedMailboxName();
+        List<String> subscribedNames = subscriptions.getSubscriptions(user);
+        if (subscribedNames.isEmpty()) {
+            return Collections.emptyList();
+        }
 
-    /**
-     * @see ImapHostManager#listMailboxes
-     */
-    @Override
-    public Collection<MailFolder> listMailboxes(GreenMailUser user,
-                                                String mailboxPattern)
-        throws FolderException {
-        return listMailboxes(user, mailboxPattern, false);
+        // Preserve subscription order while deduplicating case-insensitively.
+        // Direct matches take precedence over '%' ancestor placeholders so a directly
+        // subscribed selectable parent is not downgraded to \Noselect.
+        Map<String, MailFolder> matches = new LinkedHashMap<>();
+        for (String subFullName : subscribedNames) {
+            if (matchesMailboxPattern(subFullName, normalizedPattern)) {
+                MailFolder folder = store.getMailbox(subFullName);
+                if (folder == null) {
+                    folder = new NonSelectableMailFolder(subFullName);
+                }
+                matches.putIfAbsent(subFullName.toLowerCase(Locale.ROOT), folder);
+            }
+        }
+
+        // RFC 3501 §6.3.9: When using LSUB with the '%' wildcard, matching ancestor
+        // hierarchy levels of subscribed descendants must be returned with \Noselect
+        // if not themselves subscribed.
+        if (normalizedPattern.endsWith("%")) {
+            int searchStart = personalNamespace.length() + 1;
+            for (String subFullName : subscribedNames) {
+                int dotIdx = subFullName.indexOf(HIERARCHY_DELIMITER_CHAR, searchStart);
+                while (dotIdx > 0) {
+                    String ancestor = subFullName.substring(0, dotIdx);
+                    String ancestorKey = ancestor.toLowerCase(Locale.ROOT);
+                    if (!matches.containsKey(ancestorKey) && matchesMailboxPattern(ancestor, normalizedPattern)) {
+                        matches.put(ancestorKey, new NonSelectableMailFolder(ancestor));
+                    }
+                    dotIdx = subFullName.indexOf(HIERARCHY_DELIMITER_CHAR, dotIdx + 1);
+                }
+            }
+        }
+
+        return new ArrayList<>(matches.values());
     }
 
     /**
@@ -285,30 +327,17 @@ public class ImapHostManagerImpl
      * TODO: Handle wildcards anywhere in store pattern
      * (currently only supported as last character of pattern)
      *
-     * @see com.icegreen.greenmail.imap.ImapHostManager#listMailboxes
+     * @see ImapHostManager#listMailboxes
      */
-    private Collection<MailFolder> listMailboxes(GreenMailUser user,
-                                                 String mailboxPattern,
-                                                 boolean subscribedOnly)
+    @Override
+    public Collection<MailFolder> listMailboxes(GreenMailUser user,
+                                                String mailboxPattern)
         throws FolderException {
-        List<MailFolder> mailboxes = new ArrayList<>();
         String qualifiedPattern = getQualifiedMailboxName(user, mailboxPattern);
         if (null == qualifiedPattern) {
-            return mailboxes; // Not accessible for user
+            return Collections.emptyList(); // Not accessible for user
         }
-
-        for (MailFolder folder : store.listMailboxes(qualifiedPattern)) {
-            if (subscribedOnly && !subscriptions.isSubscribed(user, folder)) {
-                // if not subscribed
-                folder = null;
-            }
-
-            if (folder != null) {
-                mailboxes.add(folder);
-            }
-        }
-
-        return mailboxes;
+        return new ArrayList<>(store.listMailboxes(qualifiedPattern));
     }
 
     /**
@@ -318,7 +347,7 @@ public class ImapHostManagerImpl
     public void subscribe(GreenMailUser user, String mailboxName)
         throws FolderException {
         MailFolder folder = getFolder(user, mailboxName, true);
-        subscriptions.subscribe(user, folder);
+        subscriptions.subscribe(user, folder.getFullName());
     }
 
     /**
@@ -327,8 +356,73 @@ public class ImapHostManagerImpl
     @Override
     public void unsubscribe(GreenMailUser user, String mailboxName)
         throws FolderException {
-        MailFolder folder = getFolder(user, mailboxName, true);
-        subscriptions.unsubscribe(user, folder);
+        String qualifiedName = getQualifiedMailboxName(user, mailboxName);
+        if (null == qualifiedName) {
+            throw new FolderException("No such folder : " + mailboxName);
+        }
+        String normalizedName = normalizeQualifiedName(qualifiedName);
+        boolean removed = subscriptions.unsubscribe(user, normalizedName);
+        if (!removed && store.getMailbox(qualifiedName) == null) {
+            throw new FolderException("No such folder : " + mailboxName);
+        }
+    }
+
+    private static String normalizeQualifiedName(String qualifiedName) {
+        StringTokenizer tokens = new StringTokenizer(qualifiedName, HIERARCHY_DELIMITER);
+        StringBuilder normalized = new StringBuilder();
+        while (tokens.hasMoreTokens()) {
+            if (normalized.length() > 0) {
+                normalized.append(HIERARCHY_DELIMITER_CHAR);
+            }
+            normalized.append(tokens.nextToken());
+        }
+        return normalized.toString();
+    }
+
+    /**
+     * Matches an IMAP mailbox full name against a pattern supporting '*' (zero or more of any
+     * character) and '%' (zero or more characters except the hierarchy delimiter).
+     * Comparison is case-insensitive, matching {@link InMemoryStore}'s mailbox lookup semantics.
+     */
+    static boolean matchesMailboxPattern(String name, String pattern) {
+        int nameLen = name.length();
+        int patternLen = pattern.length();
+        boolean[] dp = new boolean[nameLen + 1];
+        dp[0] = true;
+
+        for (int p = 0; p < patternLen; p++) {
+            char pc = pattern.charAt(p);
+            boolean[] next = new boolean[nameLen + 1];
+            if (pc == '*') {
+                boolean seenMatch = false;
+                for (int n = 0; n <= nameLen; n++) {
+                    if (dp[n]) {
+                        seenMatch = true;
+                    }
+                    next[n] = seenMatch;
+                }
+            } else if (pc == '%') {
+                boolean seenMatch = false;
+                for (int n = 0; n <= nameLen; n++) {
+                    if (n > 0 && name.charAt(n - 1) == HIERARCHY_DELIMITER_CHAR) {
+                        seenMatch = false;
+                    }
+                    if (dp[n]) {
+                        seenMatch = true;
+                    }
+                    next[n] = seenMatch;
+                }
+            } else {
+                char lowerPc = Character.toLowerCase(pc);
+                for (int n = 0; n < nameLen; n++) {
+                    if (dp[n] && Character.toLowerCase(name.charAt(n)) == lowerPc) {
+                        next[n + 1] = true;
+                    }
+                }
+            }
+            dp = next;
+        }
+        return dp[nameLen];
     }
 
     /**
@@ -387,43 +481,244 @@ public class ImapHostManagerImpl
      * TODO persist
      */
     private static class MailboxSubscriptions {
-        private final Map<String, List<String>> userSubs = new ConcurrentHashMap<>();
+        private final Map<String, Set<String>> userSubs = new ConcurrentHashMap<>();
 
         /**
-         * Subscribes the user to the store.
-         * TODO should this fail if already subscribed?
+         * Subscribes the user to the mailbox full name (deduplicated case-insensitively).
          *
-         * @param user   The user making the subscription
-         * @param folder The store to subscribe
+         * @param user     The user making the subscription
+         * @param fullName The qualified mailbox name to subscribe
          */
-        void subscribe(GreenMailUser user, MailFolder folder) {
-            getUserSubs(user).add(folder.getFullName());
+        void subscribe(GreenMailUser user, String fullName) {
+            Set<String> subs = getUserSubs(user);
+            synchronized (subs) {
+                for (String existing : subs) {
+                    if (existing.equalsIgnoreCase(fullName)) {
+                        return;
+                    }
+                }
+                subs.add(fullName);
+            }
         }
 
         /**
-         * Unsubscribes the user from this store.
-         * TODO should this fail if not already subscribed?
+         * Unsubscribes the user from the mailbox full name (matched case-insensitively).
          *
-         * @param user   The user making the request.
-         * @param folder The store to unsubscribe
+         * @param user     The user making the request.
+         * @param fullName The qualified mailbox name to unsubscribe.
+         * @return {@code true} if a matching subscription was removed.
          */
-        void unsubscribe(GreenMailUser user, MailFolder folder) {
-            getUserSubs(user).remove(folder.getFullName());
+        boolean unsubscribe(GreenMailUser user, String fullName) {
+            Set<String> subs = userSubs.get(user.getLogin());
+            if (subs == null) {
+                return false;
+            }
+            synchronized (subs) {
+                Iterator<String> it = subs.iterator();
+                while (it.hasNext()) {
+                    if (it.next().equalsIgnoreCase(fullName)) {
+                        it.remove();
+                        return true;
+                    }
+                }
+                return false;
+            }
         }
 
         /**
-         * Returns whether the user is subscribed to the specified store.
-         *
-         * @param user   The user to test.
-         * @param folder The store to test.
-         * @return <code>true</code> if the user is subscribed.
+         * Returns a snapshot of the user's subscribed qualified mailbox names.
          */
-        boolean isSubscribed(GreenMailUser user, MailFolder folder) {
-            return getUserSubs(user).contains(folder.getFullName());
+        List<String> getSubscriptions(GreenMailUser user) {
+            Set<String> subs = userSubs.get(user.getLogin());
+            if (subs == null) {
+                return Collections.emptyList();
+            }
+            synchronized (subs) {
+                return new ArrayList<>(subs);
+            }
         }
 
-        private List<String> getUserSubs(GreenMailUser user) {
-            return userSubs.computeIfAbsent(user.getLogin(), k -> new ArrayList<>());
+        void clear(GreenMailUser user) {
+            userSubs.remove(user.getLogin());
+        }
+
+        private Set<String> getUserSubs(GreenMailUser user) {
+            return userSubs.computeIfAbsent(user.getLogin(), k -> new LinkedHashSet<>());
+        }
+    }
+
+    /**
+     * Non-selectable {@link MailFolder} placeholder returned by {@code LSUB} for subscribed
+     * mailboxes that no longer exist in the store or for unsubscribed hierarchy ancestors
+     * matched via {@code %} (RFC 3501 §§6.3.9, 7.2.2-7.2.3).
+     */
+    private static final class NonSelectableMailFolder implements MailFolder {
+        private final String fullName;
+        private final String name;
+
+        NonSelectableMailFolder(String fullName) {
+            this.fullName = fullName;
+            int lastDelimiter = fullName.lastIndexOf(HIERARCHY_DELIMITER_CHAR);
+            this.name = lastDelimiter >= 0 ? fullName.substring(lastDelimiter + 1) : fullName;
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        @Override
+        public String getFullName() {
+            return fullName;
+        }
+
+        @Override
+        public boolean isSelectable() {
+            return false;
+        }
+
+        @Override
+        public Flags getAvailableFlags() {
+            return new Flags();
+        }
+
+        @Override
+        public Flags getPermanentFlags() {
+            return new Flags();
+        }
+
+        @Override
+        public int getMessageCount() {
+            return 0;
+        }
+
+        @Override
+        public int getRecentCount(boolean reset) {
+            return 0;
+        }
+
+        @Override
+        public long getUidValidity() {
+            return 0;
+        }
+
+        @Override
+        public int getFirstUnseen() {
+            return -1;
+        }
+
+        @Override
+        public int getUnseenCount() {
+            return 0;
+        }
+
+        @Override
+        public long getUIDNext() {
+            return 1;
+        }
+
+        @Override
+        public long appendMessage(MimeMessage message, Flags flags, Date internalDate) {
+            throw unsupported();
+        }
+
+        @Override
+        public void deleteAllMessages() {
+            throw unsupported();
+        }
+
+        @Override
+        public void expunge() throws FolderException {
+            throw new FolderException("Mailbox " + fullName + " is not selectable");
+        }
+
+        @Override
+        public void expunge(IdRange[] idRanges) {
+            throw unsupported();
+        }
+
+        @Override
+        public void addListener(FolderListener listener) {
+            throw unsupported();
+        }
+
+        @Override
+        public void removeListener(FolderListener listener) {
+            throw unsupported();
+        }
+
+        @Override
+        public void store(MovingMessage mail) {
+            throw unsupported();
+        }
+
+        @Override
+        public void store(MimeMessage mail) {
+            throw unsupported();
+        }
+
+        @Override
+        public StoredMessage getMessage(long uid) {
+            return null;
+        }
+
+        @Override
+        public long[] getMessageUids() {
+            return new long[0];
+        }
+
+        @Override
+        public long[] search(SearchTerm searchTerm) {
+            return new long[0];
+        }
+
+        @Override
+        public long copyMessage(long uid, MailFolder toFolder) throws FolderException {
+            throw new FolderException("Mailbox " + fullName + " is not selectable");
+        }
+
+        @Override
+        public long moveMessage(long uid, MailFolder toFolder) throws FolderException {
+            throw new FolderException("Mailbox " + fullName + " is not selectable");
+        }
+
+        @Override
+        public void setFlags(Flags flags, boolean value, long uid, FolderListener silentListener, boolean addUid) throws FolderException {
+            throw new FolderException("Mailbox " + fullName + " is not selectable");
+        }
+
+        @Override
+        public void replaceFlags(Flags flags, long uid, FolderListener silentListener, boolean addUid) throws FolderException {
+            throw new FolderException("Mailbox " + fullName + " is not selectable");
+        }
+
+        @Override
+        public int getMsn(long uid) throws FolderException {
+            throw new FolderException("Mailbox " + fullName + " is not selectable");
+        }
+
+        @Override
+        public void signalDeletion() {
+            // Nothing to notify for a non-existent/placeholder folder
+        }
+
+        @Override
+        public List<StoredMessage> getMessages(MsgRangeFilter msgRangeFilter) {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public List<StoredMessage> getMessages() {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public List<StoredMessage> getNonDeletedMessages() {
+            return Collections.emptyList();
+        }
+
+        private UnsupportedOperationException unsupported() {
+            return new UnsupportedOperationException("Mailbox " + fullName + " is not selectable");
         }
     }
 
