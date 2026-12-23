@@ -37,14 +37,17 @@ public class ImapIdleExpungeTest {
     }
 
     /**
-     * A new message, which is still to be reported with its RECENT count once the client is
-     * done with idling, must not get in the way of reporting the expunge.
+     * A new message followed by an expunge while idling must report EXISTS, RECENT,
+     * flag update, and EXPUNGE once each without a duplicate or stale EXISTS on DONE.
      */
     @Test
     public void idleReportsExpungeOnlyOnceAfterNewMessage() throws Exception {
-        assertThat(idleWhileOtherSessionExpunges(true))
-            .filteredOn(line -> line.endsWith("EXPUNGE"))
-            .containsExactly("* 1 EXPUNGE");
+        assertThat(idleWhileOtherSessionExpunges(true)).containsExactly(
+            "* 4 EXISTS",
+            "* 1 RECENT",
+            "* 1 FETCH (FLAGS (\\Deleted))",
+            "* 1 EXPUNGE",
+            "a3 OK IDLE completed.");
     }
 
     private List<String> idleWhileOtherSessionExpunges(boolean newMessageWhileIdling) throws IOException {
