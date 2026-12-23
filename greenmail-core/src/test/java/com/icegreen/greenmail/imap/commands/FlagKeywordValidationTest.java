@@ -48,4 +48,12 @@ public class FlagKeywordValidationTest {
         assertThatThrownBy(() -> flagList("(foo]bar)\r\n"))
                 .isInstanceOf(ProtocolException.class);
     }
+
+    @Test
+    public void rejectsReadOnlyRecentFlag() {
+        assertThatThrownBy(() -> flagList("(\\Recent)\r\n"))
+                .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> flagList("(\\Seen \\recent)\r\n"))
+                .isInstanceOf(ProtocolException.class);
+    }
 }

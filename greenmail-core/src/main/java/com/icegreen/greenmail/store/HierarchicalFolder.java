@@ -317,8 +317,11 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         StoredMessage message = mailMessages.get(msn - 1);
         // Clear every currently set flag, not only the system flags in ALL_FLAGS, so the
         // replace form of STORE also drops user keywords. getFlags() returns a copy, so
-        // clearing from it while mutating the message is safe.
-        message.setFlags(message.getFlags(), false);
+        // clearing from it while mutating the message is safe. Preserve \Recent because
+        // RFC 3501 §2.3.2 forbids clients from altering it.
+        Flags flagsToClear = message.getFlags();
+        flagsToClear.remove(Flags.Flag.RECENT);
+        message.setFlags(flagsToClear, false);
         message.setFlags(flags, true);
 
         recordUserFlags(flags);
