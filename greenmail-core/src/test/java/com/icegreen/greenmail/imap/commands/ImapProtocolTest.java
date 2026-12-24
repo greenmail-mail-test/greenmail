@@ -553,6 +553,23 @@ public class ImapProtocolTest {
         }
     }
 
+    @Test
+    public void testStatusItemsInAnyCase() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            for (String items : new String[]{"MESSAGES UNSEEN UIDNEXT", "messages unseen uidnext", "Messages Unseen UidNext"}) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command("STATUS INBOX (" + items + ")", null));
+                assertThat(ret[ret.length - 1].isOK()).as(items).isTrue();
+                assertThat(ret[0].toString()).as(items).startsWith("* STATUS \"INBOX\" (MESSAGES 10 UIDNEXT ").endsWith(" UNSEEN 10)");
+            }
+        } finally {
+            store.close();
+        }
+    }
+
     private static void doOkCommand(IMAPFolder folder, String command) throws MessagingException {
         Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
         assertThat(ret[ret.length - 1].isOK()).as(command).isTrue();

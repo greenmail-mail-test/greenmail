@@ -14,6 +14,8 @@ import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxEncoder; // NOSONAR
 
+import java.util.Locale;
+
 /**
  * Handles processing for the STATUS imap command.
  *
@@ -127,15 +129,16 @@ class StatusCommand extends AuthenticatedStateCommand {
 
         private void addItem(String nextWord, StatusDataItems items)
                 throws ProtocolException {
-            if (nextWord.equals(MESSAGES)) {
+            String item = nextWord.toUpperCase(Locale.ROOT);
+            if (item.equals(MESSAGES)) {
                 items.messages = true;
-            } else if (nextWord.equals(RECENT)) {
+            } else if (item.equals(RECENT)) {
                 items.recent = true;
-            } else if (nextWord.equals(UIDNEXT)) {
+            } else if (item.equals(UIDNEXT)) {
                 items.uidNext = true;
-            } else if (nextWord.equals(UIDVALIDITY)) {
+            } else if (item.equals(UIDVALIDITY)) {
                 items.uidValidity = true;
-            } else if (nextWord.equals(UNSEEN)) {
+            } else if (item.equals(UNSEEN)) {
                 items.unseen = true;
             } else {
                 throw new ProtocolException("Unknown status item: '" + nextWord + '\'');
