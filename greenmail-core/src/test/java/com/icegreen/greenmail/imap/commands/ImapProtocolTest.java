@@ -553,6 +553,34 @@ public class ImapProtocolTest {
         }
     }
 
+    @Test
+    public void testUidExpungeIncludesLastMessageForWildcard() throws Exception {
+        final MailFolder inbox = greenMail.getManagers().getImapHostManager().getInbox(user);
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            // The last message is not deleted, so the wildcard must not expunge the one before it
+            doOkCommand(folder, "STORE 1:9 +FLAGS (\\Deleted)");
+            doOkCommand(folder, "UID EXPUNGE *");
+            assertThat(inbox.getMessageCount()).isEqualTo(10);
+
+            doOkCommand(folder, "STORE 10 +FLAGS (\\Deleted)");
+            int expected = 10;
+            for (String command : new String[]{"UID EXPUNGE *", "UID EXPUNGE 9999:*", "UID EXPUNGE *:9999"}) {
+                doOkCommand(folder, command);
+                expected--;
+                assertThat(inbox.getMessages()).as(command)
+                    .extracting(m -> m.getMimeMessage().getSubject())
+                    .hasSize(expected).last().isEqualTo("Test search " + (expected - 1));
+            }
+        } finally {
+            store.close();
+        }
+    }
+
     private static void doOkCommand(IMAPFolder folder, String command) throws MessagingException {
         Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
         assertThat(ret[ret.length - 1].isOK()).as(command).isTrue();
