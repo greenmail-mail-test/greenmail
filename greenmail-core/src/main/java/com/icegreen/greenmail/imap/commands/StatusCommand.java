@@ -127,15 +127,15 @@ class StatusCommand extends AuthenticatedStateCommand {
 
         private void addItem(String nextWord, StatusDataItems items)
                 throws ProtocolException {
-            if (nextWord.equals(MESSAGES)) {
+            if (nextWord.equalsIgnoreCase(MESSAGES)) {
                 items.messages = true;
-            } else if (nextWord.equals(RECENT)) {
+            } else if (nextWord.equalsIgnoreCase(RECENT)) {
                 items.recent = true;
-            } else if (nextWord.equals(UIDNEXT)) {
+            } else if (nextWord.equalsIgnoreCase(UIDNEXT)) {
                 items.uidNext = true;
-            } else if (nextWord.equals(UIDVALIDITY)) {
+            } else if (nextWord.equalsIgnoreCase(UIDVALIDITY)) {
                 items.uidValidity = true;
-            } else if (nextWord.equals(UNSEEN)) {
+            } else if (nextWord.equalsIgnoreCase(UNSEEN)) {
                 items.unseen = true;
             } else {
                 throw new ProtocolException("Unknown status item: '" + nextWord + '\'');

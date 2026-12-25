@@ -169,7 +169,15 @@ public class SearchCommandParserTest {
             "KEYWORD foo(SEEN)",
             "LARGER abc",
             "LARGER -5",
-            "(SUBJECT )"
+            "(SUBJECT )",
+            "1(SEEN)",
+            "1:*(SEEN)",
+            "SEEN(UNSEEN)",
+            "SEQUENCE_SET 1:*",
+            "sequence_set 1:*",
+            "SEEN CHARSET UTF-8 ALL",
+            "(CHARSET UTF-8 ALL)",
+            "CHARSET UTF-8 CHARSET US-ASCII ALL"
         }) {
             assertThatThrownBy(() -> parse(invalid))
                 .as("expected ProtocolException for '%s'", invalid)

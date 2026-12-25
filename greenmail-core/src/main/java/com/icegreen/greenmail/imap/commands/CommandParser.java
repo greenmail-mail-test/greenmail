@@ -111,7 +111,7 @@ public class CommandParser {
                 return consumeLiteral(request);
             default:
                 String value = consumeWord(request);
-                if ("NIL".equals(value)) {
+                if ("NIL".equalsIgnoreCase(value)) {
                     return null;
                 } else {
                     throw new ProtocolException("Invalid nstring value: valid values are '\"...\"', '{12} CRLF *CHAR8', and 'NIL'.");

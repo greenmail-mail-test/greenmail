@@ -72,6 +72,7 @@ class SearchCommandParser extends CommandParser {
     SearchTerm searchTerm(ImapRequestLineReader request, Charset initialCharset, boolean allowCharsetClause)
         throws ProtocolException {
         Charset charset = initialCharset;
+        boolean canAcceptCharset = allowCharsetClause;
         // Stack contains mix of SearchOperator and SearchTerm instances
         // and will be processed in two steps
         Deque<Object> stack = new LinkedList<>();
@@ -85,11 +86,13 @@ class SearchCommandParser extends CommandParser {
             if (isAtomSpecial(next) && next != '*') {
                 // Parentheses?
                 if (next == '(') {
+                    canAcceptCharset = false;
                     request.consume();
                     request.consumeAll(CHR_SPACE);
 
                     stack.push(SearchOperator.GROUP);
                 } else if (next == ')') {
+                    canAcceptCharset = false;
                     request.consume();
                     request.consumeAll(CHR_SPACE);
 
@@ -100,15 +103,20 @@ class SearchCommandParser extends CommandParser {
                 }
             } else {
                 String token = consumeWordOnly(request, searchTokenCharValidator);
+                if (token.isEmpty() || !isTokenTerminator(request.nextChar())) {
+                    throw new ProtocolException("Invalid character: '" + request.nextChar() + "' in search criteria");
+                }
                 // Sequence-set?
                 if (SEQUENCE.matcher(token).matches()) {
+                    canAcceptCharset = false;
                     stack.push(SearchTermBuilder.create(SearchKey.SEQUENCE_SET).addParameter(token).build());
                 }
                 // Charset?
                 else if (CHARSET_TOKEN.equalsIgnoreCase(token)) {
-                    if (!allowCharsetClause) {
-                        throw new ProtocolException("CHARSET keyword is not allowed in SORT search criteria");
+                    if (!canAcceptCharset) {
+                        throw new ProtocolException("CHARSET clause is only allowed at the beginning of SEARCH criteria");
                     }
+                    canAcceptCharset = false;
                     // If the server does not support the specified [CHARSET], it MUST
                     // return a tagged NO response (not a BAD).  This response SHOULD
                     // contain the BADCHARSET response code, which MAY list the
@@ -122,8 +130,12 @@ class SearchCommandParser extends CommandParser {
                         throw ex;
                     }
                 } else {
+                    canAcceptCharset = false;
                     // Term?
                     SearchKey key = SearchKey.valueOf(token.toUpperCase(Locale.ROOT));
+                    if (key == SearchKey.SEQUENCE_SET) {
+                        throw new ProtocolException("Unsupported search key '" + token + '\'');
+                    }
                     // Operator?
                     if (key == SearchKey.NOT) {
                         stack.push(SearchOperator.NOT);
