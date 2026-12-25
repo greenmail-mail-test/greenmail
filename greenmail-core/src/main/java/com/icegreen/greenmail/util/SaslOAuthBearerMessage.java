@@ -1,7 +1,5 @@
 package com.icegreen.greenmail.util;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -90,13 +88,13 @@ public class SaslOAuthBearerMessage {
         if (message == null) {
             throw new IllegalArgumentException("Invalid Base64 input: message must not be null");
         }
-        final byte[] decodedBytes;
+        final String decoded;
         try {
-            decodedBytes = Base64.getDecoder().decode(message);
+            decoded = EncodingUtil.decodeBase64(message);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid Base64 input: " + e.getMessage(), e);
         }
-        return parse(new String(decodedBytes, StandardCharsets.UTF_8));
+        return parse(decoded);
     }
 
     /**
@@ -149,7 +147,12 @@ public class SaslOAuthBearerMessage {
                     || !value.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
                     throw new IllegalArgumentException("Invalid OAUTHBEARER auth value");
                 }
-                accessToken = value.substring(BEARER_PREFIX.length());
+                // RFC 7628 §3.1: auth-value = "Bearer" 1*SP b64token
+                int tokenStart = BEARER_PREFIX.length();
+                while (tokenStart < value.length() && value.charAt(tokenStart) == ' ') {
+                    tokenStart++;
+                }
+                accessToken = value.substring(tokenStart);
                 if (accessToken.trim().isEmpty()) {
                     throw new IllegalArgumentException("Empty OAUTHBEARER access token");
                 }

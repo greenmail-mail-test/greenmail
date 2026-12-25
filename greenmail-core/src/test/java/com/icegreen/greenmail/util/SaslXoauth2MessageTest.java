@@ -23,6 +23,8 @@ public class SaslXoauth2MessageTest {
     @Test
     public void testInvalidBase64Input() {
         assertThrows(IllegalArgumentException.class, () -> SaslXoauth2Message.parseBase64Encoded("invalid_base64_string"));
+        String invalidUtf8 = Base64.getEncoder().encodeToString(new byte[]{(byte) 0xFF, (byte) 0xFE});
+        assertThrows(IllegalArgumentException.class, () -> SaslXoauth2Message.parseBase64Encoded(invalidUtf8));
     }
 
     @Test

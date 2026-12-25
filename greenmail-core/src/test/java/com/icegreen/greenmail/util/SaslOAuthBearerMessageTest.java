@@ -36,6 +36,12 @@ public class SaslOAuthBearerMessageTest {
             "n,,\u0001auth=bearer tok456\u0001\u0001");
         assertThat(withoutUser.getUsername()).isNull();
         assertThat(withoutUser.getAccessToken()).isEqualTo("tok456");
+
+        // RFC 7628 §3.1: auth-value = "Bearer" 1*SP b64token
+        SaslOAuthBearerMessage multiSpace = SaslOAuthBearerMessage.parse(
+            "n,a=alice@example.com,\u0001auth=Bearer   tok789\u0001\u0001");
+        assertThat(multiSpace.getUsername()).isEqualTo("alice@example.com");
+        assertThat(multiSpace.getAccessToken()).isEqualTo("tok789");
     }
 
     @Test
@@ -60,12 +66,16 @@ public class SaslOAuthBearerMessageTest {
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(null));
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parseBase64Encoded(null));
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parseBase64Encoded("!!!not-base64!!!"));
+        // Invalid UTF-8 byte sequence inside valid Base64
+        String invalidUtf8 = Base64.getEncoder().encodeToString(new byte[]{(byte) 0xFF, (byte) 0xFE});
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parseBase64Encoded(invalidUtf8));
         // Dummy/discovery response (single %x01) has no auth token
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("\u0001"));
         // Missing auth attribute or empty Bearer token
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001host=h\u0001\u0001"));
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=\u0001\u0001"));
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Bearer \u0001\u0001"));
+        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Bearer   \u0001\u0001"));
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Basic abc\u0001\u0001"));
         // Invalid GS2 headers
         assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("y,,\u0001auth=Bearer tok\u0001\u0001"));

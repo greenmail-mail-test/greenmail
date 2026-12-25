@@ -582,9 +582,9 @@ public class POP3CommandTest {
 
             // "=" is a zero-length initial response (RFC 5034 §4), NOT a continuation prompt
             printStream.print("AUTH PLAIN =" + CRLF);
-            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected PLAIN format");
             printStream.print("AUTH XOAUTH2 =" + CRLF);
-            assertThat(reader.readLine()).startsWith("-ERR Authentication failed");
+            assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected XOAUTH2 format");
 
             // Session remains synchronized and valid auth succeeds
             printStream.print("AUTH PLAIN " + validPlain + CRLF);
@@ -1585,6 +1585,35 @@ public class POP3CommandTest {
     }
 
     @Test
+    public void authRejectsMalformedUtf8InBase64Payloads() throws Exception {
+        greenMail.getUserManager().createUser("utf8@localhost", "utf8", "pwd");
+        // Valid Base64 wrapping invalid UTF-8 bytes (0xFF, 0xFE)
+        String invalidUtf8Plain = Base64.getEncoder().encodeToString(
+            new byte[]{0, 'u', 't', 'f', '8', (byte) 0xFF, 0, 'p', 'w', 'd'});
+        String invalidUtf8Bytes = Base64.getEncoder().encodeToString(new byte[]{(byte) 0xFF, (byte) 0xFE});
+
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+
+            printStream.print("AUTH PLAIN " + invalidUtf8Plain + CRLF);
+            assertThat(reader.readLine()).contains("-ERR Authentication failed").contains("Invalid UTF-8 encoding");
+
+            printStream.print("AUTH LOGIN " + invalidUtf8Bytes + CRLF);
+            assertThat(reader.readLine()).contains("-ERR Authentication failed").contains("Invalid UTF-8 encoding");
+
+            printStream.print("AUTH XOAUTH2 " + invalidUtf8Bytes + CRLF);
+            assertThat(reader.readLine()).contains("-ERR Authentication failed").contains("Invalid UTF-8 encoding");
+
+            printStream.print("AUTH OAUTHBEARER " + invalidUtf8Bytes + CRLF);
+            assertThat(reader.readLine()).contains("-ERR Authentication failed").contains("Invalid UTF-8 encoding");
+
+            // Session remains synchronized and valid auth succeeds.
+            printStream.print("AUTH PLAIN " + base64("\u0000utf8\u0000pwd") + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
+        });
+    }
+
+    @Test
     public void noArgCommandsRejectTrailingArgumentsAndSpaces() throws Exception {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
@@ -1936,15 +1965,20 @@ public class POP3CommandTest {
             printStream.print("!!!bad!!!" + CRLF);
             assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected base64 encoding");
 
-            // Blank username and CR/LF injection rejected
+            // Empty initial response ("="), empty continuation, blank username, and CR/LF injection
+            // in username are rejected immediately without prompting for a password.
+            printStream.print("AUTH LOGIN =" + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: invalid credentials");
+
+            printStream.print("AUTH LOGIN" + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_USERNAME_CHALLENGE);
+            printStream.print(CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: invalid credentials");
+
             printStream.print("AUTH LOGIN " + blankUserB64 + CRLF);
-            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
-            printStream.print(passB64 + CRLF);
             assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: invalid credentials");
 
             printStream.print("AUTH LOGIN " + crlfUserB64 + CRLF);
-            assertThat(reader.readLine()).isEqualTo(AuthCommand.LOGIN_PASSWORD_CHALLENGE);
-            printStream.print(passB64 + CRLF);
             assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed: invalid credentials");
 
             printStream.print("AUTH LOGIN " + userB64 + CRLF);
@@ -2054,11 +2088,25 @@ public class POP3CommandTest {
             printStream.print("!!!bad-ack!!!" + CRLF);
             assertThat(reader.readLine()).startsWith("-ERR Authentication failed, expected base64 encoding");
 
+            // Non-%x01 valid base64 acknowledgement during error challenge (RFC 7628 §3.2.2).
+            printStream.print("AUTH OAUTHBEARER " + wrongTokenPayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo(AuthCommand.OAUTHBEARER_ERROR_CHALLENGE);
+            printStream.print(base64("not-ctrl-a") + CRLF);
+            assertThat(reader.readLine()).isEqualTo("-ERR Authentication failed, expected OAUTHBEARER error acknowledgement");
+
             // Valid initial-response AUTH OAUTHBEARER succeeds.
             printStream.print("AUTH OAUTHBEARER " + validPayload + CRLF);
             assertThat(reader.readLine()).isEqualTo("+OK");
             printStream.print("STAT" + CRLF);
             assertThat(reader.readLine()).isEqualTo("+OK 0 0");
+        });
+
+        // Valid initial-response AUTH OAUTHBEARER with multiple SP after "Bearer" (RFC 7628 §3.1) succeeds.
+        String multiSpacePayload = base64("n,a=bearer@localhost,\u0001auth=Bearer   valid-token\u0001\u0001");
+        withConnection((printStream, reader) -> {
+            assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
+            printStream.print("AUTH OAUTHBEARER " + multiSpacePayload + CRLF);
+            assertThat(reader.readLine()).isEqualTo("+OK");
         });
 
         // Two-step continuation AUTH OAUTHBEARER + [IN-USE] lock contention while active
@@ -2084,7 +2132,7 @@ public class POP3CommandTest {
 
         // Auto-creates user when authentication is disabled
         greenMail.getUserManager().setAuthRequired(false);
-        String autoPayload = base64("n,a=autobearer@localhost,\u0001auth=Bearer anytoken\u0001\u0001");
+        String autoPayload = base64("n,a=autobearer@localhost,\u0001auth=Bearer   anytoken\u0001\u0001");
         withConnection((printStream, reader) -> {
             assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");
             printStream.print("AUTH OAUTHBEARER " + autoPayload + CRLF);
