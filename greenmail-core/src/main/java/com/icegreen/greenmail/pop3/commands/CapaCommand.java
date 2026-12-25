@@ -43,7 +43,9 @@ public class CapaCommand extends Pop3Command {
             return;
         }
         conn.printlnOk();
-        conn.printlnResponseLine("IMPLEMENTATION GreenMail Server v" + BuildInfo.INSTANCE.getProjectVersion());
+        // RFC 2449 §6.9: single-token IMPLEMENTATION value (no internal spaces).
+        String version = BuildInfo.INSTANCE.getProjectVersion().replace(' ', '-');
+        conn.printlnResponseLine("IMPLEMENTATION GreenMail-" + version);
         conn.printlnResponseLine("UIDL");
         conn.printlnResponseLine("TOP");
         conn.printlnResponseLine("USER");

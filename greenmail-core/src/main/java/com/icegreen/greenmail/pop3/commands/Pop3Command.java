@@ -129,13 +129,27 @@ public abstract class Pop3Command {
     }
 
     /**
-     * Formats an exception for a POP3 {@code -ERR} response without exposing the Java class FQN.
+     * Formats an exception for a POP3 {@code -ERR} response without exposing the Java class FQN
+     * and without allowing an arbitrary leading {@code '['} to be misinterpreted as an RFC 2449 §8
+     * extended response code when passed directly to {@link Pop3Connection#printlnErr(String)}.
      *
      * @param e the exception
      * @return the exception message if non-empty, or the simple class name
      */
     protected static String errorMessage(Exception e) {
         String message = e.getMessage();
-        return (message != null && !message.isEmpty()) ? message : e.getClass().getSimpleName();
+        if (message == null || message.isEmpty()) {
+            return e.getClass().getSimpleName();
+        }
+        for (int i = 0; i < message.length(); i++) {
+            char c = message.charAt(i);
+            if (c > 0x20 && c <= 0x7E) {
+                if (c == '[') {
+                    return "Error: " + message;
+                }
+                break;
+            }
+        }
+        return message;
     }
 }
