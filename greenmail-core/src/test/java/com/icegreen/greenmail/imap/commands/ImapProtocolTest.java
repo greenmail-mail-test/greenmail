@@ -2150,6 +2150,164 @@ public class ImapProtocolTest {
         }
     }
 
+    @Test
+    public void testParenthesizedSearchKeysAndUidSequenceValidation() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+            long uid1 = folder.getUID(folder.getMessage(1));
+            long uid2 = folder.getUID(folder.getMessage(2));
+            long uid10 = folder.getUID(folder.getMessage(10));
+
+            SoftAssertions softly = new SoftAssertions();
+            for (String[] cmdAndExpected : new String[][]{
+                {"SEARCH (UID " + uid1 + ")", "1"},
+                {"SEARCH (UID *)", "10"},
+                {"SEARCH (UID " + uid1 + ":" + uid2 + ")", "1 2"},
+                {"UID SEARCH (UID " + uid10 + ")", String.valueOf(uid10)},
+                {"SEARCH (LARGER 1)", "1 2 3 4 5 6 7 8 9 10"},
+                {"SEARCH (SUBJECT 0)", "1"},
+                {"SEARCH (FROM bar@localhost)", "1 2 3 4 5 6 7 8 9 10"},
+                {"SEARCH (SINCE 01-Jan-2000)", "1 2 3 4 5 6 7 8 9 10"}
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmdAndExpected[0], null));
+                softly.assertThat(ret[ret.length - 1].isOK()).as(cmdAndExpected[0]).isTrue();
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+            }
+
+            for (String invalid : new String[]{
+                "SEARCH UID \"1:*\"",
+                "SEARCH UID ,*",
+                "SEARCH UID 1,,*",
+                "SEARCH UID 1:*,",
+                "SEARCH KEYWORD foo(SEEN)"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(invalid, null));
+                softly.assertThat(ret[ret.length - 1].isBAD()).as(invalid).isTrue();
+            }
+            softly.assertAll();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testSearchAndSortRespectPendingUnnotifiedExpunges() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try (IMAPStore secondStore = greenMail.getImap().createStore()) {
+            IMAPFolder folderA = (IMAPFolder) store.getFolder("INBOX");
+            folderA.open(Folder.READ_WRITE);
+
+            // Reduce INBOX to 3 messages (MSNs 1, 2, 3) before opening session B
+            folderA.setFlags(new int[]{4, 5, 6, 7, 8, 9, 10}, new Flags(Flags.Flag.DELETED), true);
+            folderA.expunge();
+            assertThat(folderA.getMessageCount()).isEqualTo(3);
+            long uid2 = folderA.getUID(folderA.getMessage(2));
+            long uid3 = folderA.getUID(folderA.getMessage(3));
+
+            // Session B expunges message 1 while Session A still sees MSNs 1, 2, 3
+            secondStore.connect("foo@localhost", "pwd");
+            IMAPFolder folderB = (IMAPFolder) secondStore.getFolder("INBOX");
+            folderB.open(Folder.READ_WRITE);
+            folderB.setFlags(new int[]{1}, new Flags(Flags.Flag.DELETED), true);
+            folderB.expunge();
+            folderB.close(false);
+
+            // Session A has not received * 1 EXPUNGE yet: MSNs 2 and 3 remain 2 and 3 in SEARCH and SORT
+            SoftAssertions softly = new SoftAssertions();
+            for (String[] cmdAndExpected : new String[][]{
+                {"SEARCH 1", ""},
+                {"SEARCH 2", "2"},
+                {"SEARCH 3", "3"},
+                {"SEARCH 2:3", "2 3"},
+                {"SEARCH *", "3"},
+                {"SORT (DATE) UTF-8 2", "2"},
+                {"SORT (DATE) UTF-8 2:3", "2 3"}
+            }) {
+                Response[] ret = doOkCommand(folderA, cmdAndExpected[0]);
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+                softly.assertThat(ret)
+                    .as("%s must not emit EXPUNGE", cmdAndExpected[0])
+                    .noneMatch(r -> r instanceof IMAPResponse && ((IMAPResponse) r).keyEquals("EXPUNGE"));
+            }
+            softly.assertAll();
+
+            // UID SEARCH evaluates against pre-EXPUNGE MSNs (finding uid2 & uid3) and may then emit * 1 EXPUNGE
+            Response[] uidSearch = doOkCommand(folderA, "UID SEARCH 2:3");
+            assertThat(uidSearch[0].getRest()).isEqualTo(uid2 + " " + uid3);
+            assertThat(uidSearch).anyMatch(r -> r instanceof IMAPResponse && ((IMAPResponse) r).keyEquals("EXPUNGE"));
+
+            // After * 1 EXPUNGE has been delivered, MSNs shift to 1 and 2
+            Response[] search1 = doOkCommand(folderA, "SEARCH 1");
+            assertThat(search1[0].getRest()).isEqualTo("1");
+            Response[] search2 = doOkCommand(folderA, "SEARCH 2");
+            assertThat(search2[0].getRest()).isEqualTo("2");
+            Response[] search3 = doOkCommand(folderA, "SEARCH 3");
+            assertThat(search3[0].getRest()).isEmpty();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testSortCharsetQuotedUnsupportedAndLiteralPropagation() throws Exception {
+        // Store a message with non-ASCII UTF-8 subject
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getInbox(user);
+        MimeMessage utf8Msg = new MimeMessage(greenMail.getImap().createSession());
+        utf8Msg.setSubject("UTF8 match \u00e4\u03A0", "UTF-8");
+        utf8Msg.setText("body");
+        inbox.store(utf8Msg);
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            // Quoted charset is valid per RFC 5256 §5
+            Response[] quotedCharset = doOkCommand(folder, "SORT (DATE) \"UTF-8\" 1:2");
+            assertThat(quotedCharset[0].getRest()).isEqualTo("1 2");
+
+            // Unsupported charset in SORT and SEARCH must return NO [BADCHARSET]
+            for (String cmd : new String[]{
+                "SORT (DATE) X-UNSUPPORTED-CHARSET ALL",
+                "SORT (DATE) \"X-UNSUPPORTED-CHARSET\" ALL",
+                "SEARCH CHARSET X-UNSUPPORTED-CHARSET ALL"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                Response completion = ret[ret.length - 1];
+                assertThat(completion.isNO()).as(cmd).isTrue();
+                assertThat(completion.toString()).as(cmd).contains("[BADCHARSET]");
+            }
+
+            // Invalid SORT syntax: CHARSET keyword in SORT search criteria, dangling/duplicate REVERSE, missing search criteria
+            for (String cmd : new String[]{
+                "SORT (DATE) UTF-8 CHARSET UTF-8 ALL",
+                "SORT (REVERSE) UTF-8 ALL",
+                "SORT (REVERSE REVERSE DATE) UTF-8 ALL",
+                "SORT (DATE) UTF-8",
+                "SORT (DATE UTF-8 ALL"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as(cmd).isTrue();
+            }
+
+            // SORT charset must be propagated to decode non-ASCII literal search strings (RFC 5256 §3)
+            Argument args = new Argument();
+            Argument criteria = new Argument();
+            criteria.writeAtom("DATE");
+            args.writeArgument(criteria);
+            args.writeAtom("UTF-8");
+            args.writeAtom("SUBJECT");
+            args.writeBytes("\u00e4\u03A0".getBytes(StandardCharsets.UTF_8));
+            Response[] sortLiteral = (Response[]) folder.doCommand(protocol -> protocol.command("SORT", args));
+            assertThat(sortLiteral[sortLiteral.length - 1].isOK()).isTrue();
+            assertThat(sortLiteral[0].getRest()).isEqualTo("11");
+        } finally {
+            store.close();
+        }
+    }
+
     private String msnListToUidString(Map<Integer, Long> uids, int... msnList) {
         StringBuilder buf = new StringBuilder();
         for (int msn : msnList) {

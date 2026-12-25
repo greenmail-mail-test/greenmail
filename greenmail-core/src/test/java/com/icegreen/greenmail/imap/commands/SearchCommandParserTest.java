@@ -8,8 +8,10 @@ import jakarta.mail.search.*;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class SearchCommandParserTest {
     @Test
@@ -130,8 +132,53 @@ public class SearchCommandParserTest {
         assertThat(searchTerm).isEqualTo(expectedTerm);
     }
 
+    @Test
+    public void testParenthesizedTypedSearchKeys() throws ProtocolException {
+        SearchTermBuilder.UidSearchTerm uid1 = (SearchTermBuilder.UidSearchTerm) parse("(UID 1)");
+        assertThat(uid1.match(1)).isTrue();
+        assertThat(uid1.match(2)).isFalse();
+
+        SearchTermBuilder.UidSearchTerm uidWildcard = (SearchTermBuilder.UidSearchTerm) parse("(UID *)");
+        assertThat(uidWildcard.match(IdRange.VALUE_WILDCARD)).isTrue();
+        assertThat(uidWildcard.match(1)).isFalse();
+
+        SearchTermBuilder.UidSearchTerm uidRange = (SearchTermBuilder.UidSearchTerm) parse("(UID 1:*)");
+        assertThat(uidRange.match(1)).isTrue();
+        assertThat(uidRange.match(IdRange.VALUE_WILDCARD)).isTrue();
+
+        assertThat(parse("(LARGER 5)")).isEqualTo(new SizeTerm(ComparisonTerm.GT, 5));
+        assertThat(parse("(SMALLER 100)")).isEqualTo(new SizeTerm(ComparisonTerm.LT, 100));
+        assertThat(parse("(SUBJECT foo)")).isEqualTo(new SubjectTerm("foo"));
+        assertThat(parse("(SUBJECT \"a)b\")")).isEqualTo(new SubjectTerm("a)b"));
+        assertThat(parse("(FROM smith)")).isEqualTo(new FromStringTerm("smith"));
+        assertThat(parse("(HEADER Message-ID <abc@def>)")).isEqualTo(new HeaderTerm("Message-ID", "<abc@def>"));
+        assertThat(parse("(SINCE 01-Jan-2010)")).isInstanceOf(ReceivedDateTerm.class);
+        assertThat(parse("(SINCE \"01-Jan-2010\")")).isInstanceOf(ReceivedDateTerm.class);
+    }
+
+    @Test
+    public void testRejectsMalformedTypedSearchArguments() {
+        for (String invalid : new String[]{
+            "UID \"1:*\"",
+            "UID ,*",
+            "UID 1,,*",
+            "UID 1:*,",
+            "UID 1:",
+            "KEYWORD *",
+            "KEYWORD foo*",
+            "KEYWORD foo(SEEN)",
+            "LARGER abc",
+            "LARGER -5",
+            "(SUBJECT )"
+        }) {
+            assertThatThrownBy(() -> parse(invalid))
+                .as("expected ProtocolException for '%s'", invalid)
+                .isInstanceOf(ProtocolException.class);
+        }
+    }
+
     private SearchTerm parse(String line) throws ProtocolException {
-        final byte[] bytes = (line.endsWith("\n") ? line : (line + '\n')).getBytes();
+        final byte[] bytes = (line.endsWith("\n") ? line : (line + '\n')).getBytes(StandardCharsets.ISO_8859_1);
         ByteArrayInputStream ins = new ByteArrayInputStream(bytes);
         return new SearchCommandParser().searchTerm(new ImapRequestLineReader(ins, null));
     }

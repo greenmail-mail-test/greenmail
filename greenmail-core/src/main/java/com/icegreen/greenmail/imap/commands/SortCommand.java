@@ -44,8 +44,8 @@ class SortCommand extends SelectedStateCommand implements UidEnabledCommand {
         try {
             sortTerm = sortCommandParser.sortTerm(request);
         } catch (UnsupportedCharsetException e) {
-            // Unsupported charset => return "NO"
-            response.commandFailed(this, "Sort command does not support charset " + e.getMessage());
+            // Unsupported charset => return "NO [BADCHARSET]" (RFC 5256 §3, RFC 3501 §6.4.4)
+            response.commandFailed(this, "BADCHARSET", "Sort command does not support charset " + e.getMessage());
             return;
         } catch (IllegalArgumentException e) {
             // Unknown sort key or search key => return "BAD"

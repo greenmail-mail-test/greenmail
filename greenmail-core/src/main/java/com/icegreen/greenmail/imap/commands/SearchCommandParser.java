@@ -36,6 +36,10 @@ class SearchCommandParser extends CommandParser {
     private final Logger log = LoggerFactory.getLogger(SearchCommandParser.class);
     private static final String CHARSET_TOKEN = "CHARSET";
 
+    private static final CharacterValidator UNQUOTED_STRING_CHAR_VALIDATOR = chr -> chr != ')';
+    private static final CharacterValidator DECIMAL_DIGIT_CHAR_VALIDATOR = chr -> chr >= '0' && chr <= '9';
+    private final CharacterValidator searchTokenCharValidator = new SearchTokenCharValidator();
+
     /**
      * Marker for stack when parsing search
      */
@@ -48,8 +52,10 @@ class SearchCommandParser extends CommandParser {
      */
     protected enum DataFormats {
         ATOM,
-        STRING
-        // Complete further types on demand
+        STRING,
+        SEQUENCE_SET,
+        NUMBER,
+        DATE
     }
 
     /**
@@ -60,7 +66,12 @@ class SearchCommandParser extends CommandParser {
      */
     public SearchTerm searchTerm(ImapRequestLineReader request)
         throws ProtocolException {
-        Charset charset = StandardCharsets.US_ASCII; // Default
+        return searchTerm(request, StandardCharsets.US_ASCII, true);
+    }
+
+    SearchTerm searchTerm(ImapRequestLineReader request, Charset initialCharset, boolean allowCharsetClause)
+        throws ProtocolException {
+        Charset charset = initialCharset;
         // Stack contains mix of SearchOperator and SearchTerm instances
         // and will be processed in two steps
         Deque<Object> stack = new LinkedList<>();
@@ -88,13 +99,16 @@ class SearchCommandParser extends CommandParser {
                     throw new ProtocolException("Unsupported or misplaced character <" + next + "> in search criteria");
                 }
             } else {
-                String token = consumeWordOnly(request, new SearchTokenCharValidator());
+                String token = consumeWordOnly(request, searchTokenCharValidator);
                 // Sequence-set?
                 if (SEQUENCE.matcher(token).matches()) {
                     stack.push(SearchTermBuilder.create(SearchKey.SEQUENCE_SET).addParameter(token).build());
                 }
                 // Charset?
                 else if (CHARSET_TOKEN.equalsIgnoreCase(token)) {
+                    if (!allowCharsetClause) {
+                        throw new ProtocolException("CHARSET keyword is not allowed in SORT search criteria");
+                    }
                     // If the server does not support the specified [CHARSET], it MUST
                     // return a tagged NO response (not a BAD).  This response SHOULD
                     // contain the BADCHARSET response code, which MAY list the
@@ -161,18 +175,69 @@ class SearchCommandParser extends CommandParser {
         String paramValue;
         switch (key.getArgDataFormat()) {
             case STRING:
-                paramValue = string(request, charset);
+                paramValue = searchString(request, charset);
                 break;
             case ATOM:
                 paramValue = atomOnly(request);
-                if (request.nextChar() == '*') { // Not part of an atom, and no new sequence-set either
-                    throw new ProtocolException("Invalid character: '*' in argument of " + key);
+                if (paramValue.isEmpty() || !isTokenTerminator(request.nextChar())) {
+                    throw new ProtocolException("Invalid character: '" + request.nextChar() + "' in argument of " + key);
                 }
                 break;
+            case SEQUENCE_SET: {
+                char next = request.nextWordChar();
+                if (next == '"' || next == '{') {
+                    throw new ProtocolException("Invalid sequence-set argument for " + key);
+                }
+                paramValue = consumeWordOnly(request, searchTokenCharValidator);
+                if (!SEQUENCE.matcher(paramValue).matches() || !isTokenTerminator(request.nextChar())) {
+                    throw new ProtocolException("Invalid sequence-set '" + paramValue + "' in argument of " + key);
+                }
+                break;
+            }
+            case NUMBER:
+                paramValue = consumeWordOnly(request, DECIMAL_DIGIT_CHAR_VALIDATOR);
+                if (paramValue.isEmpty() || !isTokenTerminator(request.nextChar())) {
+                    throw new ProtocolException("Invalid number argument for " + key);
+                }
+                break;
+            case DATE: {
+                char next = request.nextWordChar();
+                if (next == '"') {
+                    paramValue = consumeQuoted(request);
+                } else {
+                    paramValue = consumeWordOnly(request, UNQUOTED_STRING_CHAR_VALIDATOR);
+                    if (paramValue.isEmpty()) {
+                        throw new ProtocolException("Missing date argument for " + key);
+                    }
+                }
+                break;
+            }
             default:
                 throw new IllegalStateException("Argument type " + key.getArgDataFormat() + " not implemented for key " + key);
         }
         searchTermBuilder.addParameter(paramValue);
+    }
+
+    private String searchString(ImapRequestLineReader request, Charset charset) throws ProtocolException {
+        char next = request.nextWordChar();
+        switch (next) {
+            case '"':
+                return consumeQuoted(request);
+            case '{':
+                return new String(consumeLiteralAsBytes(request), charset);
+            default:
+                // Unquoted astring in SEARCH stops before ')' so parenthesized criteria like
+                // (SUBJECT foo) or (HEADER Message-ID <id>) do not consume the closing ')'.
+                String value = consumeWordOnly(request, UNQUOTED_STRING_CHAR_VALIDATOR);
+                if (value.isEmpty()) {
+                    throw new ProtocolException("Missing or invalid search argument at '" + next + '\'');
+                }
+                return value;
+        }
+    }
+
+    private static boolean isTokenTerminator(char c) {
+        return c == ' ' || c == ')' || c == '\r' || c == '\n' || c == '\t';
     }
 
     private SearchTerm handleOperators(Deque<Object> stack) throws ProtocolException {

@@ -389,11 +389,9 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         synchronized (mailMessages) {
             for (int i = 0; i < mailMessages.size(); i++) {
                 StoredMessage mailMessage = mailMessages.get(i);
-                // Update message sequence number for potential sequence set search
-                // https://www.rfc-editor.org/rfc/rfc3501#page-10
-                mailMessage.updateMessageNumber(i + 1);
-                mailMessage.setLastMessage(i == mailMessages.size() - 1);
-                if (searchTerm.match(mailMessage.getMimeMessage())) {
+                // Evaluate with thread-local MSN and last-message state so concurrent sessions
+                // do not clobber shared StoredMessage instances (RFC 3501 §2.3.1.2 / §9).
+                if (mailMessage.match(searchTerm, i + 1, i == mailMessages.size() - 1)) {
                     matchedMessages.add(mailMessage);
                 }
             }

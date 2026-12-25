@@ -9,6 +9,7 @@ package com.icegreen.greenmail.store;
 import jakarta.mail.Flags;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.search.SearchTerm;
 
 import java.util.Date;
 
@@ -20,10 +21,24 @@ import java.util.Date;
  * @author Darrell DeBoer <darrell@apache.org>
  */
 public class StoredMessage {
+    private static final ThreadLocal<SearchContext> SEARCH_CONTEXT = new ThreadLocal<>();
+
     private UidAwareMimeMessage mimeMessage;
     private Date receivedDate;
     private long uid;
     private SimpleMessageAttributes attributes;
+
+    private static final class SearchContext {
+        final UidAwareMimeMessage target;
+        final int messageNumber;
+        final boolean lastMessage;
+
+        SearchContext(UidAwareMimeMessage target, int messageNumber, boolean lastMessage) {
+            this.target = target;
+            this.messageNumber = messageNumber;
+            this.lastMessage = lastMessage;
+        }
+    }
 
     /**
      * Wraps a mime message and provides support for uid.
@@ -64,9 +79,25 @@ public class StoredMessage {
         }
 
         /**
+         * @return the message sequence number, using the active thread-local search view when present.
+         */
+        @Override
+        public int getMessageNumber() {
+            SearchContext ctx = SEARCH_CONTEXT.get();
+            if (ctx != null && ctx.target == this) {
+                return ctx.messageNumber;
+            }
+            return super.getMessageNumber();
+        }
+
+        /**
          * @return true, if this was the last message of its folder when the folder was last searched.
          */
         public boolean isLastMessage() {
+            SearchContext ctx = SEARCH_CONTEXT.get();
+            if (ctx != null && ctx.target == this) {
+                return ctx.lastMessage;
+            }
             return lastMessage;
         }
 
@@ -138,6 +169,24 @@ public class StoredMessage {
 
     public MailMessageAttributes getAttributes() {
         return attributes;
+    }
+
+    /**
+     * Evaluates {@code searchTerm} against this message using a thread-local MSN and last-message
+     * view, avoiding shared-state mutations across concurrent sessions.
+     */
+    public boolean match(SearchTerm searchTerm, int messageNumber, boolean lastMessage) {
+        SearchContext previous = SEARCH_CONTEXT.get();
+        SEARCH_CONTEXT.set(new SearchContext(mimeMessage, messageNumber, lastMessage));
+        try {
+            return searchTerm.match(mimeMessage);
+        } finally {
+            if (previous != null) {
+                SEARCH_CONTEXT.set(previous);
+            } else {
+                SEARCH_CONTEXT.remove();
+            }
+        }
     }
 
     /**
