@@ -50,8 +50,8 @@ class SearchCommand extends SelectedStateCommand implements UidEnabledCommand {
         try {
             searchTerm = searchParser.searchTerm(request);
         } catch (UnsupportedCharsetException e) {
-            // Not support => return "NO"
-            response.commandFailed(this, "Search command does not support charset " + e.getMessage());
+            // Not supported => return "NO [BADCHARSET]" (RFC 3501 §6.4.4)
+            response.commandFailed(this, "BADCHARSET", "Search command does not support charset " + e.getMessage());
             return;
         } catch (IllegalArgumentException ex) {
             // Not support => return "BAD"

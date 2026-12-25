@@ -317,7 +317,22 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public long[] search(SearchTerm searchTerm) {
-        return folder.search(searchTerm);
+        List<StoredMessage> messages = folder.getMessages();
+        List<StoredMessage> matchedMessages = new ArrayList<>();
+        for (int i = 0; i < messages.size(); i++) {
+            StoredMessage mailMessage = messages.get(i);
+            int adjustedMsn = adjustMsnForExpunged(i + 1);
+            boolean isLastMessage = i == messages.size() - 1;
+            if (mailMessage.match(searchTerm, adjustedMsn, isLastMessage)) {
+                matchedMessages.add(mailMessage);
+            }
+        }
+
+        long[] matchedUids = new long[matchedMessages.size()];
+        for (int i = 0; i < matchedUids.length; i++) {
+            matchedUids[i] = matchedMessages.get(i).getUid();
+        }
+        return matchedUids;
     }
 
     @Override

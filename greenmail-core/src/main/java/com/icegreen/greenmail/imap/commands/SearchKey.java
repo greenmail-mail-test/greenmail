@@ -87,7 +87,7 @@ public enum SearchKey {
     SUBJECT(1, true),
     TO(1, true),
     TEXT(1, true),
-    UID(1),
+    UID(1, false, DataFormats.SEQUENCE_SET),
     UNANSWERED(),
     UNDELETED(),
     UNDRAFT(),
@@ -98,16 +98,16 @@ public enum SearchKey {
      * &lt;sequence set&gt; - Messages with message sequence numbers corresponding
      * to the specified message sequence number set.
      */
-    SEQUENCE_SET(1),
+    SEQUENCE_SET(1, false, DataFormats.SEQUENCE_SET),
     OR(2),
-    SINCE(1),
-    ON(1),
-    BEFORE(1),
-    SENTSINCE(1),
-    SENTON(1),
-    SENTBEFORE(1),
-    LARGER(1),
-    SMALLER(1);
+    SINCE(1, false, DataFormats.DATE),
+    ON(1, false, DataFormats.DATE),
+    BEFORE(1, false, DataFormats.DATE),
+    SENTSINCE(1, false, DataFormats.DATE),
+    SENTON(1, false, DataFormats.DATE),
+    SENTBEFORE(1, false, DataFormats.DATE),
+    LARGER(1, false, DataFormats.NUMBER),
+    SMALLER(1, false, DataFormats.NUMBER);
 
     private int minArgs = 0; // expected additional arguments
     private boolean operator = false; // Is an operator, such as AND, OR, NOT ...
