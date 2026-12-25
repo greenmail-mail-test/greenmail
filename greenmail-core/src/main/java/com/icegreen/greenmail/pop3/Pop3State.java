@@ -28,11 +28,13 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 
 public class Pop3State {
-    private static final Set<MailFolder> LOCKED_MAILDROPS =
-        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    // Scoped per UserManager (shared across POP3/POP3S on the same server instance) using weak keys
+    // so abandoned server instances and their folders can be garbage collected without leaking.
+    private static final Map<UserManager, Set<MailFolder>> MAILDROP_LOCKS = new WeakHashMap<>();
 
     private final UserManager manager;
     private GreenMailUser user;
@@ -41,8 +43,8 @@ public class Pop3State {
     private final ImapHostManager imapHostManager;
     private List<StoredMessage> sessionMessages = Collections.emptyList();
     private final Set<Long> deletedMessageUids = new HashSet<>();
-    // Per-session POP3 octet size cache for sessionMessages; kept across DELE/RSET and cleared on
-    // re-authentication (not cleared in expungeDeleted/releaseLock, as Pop3State is discarded on quit/disconnect).
+    // Per-session POP3 octet size cache for sessionMessages; kept across DELE/RSET
+    // (not cleared in expungeDeleted/releaseLock, as Pop3State is discarded on quit/disconnect).
     private final Map<StoredMessage, Long> messageOctetSizes = new IdentityHashMap<>();
 
     public Pop3State(UserManager manager) {
@@ -66,7 +68,7 @@ public class Pop3State {
         this.user = user;
     }
 
-    public boolean isAuthenticated() {
+    public synchronized boolean isAuthenticated() {
         return inbox != null;
     }
 
@@ -74,8 +76,11 @@ public class Pop3State {
         return manager.isAuthRequired();
     }
 
-    public void authenticate(String pass)
+    public synchronized void authenticate(String pass)
             throws UserException, FolderException {
+        if (inbox != null || lockedInbox != null) {
+            throw new UserException("Already authenticated");
+        }
         if (user == null) {
             throw new UserException("No user selected");
         }
@@ -87,20 +92,19 @@ public class Pop3State {
         if (userInbox == null) {
             throw new FolderException("No inbox found for user '" + user.getLogin() + "'");
         }
-        if (!LOCKED_MAILDROPS.add(userInbox)) {
+        if (!acquireMaildropLock(manager, userInbox)) {
             throw new MaildropLockedException("Maildrop already locked");
         }
+        lockedInbox = userInbox;
         try {
-            synchronized (this) {
-                lockedInbox = userInbox;
-            }
             sessionMessages = Collections.unmodifiableList(userInbox.getMessages());
+            deletedMessageUids.clear();
             messageOctetSizes.clear();
-        } catch (RuntimeException e) {
+            inbox = userInbox;
+        } catch (RuntimeException | Error e) {
             releaseLock();
             throw e;
         }
-        inbox = userInbox;
     }
 
     /**
@@ -108,12 +112,35 @@ public class Pop3State {
      */
     public synchronized void releaseLock() {
         if (lockedInbox != null) {
-            LOCKED_MAILDROPS.remove(lockedInbox);
+            releaseMaildropLock(manager, lockedInbox);
             lockedInbox = null;
         }
     }
 
-    public MailFolder getFolder() {
+    private static boolean acquireMaildropLock(UserManager manager, MailFolder folder) {
+        synchronized (MAILDROP_LOCKS) {
+            Set<MailFolder> locks = MAILDROP_LOCKS.get(manager);
+            if (locks == null) {
+                locks = Collections.newSetFromMap(new IdentityHashMap<>());
+                MAILDROP_LOCKS.put(manager, locks);
+            }
+            return locks.add(folder);
+        }
+    }
+
+    private static void releaseMaildropLock(UserManager manager, MailFolder folder) {
+        synchronized (MAILDROP_LOCKS) {
+            Set<MailFolder> locks = MAILDROP_LOCKS.get(manager);
+            if (locks != null) {
+                locks.remove(folder);
+                if (locks.isEmpty()) {
+                    MAILDROP_LOCKS.remove(manager);
+                }
+            }
+        }
+    }
+
+    public synchronized MailFolder getFolder() {
         return inbox;
     }
 
@@ -176,21 +203,38 @@ public class Pop3State {
     /**
      * Permanently removes only the messages marked as deleted in this POP3 session (RFC 1939 §6 UPDATE state).
      */
-    public void expungeDeleted() {
+    public synchronized void expungeDeleted() {
         if (inbox == null || deletedMessageUids.isEmpty()) {
             return;
         }
         List<IdRange> ranges = new ArrayList<>(deletedMessageUids.size());
-        for (Long uid : deletedMessageUids) {
-            StoredMessage msg = inbox.getMessage(uid);
-            if (msg != null) {
-                msg.setFlag(Flags.Flag.DELETED, true);
-                ranges.add(new IdRange(uid));
+        List<StoredMessage> newlyFlagged = new ArrayList<>(deletedMessageUids.size());
+        try {
+            for (Long uid : deletedMessageUids) {
+                StoredMessage msg = inbox.getMessage(uid);
+                if (msg != null) {
+                    if (!msg.isSet(Flags.Flag.DELETED)) {
+                        msg.setFlag(Flags.Flag.DELETED, true);
+                        newlyFlagged.add(msg);
+                    }
+                    ranges.add(new IdRange(uid));
+                }
             }
-        }
-        deletedMessageUids.clear();
-        if (!ranges.isEmpty()) {
-            inbox.expunge(ranges.toArray(new IdRange[0]));
+            if (!ranges.isEmpty()) {
+                inbox.expunge(ranges.toArray(new IdRange[0]));
+            }
+            deletedMessageUids.clear();
+        } catch (RuntimeException | Error e) {
+            for (StoredMessage msg : newlyFlagged) {
+                try {
+                    if (inbox.getMessage(msg.getUid()) != null) {
+                        msg.setFlag(Flags.Flag.DELETED, false);
+                    }
+                } catch (RuntimeException ignored) {
+                    // Preserve original expunge failure
+                }
+            }
+            throw e;
         }
     }
 
