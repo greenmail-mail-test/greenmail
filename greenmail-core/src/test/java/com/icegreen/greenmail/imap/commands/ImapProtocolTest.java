@@ -474,9 +474,14 @@ public class ImapProtocolTest {
             assertThat(((FetchResponse) ret[1]).getNumber()).isEqualTo(2);
             assertThat(((FetchResponse) ret[1]).getItem(UID.class).uid).isEqualTo(uid2);
 
-            // Non-UID FETCH with lower bound above MSN count (and below last UID) + '*' must still return last message
+            // Non-UID FETCH with lower bound above MSN count (even when below last UID) must return BAD (RFC 3501 §9)
             ret = (Response[]) folder.doCommand(
                 protocol -> protocol.command("FETCH 5:* (UID)", null));
+            assertThat(ret[ret.length - 1].isBAD()).isTrue();
+
+            // Non-UID FETCH with valid in-range lower bound + '*' returns the last message
+            ret = (Response[]) folder.doCommand(
+                protocol -> protocol.command("FETCH 2:* (UID)", null));
             assertThat(ret).hasSize(2); // 1 FETCH response + tagged OK
             assertThat(ret[1].isOK()).isTrue();
             assertThat(((FetchResponse) ret[0]).getNumber()).isEqualTo(2);
@@ -520,14 +525,14 @@ public class ImapProtocolTest {
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
             folder.open(Folder.READ_WRITE);
 
-            for (String command : new String[]{"STORE *", "STORE 99:*", "UID STORE *", "UID STORE 9999:*"}) {
+            for (String command : new String[]{"STORE *", "STORE 10:*", "UID STORE *", "UID STORE 9999:*"}) {
                 doOkCommand(folder, "STORE 1:10 -FLAGS (\\Flagged)");
                 doOkCommand(folder, command + " +FLAGS (\\Flagged)");
                 assertThat(inbox.getMessages()).as(command).filteredOn(m -> m.isSet(Flags.Flag.FLAGGED))
                     .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 9");
             }
 
-            for (String command : new String[]{"COPY *", "COPY 99:*", "UID COPY *", "UID COPY 9999:*"}) {
+            for (String command : new String[]{"COPY *", "COPY 10:*", "UID COPY *", "UID COPY 9999:*"}) {
                 doOkCommand(folder, command + " Trash");
                 assertThat(trash.getMessages()).as(command)
                     .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 9");
@@ -536,7 +541,7 @@ public class ImapProtocolTest {
 
             // Each MOVE makes the message before it the last one
             int expected = 9;
-            for (String command : new String[]{"MOVE *", "MOVE 99:*", "UID MOVE *", "UID MOVE 9999:*"}) {
+            for (String command : new String[]{"MOVE *", "MOVE 9:*", "UID MOVE *", "UID MOVE 9999:*"}) {
                 doOkCommand(folder, command + " Trash");
                 assertThat(trash.getMessages()).as(command)
                     .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search " + expected--);
@@ -1997,6 +2002,149 @@ public class ImapProtocolTest {
             ret = (Response[]) folder.doCommand(protocol -> protocol.command("LSUB \"\" \"%\"", null));
             assertThat(ret).hasSize(1);
             assertThat(ret[0].isOK()).isTrue();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testEmptyMailboxRejectsNonUidSequenceSetAndAllowsUidSequenceSet() throws Exception {
+        final ImapHostManager imapHostManager = greenMail.getManagers().getImapHostManager();
+        imapHostManager.createMailbox(user, "EmptyBox");
+        imapHostManager.createMailbox(user, "TargetBox");
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder emptyBox = (IMAPFolder) store.getFolder("EmptyBox");
+            emptyBox.open(Folder.READ_WRITE);
+
+            // RFC 3501 §9: '*' and any MSN on an empty mailbox must return tagged BAD
+            for (String cmd : new String[]{
+                "FETCH * (FLAGS)",
+                "FETCH 1 (FLAGS)",
+                "FETCH 1:* (FLAGS)",
+                "STORE * +FLAGS (\\Seen)",
+                "STORE 1 +FLAGS (\\Seen)",
+                "COPY * \"TargetBox\"",
+                "COPY 1 \"TargetBox\"",
+                "MOVE * \"TargetBox\"",
+                "MOVE 1 \"TargetBox\""
+            }) {
+                Response[] ret = (Response[]) emptyBox.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as(cmd).isTrue();
+            }
+
+            // RFC 3501 §6.4.8: UID commands on an empty mailbox must still return OK with no data
+            for (String cmd : new String[]{
+                "UID FETCH * (FLAGS)",
+                "UID FETCH 1:* (FLAGS)",
+                "UID STORE * +FLAGS (\\Seen)",
+                "UID COPY * \"TargetBox\"",
+                "UID MOVE * \"TargetBox\""
+            }) {
+                Response[] ret = doOkCommand(emptyBox, cmd);
+                assertThat(ret).as(cmd).noneMatch(r -> r instanceof FetchResponse);
+            }
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testOutOfRangeMsnRejectedWithTaggedBadWhileUidAccepted() throws Exception {
+        final ImapHostManager imapHostManager = greenMail.getManagers().getImapHostManager();
+        final MailFolder inbox = imapHostManager.getInbox(user);
+        final MailFolder target = imapHostManager.createMailbox(user, "TargetBox");
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            // Leave 2 messages in INBOX (EXISTS = 2)
+            folder.setFlags(new int[]{3, 4, 5, 6, 7, 8, 9, 10}, new Flags(Flags.Flag.DELETED), true);
+            folder.expunge();
+            assertThat(folder.getMessageCount()).isEqualTo(2);
+
+            // RFC 3501 §9: MSNs > EXISTS (including <high>:*, ranges, and 0) return tagged BAD without side effects
+            for (String cmd : new String[]{
+                "FETCH 0 (FLAGS)",
+                "FETCH 99 (FLAGS)",
+                "FETCH 1:99 (FLAGS)",
+                "FETCH 99:* (FLAGS)",
+                "STORE 0 +FLAGS (\\Flagged)",
+                "STORE 99 +FLAGS (\\Flagged)",
+                "STORE 99:* +FLAGS (\\Flagged)",
+                "STORE 1,99 +FLAGS (\\Flagged)",
+                "COPY 99 \"TargetBox\"",
+                "COPY 99:* \"TargetBox\"",
+                "COPY 1,99 \"TargetBox\"",
+                "MOVE 99 \"TargetBox\"",
+                "MOVE 99:* \"TargetBox\"",
+                "MOVE 1,99 \"TargetBox\""
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as(cmd).isTrue();
+            }
+
+            // Atomic validation: rejected 1,99 commands must not have modified message 1 or copied/moved it
+            assertThat(inbox.getMessageCount()).isEqualTo(2);
+            assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.FLAGGED)).isFalse();
+            assertThat(target.getMessageCount()).isZero();
+
+            // RFC 3501 §6.4.8: Non-existent UIDs return tagged OK without error
+            for (String cmd : new String[]{
+                "UID FETCH 999 (FLAGS)",
+                "UID STORE 999 +FLAGS (\\Flagged)",
+                "UID COPY 999 \"TargetBox\"",
+                "UID MOVE 999 \"TargetBox\""
+            }) {
+                doOkCommand(folder, cmd);
+            }
+            assertThat(inbox.getMessageCount()).isEqualTo(2);
+            assertThat(target.getMessageCount()).isZero();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testMsnBoundsRespectPendingUnnotifiedExpunges() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try (IMAPStore secondStore = greenMail.getImap().createStore()) {
+            IMAPFolder folderA = (IMAPFolder) store.getFolder("INBOX");
+            folderA.open(Folder.READ_WRITE);
+
+            // Reduce INBOX to 2 messages before opening session B
+            folderA.setFlags(new int[]{3, 4, 5, 6, 7, 8, 9, 10}, new Flags(Flags.Flag.DELETED), true);
+            folderA.expunge();
+            assertThat(folderA.getMessageCount()).isEqualTo(2);
+
+            // Session B expunges message 1 while Session A still sees 2 messages
+            secondStore.connect("foo@localhost", "pwd");
+            IMAPFolder folderB = (IMAPFolder) secondStore.getFolder("INBOX");
+            folderB.open(Folder.READ_WRITE);
+            folderB.setFlags(new int[]{1}, new Flags(Flags.Flag.DELETED), true);
+            folderB.expunge();
+            folderB.close(false);
+
+            // Session A has not received * 1 EXPUNGE yet: MSN 2 is still valid, MSN 3 is out of range
+            Response[] fetch2 = doOkCommand(folderA, "FETCH 2 (FLAGS)");
+            assertThat(((FetchResponse) fetch2[0]).getNumber()).isEqualTo(2);
+            assertThat(fetch2).noneMatch(r -> r instanceof IMAPResponse && ((IMAPResponse) r).keyEquals("EXPUNGE"));
+
+            Response[] fetch3 = (Response[]) folderA.doCommand(protocol -> protocol.command("FETCH 3 (FLAGS)", null));
+            assertThat(fetch3[fetch3.length - 1].isBAD()).isTrue();
+
+            // NOOP delivers * 1 EXPUNGE; now client-visible count is 1, so MSN 2 is out of range
+            Response[] noop = doOkCommand(folderA, "NOOP");
+            assertThat(noop).anyMatch(r -> r instanceof IMAPResponse && ((IMAPResponse) r).keyEquals("EXPUNGE"));
+            Response[] fetch2AfterNoop = (Response[]) folderA.doCommand(protocol -> protocol.command("FETCH 2 (FLAGS)", null));
+            assertThat(fetch2AfterNoop[fetch2AfterNoop.length - 1].isBAD()).isTrue();
+
+            Response[] fetch1AfterNoop = doOkCommand(folderA, "FETCH 1 (FLAGS)");
+            assertThat(fetch1AfterNoop).hasSize(2);
+            assertThat(((FetchResponse) fetch1AfterNoop[0]).getNumber()).isEqualTo(1);
         } finally {
             store.close();
         }

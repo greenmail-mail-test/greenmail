@@ -69,6 +69,9 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         ImapSessionFolder mailbox = session.getSelected();
+        if (!useUids) {
+            validateMsnSequenceSet(idSet, mailbox);
+        }
         List<StoredMessage> messages = mailbox.getMessages();
         boolean includesWildcard = includes(idSet, IdRange.VALUE_WILDCARD);
         for (int i = 0; i < messages.size(); i++) {
