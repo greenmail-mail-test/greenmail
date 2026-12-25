@@ -35,6 +35,5 @@ public class StlsCommand extends Pop3Command {
         }
         conn.printlnOk();
         conn.upgradeToSsl();
-        state.setUser(null);
     }
 }

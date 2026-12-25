@@ -32,6 +32,24 @@ public class Pop3Connection {
      */
     public static final int MAX_STATUS_LINE_LENGTH = 510;
 
+    /**
+     * Hard ceiling on total characters drained per unterminated command line before aborting
+     * the connection to prevent unbounded loops on continuous non-LF streams.
+     */
+    public static final int MAX_DRAIN_LINE_LENGTH = 65536;
+
+    /**
+     * Thrown when a client streams more than {@link #MAX_DRAIN_LINE_LENGTH} characters without a
+     * line terminator.
+     */
+    public static final class LineDrainLimitExceededException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        public LineDrainLimitExceededException(String message) {
+            super(message);
+        }
+    }
+
     private static final String OK_PREFIX = "+OK";
     private static final String ERR_PREFIX = "-ERR";
 
@@ -81,8 +99,16 @@ public class Pop3Connection {
         clientAddress = this.socket.getInetAddress();
     }
 
+    /**
+     * @deprecated Use {@link #quit()} to close the connection through the handler lifecycle.
+     */
+    @Deprecated
     public void close() throws IOException {
-        socket.close();
+        if (handler != null) {
+            handler.close();
+        } else {
+            socket.close();
+        }
     }
 
     public void quit() {
@@ -323,18 +349,22 @@ public class Pop3Connection {
     /**
      * Reads a single terminated line ({@code CRLF}, or bare {@code LF}) while buffering at most
      * {@code maxLength + 1} characters and draining any remaining characters through the line
-     * terminator. Bare {@code CR} octets not followed by {@code LF} are preserved as data rather
+     * terminator (up to {@code Math.max(MAX_DRAIN_LINE_LENGTH, maxLength + 1)} characters).
+     * Bare {@code CR} octets not followed by {@code LF} are preserved as data rather
      * than splitting the command line.
      * Returns {@code null} on EOF before a line terminator is reached so a truncated command on
      * abrupt disconnect is never executed (RFC 1939 §3).
      *
      * @param maxLength maximum expected line length
      * @return the line (truncated to {@code maxLength + 1} characters if longer), or {@code null} on EOF
+     * @throws LineDrainLimitExceededException if the line exceeds the maximum drain limit without a terminator
      * @throws IOException if reading fails
      */
     public String readLine(int maxLength) throws IOException {
         StringBuilder sb = new StringBuilder();
         boolean prevCr = false;
+        int maxDrain = Math.max(MAX_DRAIN_LINE_LENGTH, maxLength + 1);
+        int drained = 0;
         while (true) {
             int c = in.read();
             if (c < 0) {
@@ -348,6 +378,10 @@ public class Pop3Connection {
                     sb.append('\r');
                 }
                 prevCr = false;
+            }
+            if (++drained > maxDrain) {
+                throw new LineDrainLimitExceededException(
+                    "Command line exceeded maximum drain limit of " + maxDrain + " characters");
             }
             if (c == '\r') {
                 prevCr = true;

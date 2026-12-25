@@ -1,6 +1,7 @@
 package com.icegreen.greenmail.pop3;
 
 import com.icegreen.greenmail.imap.ImapHostManagerImpl;
+import com.icegreen.greenmail.pop3.commands.Pop3Command;
 import com.icegreen.greenmail.pop3.commands.Pop3CommandRegistry;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.InMemoryStore;
@@ -164,7 +165,7 @@ public class Pop3HandlerTest {
         assertThat(lines[4]).isEqualTo("+OK"); // USER user
         assertThat(lines[5]).isEqualTo("+OK"); // PASS pwd
         assertThat(lines[6]).startsWith("+OK"); // DELE 1
-        assertThat(lines[7]).startsWith("-ERR Command 'QUIT' not recognized"); // QUIT\r (bare CR stripped in -ERR)
+        assertThat(lines[7]).isEqualTo("-ERR Invalid command syntax"); // QUIT\r (valid command name with bare CR)
         assertThat(lines[8]).startsWith("-ERR Command 'NOOPSTAT' not recognized"); // NOOP\rSTAT
         assertThat(lines[9]).startsWith("+OK"); // RSET (session still alive)
         assertThat(lines[10]).startsWith("+OK"); // QUIT
@@ -236,6 +237,116 @@ public class Pop3HandlerTest {
         nextSession.authenticate("pwd");
         assertThat(nextSession.isAuthenticated()).isTrue();
         nextSession.releaseLock();
+    }
+
+    @Test
+    public void unterminatedStreamBeyondDrainLimitSendsErrClosesAndReleasesLock() throws Exception {
+        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
+
+        byte[] prefix = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        InputStream infiniteNonLf = new InputStream() {
+            private int pos = 0;
+
+            @Override
+            public int read() {
+                if (pos < prefix.length) {
+                    return prefix[pos++] & 0xFF;
+                }
+                return 'A';
+            }
+        };
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Socket socket = socketWithStreams(infiniteNonLf, out);
+        Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
+
+        assertThatCode(handler::run).doesNotThrowAnyException();
+        assertThat(handler.isQuitting()).isTrue();
+
+        String[] lines = out.toString(StandardCharsets.ISO_8859_1).split("\r\n");
+        assertThat(lines).hasSize(4);
+        assertThat(lines[0]).startsWith("+OK POP3 GreenMail Server v");
+        assertThat(lines[1]).isEqualTo("+OK");
+        assertThat(lines[2]).isEqualTo("+OK");
+        assertThat(lines[3]).isEqualTo("-ERR Command line too long");
+
+        // Maildrop lock must have been released.
+        Pop3State nextSession = new Pop3State(userManager);
+        nextSession.setUser(user);
+        nextSession.authenticate("pwd");
+        assertThat(nextSession.isAuthenticated()).isTrue();
+        nextSession.releaseLock();
+    }
+
+    @Test
+    public void controlCharsInRecognizedCommandNameReportInvalidCommandSyntax() throws Exception {
+        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        byte[] input = "STAT\t\r\nNOOP\u0000\r\nFOO\tBAR\r\nQUIT\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Socket socket = socketWithStreams(new ByteArrayInputStream(input), out);
+        Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
+        handler.run();
+
+        String[] lines = out.toString(StandardCharsets.ISO_8859_1).split("\r\n");
+        assertThat(lines).hasSize(5);
+        assertThat(lines[0]).startsWith("+OK POP3 GreenMail Server v");
+        assertThat(lines[1]).isEqualTo("-ERR Invalid command syntax");
+        assertThat(lines[2]).isEqualTo("-ERR Invalid command syntax");
+        assertThat(lines[3]).isEqualTo("-ERR Command 'FOOBAR' not recognized");
+        assertThat(lines[4]).startsWith("+OK");
+    }
+
+    @Test
+    public void unexpectedRuntimeExceptionExitsCleanlyAndReleasesLock() throws Exception {
+        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
+
+        Pop3CommandRegistry failingRegistry = new Pop3CommandRegistry() {
+            @Override
+            public Pop3Command getCommand(String name) {
+                if ("NOOP".equals(name)) {
+                    return new Pop3Command() {
+                        @Override
+                        public boolean isValidForState(Pop3State state) {
+                            return true;
+                        }
+
+                        @Override
+                        public void execute(Pop3Connection conn, Pop3State state, String cmd) {
+                            throw new RuntimeException("unexpected boom");
+                        }
+                    };
+                }
+                return super.getCommand(name);
+            }
+        };
+
+        byte[] input = "USER user\r\nPASS pwd\r\nNOOP\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Socket socket = socketWithStreams(new ByteArrayInputStream(input), out);
+        Pop3Handler handler = new Pop3Handler(failingRegistry, userManager, socket, ServerSetupTest.POP3);
+
+        assertThatCode(handler::run).doesNotThrowAnyException();
+        assertThat(handler.isQuitting()).isTrue();
+
+        Pop3State nextSession = new Pop3State(userManager);
+        nextSession.setUser(user);
+        nextSession.authenticate("pwd");
+        assertThat(nextSession.isAuthenticated()).isTrue();
+        nextSession.releaseLock();
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void deprecatedConnectionCloseDelegatesToHandlerLifecycle() throws Exception {
+        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        Socket socket = socketWithStreams(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream());
+        Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
+        Pop3Connection conn = new Pop3Connection(handler, socket);
+
+        assertThat(handler.isQuitting()).isFalse();
+        conn.close();
+        assertThat(handler.isQuitting()).isTrue();
     }
 
     private static Socket socketWithStreams(InputStream in, OutputStream out) {
