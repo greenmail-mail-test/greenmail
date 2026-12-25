@@ -10,11 +10,7 @@ import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
 import com.icegreen.greenmail.store.StoredMessage;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.StringReader;
-import java.util.ArrayList;
-import java.util.List;
+import java.io.ByteArrayOutputStream;
 
 
 public class TopCommand
@@ -27,7 +23,7 @@ public class TopCommand
     @Override
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
-        final List<String> responseLines;
+        final ByteArrayOutputStream wireBuffer;
         try {
             String[] cmdLine = cmd.split(" ", -1);
             if (cmdLine.length != 3) {
@@ -52,11 +48,18 @@ public class TopCommand
                 return;
             }
 
-            responseLines = new ArrayList<>();
-            try (BufferedReader in = new BufferedReader(
-                    new StringReader(getRawMessage(msg.getMimeMessage())))) {
-                collectHeaders(in, responseLines);
-                collectLines(in, responseLines, numLines);
+            // Stream directly into a CRLF-normalized, dot-stuffed byte buffer and abort
+            // serialization as soon as headers + blank line + numLines body lines are collected,
+            // avoiding buffering large message bodies (e.g. TOP <msg> 0).
+            wireBuffer = new ByteArrayOutputStream();
+            Pop3MessageOutputStream topOut = new Pop3MessageOutputStream(wireBuffer, numLines);
+            try {
+                msg.getMimeMessage().writeTo(topOut);
+                topOut.finish();
+            } catch (Exception e) {
+                if (!topOut.isLimitReached() || !Pop3MessageOutputStream.isLimitReachedCause(e)) {
+                    throw e;
+                }
             }
         } catch (Exception e) {
             log.warn("TOP command failed", e);
@@ -65,37 +68,11 @@ public class TopCommand
         }
 
         conn.printlnOk();
-        for (String line : responseLines) {
-            writeLine(conn, line);
+        if (!conn.checkError() && wireBuffer.size() > 0) {
+            conn.writeRaw(wireBuffer);
         }
-        conn.println(".");
-    }
-
-    private static void collectHeaders(BufferedReader in, List<String> out)
-            throws IOException {
-        boolean sawBlankLine = false;
-        String line;
-        while ((line = in.readLine()) != null) {
-            out.add(line);
-            if (line.isEmpty()) {
-                sawBlankLine = true;
-                break;
-            }
-        }
-        // RFC 1939 §7: TOP always sends the blank line separating headers from body.
-        if (!sawBlankLine) {
-            out.add("");
-        }
-    }
-
-    private static void collectLines(BufferedReader in, List<String> out,
-                                     int numLines)
-            throws IOException {
-        int count = 0;
-        String line;
-        while (count < numLines && (line = in.readLine()) != null) {
-            out.add(line);
-            count++;
+        if (!conn.checkError()) {
+            conn.println(".");
         }
     }
 
@@ -107,15 +84,5 @@ public class TopCommand
             return 0;
         }
         return parseMessageNumber(arg);
-    }
-
-    // RFC 1939 §3: any line of a multi-line response that begins with the
-    // termination octet must be byte-stuffed with an extra '.'.
-    private static void writeLine(Pop3Connection conn, String line) {
-        if (line.startsWith(".")) {
-            conn.println("." + line);
-        } else {
-            conn.println(line);
-        }
     }
 }

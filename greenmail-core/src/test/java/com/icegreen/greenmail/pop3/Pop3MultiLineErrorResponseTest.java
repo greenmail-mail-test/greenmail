@@ -275,7 +275,7 @@ public class Pop3MultiLineErrorResponseTest {
     @Test
     public void topEmitsSeparatingBlankLineForHeaderOnlyMessageWithoutBlankLine() throws Exception {
         String headerOnly = "Subject: header-only\r\nFrom: f@localhost\r\n";
-        StoredMessage msg = new TestStoredMessage(rawWritingMessage(headerOnly), new Date(), 1L);
+        StoredMessage msg = messageWithCustomMime(1L, rawWritingMessage(headerOnly));
 
         for (String cmd : new String[]{"TOP 1 0", "TOP 1 5"}) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -303,6 +303,88 @@ public class Pop3MultiLineErrorResponseTest {
         assertThat(out2.toString(StandardCharsets.ISO_8859_1))
             .isEqualTo("-ERR Error:  [IN-USE] disguised\r\n")
             .doesNotStartWith("-ERR [");
+    }
+
+    @Test
+    public void topAbortsSerializationEarlyWithoutBufferingRemainingBody() throws Exception {
+        AtomicInteger bodyLinesWritten = new AtomicInteger();
+        MimeMessage base = GreenMailUtil.newMimeMessage("Subject: big\r\n\r\n");
+        MimeMessage streamingMsg = new MimeMessage(base) {
+            @Override
+            public void writeTo(OutputStream os) throws IOException {
+                os.write("Subject: big\r\nFrom: f@localhost\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                for (int i = 1; i <= 1000; i++) {
+                    bodyLinesWritten.incrementAndGet();
+                    os.write((".line-" + i + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                }
+            }
+        };
+        StoredMessage msg = messageWithCustomMime(1L, streamingMsg);
+
+        // TOP 1 0 must stop at the separating blank line before writing any body line.
+        bodyLinesWritten.set(0);
+        ByteArrayOutputStream out0 = new ByteArrayOutputStream();
+        new TopCommand().execute(connectionWritingTo(out0), stateWith(Collections.singletonList(msg)), "TOP 1 0");
+        assertThat(out0.toString(StandardCharsets.ISO_8859_1))
+            .isEqualTo("+OK\r\nSubject: big\r\nFrom: f@localhost\r\n\r\n.\r\n");
+        assertThat(bodyLinesWritten.get()).isZero();
+
+        // TOP 1 2 must stop after body line 2 without serializing lines 3..1000, while dot-stuffing.
+        bodyLinesWritten.set(0);
+        ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+        new TopCommand().execute(connectionWritingTo(out2), stateWith(Collections.singletonList(msg)), "TOP 1 2");
+        assertThat(out2.toString(StandardCharsets.ISO_8859_1))
+            .isEqualTo("+OK\r\nSubject: big\r\nFrom: f@localhost\r\n\r\n..line-1\r\n..line-2\r\n.\r\n");
+        assertThat(bodyLinesWritten.get()).isEqualTo(2);
+
+        // TOP with bare CR line endings stops before the next line's bytes.
+        StoredMessage bareCrMsg = messageWithCustomMime(2L,
+            rawWritingMessage("Subject: cr\r\r.first\rsecond\rthird"));
+        ByteArrayOutputStream outCr = new ByteArrayOutputStream();
+        new TopCommand().execute(connectionWritingTo(outCr), stateWith(Collections.singletonList(bareCrMsg)), "TOP 1 1");
+        assertThat(outCr.toString(StandardCharsets.ISO_8859_1))
+            .isEqualTo("+OK\r\nSubject: cr\r\n\r\n..first\r\n.\r\n");
+    }
+
+    @Test
+    public void retrPreservesEightBitOctetsAndEmptyMessageViaRawWrite() throws Exception {
+        // 8-bit octets (0x80-0xFF) + bare LF + bare CR + leading dot + no trailing EOL
+        byte[] rawBytes = new byte[]{
+            'S', 'u', 'b', 'j', 'e', 'c', 't', ':', ' ', '8', 'b', 'i', 't', '\r', '\n', '\r', '\n',
+            '.', (byte) 0xE9, (byte) 0xFF, '\n', 'a', '\r', (byte) 0x80
+        };
+        MimeMessage base = GreenMailUtil.newMimeMessage("Subject: 8bit\r\n\r\n");
+        MimeMessage rawMsg = new MimeMessage(base) {
+            @Override
+            public void writeTo(OutputStream os) throws IOException {
+                os.write(rawBytes);
+            }
+        };
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        new RetrCommand().execute(connectionWritingTo(out), stateWith(Collections.singletonList(messageWithCustomMime(1L, rawMsg))), "RETR 1");
+        byte[] expected = new byte[]{
+            '+', 'O', 'K', '\r', '\n',
+            'S', 'u', 'b', 'j', 'e', 'c', 't', ':', ' ', '8', 'b', 'i', 't', '\r', '\n', '\r', '\n',
+            '.', '.', (byte) 0xE9, (byte) 0xFF, '\r', '\n', 'a', '\r', '\n', (byte) 0x80, '\r', '\n',
+            '.', '\r', '\n'
+        };
+        assertThat(out.toByteArray()).isEqualTo(expected);
+
+        // Empty 0-byte message emits "+OK\r\n.\r\n".
+        ByteArrayOutputStream emptyOut = new ByteArrayOutputStream();
+        new RetrCommand().execute(connectionWritingTo(emptyOut), stateWith(Collections.singletonList(messageWithCustomMime(2L, rawWritingMessage("")))), "RETR 1");
+        assertThat(emptyOut.toString(StandardCharsets.ISO_8859_1)).isEqualTo("+OK\r\n.\r\n");
+    }
+
+    private static StoredMessage messageWithCustomMime(long uid, MimeMessage customMime) {
+        MimeMessage placeholder = GreenMailUtil.newMimeMessage("Subject: placeholder\r\n\r\n");
+        return new TestStoredMessage(placeholder, new Date(), uid) {
+            @Override
+            public MimeMessage getMimeMessage() {
+                return customMime;
+            }
+        };
     }
 
     @Test

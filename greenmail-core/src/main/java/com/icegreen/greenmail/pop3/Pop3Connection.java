@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLSocket;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -46,6 +47,8 @@ public class Pop3Connection {
     // IO stuff
     BufferedReader in;
     InternetPrintWriter out;
+    OutputStream rawOut;
+    private boolean writeError;
 
     public Pop3Connection(Pop3Handler handler, Socket socket)
             throws IOException {
@@ -61,7 +64,9 @@ public class Pop3Connection {
         if (log.isDebugEnabled()) {
             o = new LoggingOutputStream(o, "S: ");
         }
+        rawOut = o;
         out = InternetPrintWriter.createForEncoding(o, true, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+        writeError = false;
 
         // Input
         InputStream i = socket.getInputStream();
@@ -232,11 +237,40 @@ public class Pop3Connection {
      * @return {@code true} if the output stream encountered an error
      */
     public boolean checkError() {
-        return out.checkError();
+        return writeError || out.checkError();
+    }
+
+    /**
+     * Writes raw 8-bit octets directly to the underlying socket output stream after flushing any
+     * buffered writer output, avoiding intermediate {@code String} copies for large message bodies.
+     * On write error, marks the connection failed and closes the handler.
+     *
+     * @param buffer pre-formatted wire bytes to write without copying
+     */
+    public void writeRaw(ByteArrayOutputStream buffer) {
+        if (checkError() || buffer == null || buffer.size() == 0) {
+            return;
+        }
+        out.flush();
+        if (out.checkError()) {
+            checkWriteError();
+            return;
+        }
+        try {
+            buffer.writeTo(rawOut);
+            rawOut.flush();
+        } catch (IOException e) {
+            writeError = true;
+            log.debug("Write error on POP3 connection, closing handler", e);
+            if (handler != null) {
+                handler.close();
+            }
+        }
     }
 
     private void checkWriteError() {
         if (out.checkError()) {
+            writeError = true;
             log.debug("Write error on POP3 connection, closing handler");
             if (handler != null) {
                 handler.close();

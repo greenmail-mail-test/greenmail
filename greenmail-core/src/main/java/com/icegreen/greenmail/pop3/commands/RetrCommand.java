@@ -12,6 +12,8 @@ import com.icegreen.greenmail.store.StoredMessage;
 
 import jakarta.mail.Flags;
 
+import java.io.ByteArrayOutputStream;
+
 
 public class RetrCommand
         extends Pop3Command {
@@ -25,7 +27,7 @@ public class RetrCommand
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
         final StoredMessage msg;
-        final String email;
+        final ByteArrayOutputStream wireBuffer;
         try {
             String[] cmdLine = cmd.split(" ", -1);
             if (cmdLine.length != 2) {
@@ -44,9 +46,13 @@ public class RetrCommand
                 return;
             }
 
-            // RFC 1939 §§3, 11: every line in a POP3 multi-line response must be terminated
-            // by CRLF, and any line beginning with '.' must be byte-stuffed with an extra '.'.
-            email = normalizeAndByteStuff(getRawMessage(msg.getMimeMessage()));
+            // RFC 1939 §§3, 11: serialize directly into a single CRLF-normalized, dot-stuffed
+            // byte buffer so serialization errors still return -ERR before "+OK" without creating
+            // intermediate String/StringBuilder copies.
+            wireBuffer = new ByteArrayOutputStream();
+            Pop3MessageOutputStream stuffOut = new Pop3MessageOutputStream(wireBuffer);
+            msg.getMimeMessage().writeTo(stuffOut);
+            stuffOut.finish();
         } catch (Exception e) {
             log.warn("RETR command failed", e);
             conn.printlnErr(errorMessage(e));
@@ -54,8 +60,8 @@ public class RetrCommand
         }
 
         conn.printlnOk();
-        if (!conn.checkError() && !email.isEmpty()) {
-            conn.print(email);
+        if (!conn.checkError() && wireBuffer.size() > 0) {
+            conn.writeRaw(wireBuffer);
         }
         if (!conn.checkError()) {
             conn.println(".");
@@ -69,42 +75,5 @@ public class RetrCommand
         } catch (RuntimeException e) {
             log.warn("Could not mark message {} as SEEN after RETR", msg.getUid(), e);
         }
-    }
-
-    /**
-     * Normalizes all line endings ({@code \r\n}, bare {@code \n}, bare {@code \r}) to {@code \r\n}
-     * and byte-stuffs any line beginning with {@code '.'} per RFC 1939 §§3, 11.
-     * Any non-empty result ends with {@code \r\n}.
-     */
-    static String normalizeAndByteStuff(String raw) {
-        if (raw.isEmpty()) {
-            return "";
-        }
-        StringBuilder out = new StringBuilder(raw.length() + 16);
-        boolean atLineStart = true;
-        int len = raw.length();
-        for (int i = 0; i < len; i++) {
-            char c = raw.charAt(i);
-            if (c == '\r') {
-                if (i + 1 < len && raw.charAt(i + 1) == '\n') {
-                    i++;
-                }
-                out.append("\r\n");
-                atLineStart = true;
-            } else if (c == '\n') {
-                out.append("\r\n");
-                atLineStart = true;
-            } else {
-                if (atLineStart && c == '.') {
-                    out.append('.');
-                }
-                out.append(c);
-                atLineStart = false;
-            }
-        }
-        if (!atLineStart) {
-            out.append("\r\n");
-        }
-        return out.toString();
     }
 }
