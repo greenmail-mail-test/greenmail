@@ -53,7 +53,12 @@ import java.util.regex.Pattern;
  * ; overlap coalesced to be 4,5,6,7,8,9,10.
  */
 public class IdRange {
-    private static final String PATTERN_SEQ_NUMBER = "(\\*|\\d+)";
+    /**
+     * Maximum unsigned 32-bit {@code nz-number} value per RFC 3501 §9 (2^32 - 1).
+     */
+    public static final long MAX_NZ_NUMBER = 0xFFFFFFFFL;
+
+    private static final String PATTERN_SEQ_NUMBER = "(\\*|[1-9]\\d*)";
     private static final String PATTERN_SEQ_RANGE = "(" + PATTERN_SEQ_NUMBER + ":" + PATTERN_SEQ_NUMBER + ")";
     private static final String PATTERN_SEQ_NUM_OR_RANGE = "(" + PATTERN_SEQ_NUMBER + "|" + PATTERN_SEQ_RANGE + ")";
     private static final String PATTERN_SEQ_SET = PATTERN_SEQ_NUM_OR_RANGE + "(," + PATTERN_SEQ_NUM_OR_RANGE +")*";
@@ -189,7 +194,15 @@ public class IdRange {
         if (value.length() == 1 && value.charAt(0) == '*') {
             return VALUE_WILDCARD;
         }
-        return Long.parseLong(value);
+        // RFC 3501 §9: nz-number = digit-nz *DIGIT (0 < n < 4,294,967,296)
+        if (value.isEmpty() || value.charAt(0) < '1' || value.charAt(0) > '9') {
+            throw new IllegalArgumentException("Invalid nz-number '" + value + '\'');
+        }
+        long parsed = Long.parseLong(value);
+        if (parsed > MAX_NZ_NUMBER) {
+            throw new IllegalArgumentException("nz-number out of 32-bit range: " + value);
+        }
+        return parsed;
     }
 
     /**

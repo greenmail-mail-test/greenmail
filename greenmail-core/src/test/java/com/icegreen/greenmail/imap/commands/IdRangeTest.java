@@ -6,6 +6,7 @@ import org.junit.Test;
 
 import static com.icegreen.greenmail.imap.commands.IdRange.VALUE_WILDCARD;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * See <a href="https://www.rfc-editor.org/rfc/rfc3501#page-53">rfc3501#page-53</a> regarding sequence-set
@@ -59,5 +60,29 @@ public class IdRangeTest {
         assertThat(sequenceSet.get(0)).isEqualTo(new IdRange(1));
         assertThat(new IdRange(2, 4)).isEqualTo(sequenceSet.get(1));
         assertThat(sequenceSet.get(2)).isEqualTo(new IdRange(8));
+
+        // Max unsigned 32-bit nz-number (RFC 3501 §9)
+        sequenceSetText = "4294967295";
+        assertThat(IdRange.SEQUENCE.matcher(sequenceSetText).matches()).isTrue();
+        assertThat(IdRange.parseRange(sequenceSetText)).isEqualTo(new IdRange(IdRange.MAX_NZ_NUMBER));
+    }
+
+    @Test
+    public void testRejectsInvalidNzNumbers() {
+        assertThat(IdRange.SEQUENCE.matcher("0").matches()).isFalse();
+        assertThat(IdRange.SEQUENCE.matcher("01").matches()).isFalse();
+        assertThat(IdRange.SEQUENCE.matcher("0:5").matches()).isFalse();
+
+        for (String invalid : new String[]{
+            "0",
+            "0:5",
+            "01",
+            "4294967296",
+            Long.toString(Long.MAX_VALUE)
+        }) {
+            assertThatThrownBy(() -> IdRange.parseRange(invalid))
+                .as("expected IllegalArgumentException for '%s'", invalid)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

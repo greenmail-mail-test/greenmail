@@ -2035,6 +2035,7 @@ public class ImapProtocolTest {
             }
 
             // RFC 3501 §6.4.8: UID commands on an empty mailbox must still return OK with no data
+            // RFC 4315 §3: COPYUID must be omitted when zero messages are copied or moved
             for (String cmd : new String[]{
                 "UID FETCH * (FLAGS)",
                 "UID FETCH 1:* (FLAGS)",
@@ -2044,6 +2045,7 @@ public class ImapProtocolTest {
             }) {
                 Response[] ret = doOkCommand(emptyBox, cmd);
                 assertThat(ret).as(cmd).noneMatch(r -> r instanceof FetchResponse);
+                assertThat(ret).as(cmd).noneMatch(r -> r.toString().contains("COPYUID"));
             }
         } finally {
             store.close();
@@ -2092,17 +2094,33 @@ public class ImapProtocolTest {
             assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.FLAGGED)).isFalse();
             assertThat(target.getMessageCount()).isZero();
 
-            // RFC 3501 §6.4.8: Non-existent UIDs return tagged OK without error
+            // RFC 3501 §6.4.8: Non-existent UIDs return tagged OK without error or malformed COPYUID
             for (String cmd : new String[]{
                 "UID FETCH 999 (FLAGS)",
                 "UID STORE 999 +FLAGS (\\Flagged)",
                 "UID COPY 999 \"TargetBox\"",
                 "UID MOVE 999 \"TargetBox\""
             }) {
-                doOkCommand(folder, cmd);
+                Response[] ret = doOkCommand(folder, cmd);
+                assertThat(ret).as(cmd).noneMatch(r -> r.toString().contains("COPYUID"));
             }
             assertThat(inbox.getMessageCount()).isEqualTo(2);
             assertThat(target.getMessageCount()).isZero();
+
+            // RFC 3501 §9: nz-number rejects 0, leading zeros, and values > 2^32 - 1 even for UID commands
+            for (String cmd : new String[]{
+                "UID FETCH 0 (FLAGS)",
+                "UID FETCH 01 (FLAGS)",
+                "UID FETCH 4294967296 (FLAGS)",
+                "UID FETCH " + Long.MAX_VALUE + " (FLAGS)",
+                "UID STORE 0 +FLAGS (\\Flagged)",
+                "UID COPY 0 \"TargetBox\"",
+                "UID MOVE 0 \"TargetBox\"",
+                "UID EXPUNGE 0"
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isBAD()).as(cmd).isTrue();
+            }
         } finally {
             store.close();
         }
@@ -2181,7 +2199,15 @@ public class ImapProtocolTest {
                 "SEARCH UID ,*",
                 "SEARCH UID 1,,*",
                 "SEARCH UID 1:*,",
-                "SEARCH KEYWORD foo(SEEN)"
+                "SEARCH KEYWORD foo(SEEN)",
+                "SEARCH 1(SEEN)",
+                "SEARCH 1:*(SEEN)",
+                "SEARCH SEEN(UNSEEN)",
+                "SEARCH SEQUENCE_SET 1:*",
+                "SEARCH sequence_set 1:*",
+                "SEARCH SEEN CHARSET UTF-8 ALL",
+                "SEARCH (CHARSET UTF-8 ALL)",
+                "SEARCH CHARSET UTF-8 CHARSET US-ASCII ALL"
             }) {
                 Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(invalid, null));
                 softly.assertThat(ret[ret.length - 1].isBAD()).as(invalid).isTrue();
@@ -2303,6 +2329,30 @@ public class ImapProtocolTest {
             Response[] sortLiteral = (Response[]) folder.doCommand(protocol -> protocol.command("SORT", args));
             assertThat(sortLiteral[sortLiteral.length - 1].isOK()).isTrue();
             assertThat(sortLiteral[0].getRest()).isEqualTo("11");
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testStatusItemsAreCaseInsensitive() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            Response[] ret = doOkCommand(folder, "STATUS INBOX (messages recent uidnext uidvalidity unseen)");
+            assertThat(ret[0].toString())
+                .contains("MESSAGES 10")
+                .contains("RECENT")
+                .contains("UIDNEXT")
+                .contains("UIDVALIDITY")
+                .contains("UNSEEN 10");
+
+            Response[] mixed = doOkCommand(folder, "STATUS INBOX (Messages Unseen)");
+            assertThat(mixed[0].toString())
+                .contains("MESSAGES 10")
+                .contains("UNSEEN 10");
         } finally {
             store.close();
         }

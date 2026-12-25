@@ -129,6 +129,33 @@ public class CommandParserTest {
     public void parseIdRangeRejectsOutOfRangeNumber() {
         assertThatThrownBy(() -> parseIdRange("99999999999999999999\r\n"))
             .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parseIdRange("4294967296\r\n"))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parseIdRange(Long.MAX_VALUE + "\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void parseIdRangeRejectsZeroAndLeadingZero() {
+        assertThatThrownBy(() -> parseIdRange("0\r\n"))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parseIdRange("01\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void nstringAcceptsNilCaseInsensitively() throws ProtocolException {
+        assertThat(nstring("NIL\r\n")).isNull();
+        assertThat(nstring("nil\r\n")).isNull();
+        assertThat(nstring("Nil\r\n")).isNull();
+        assertThat(nstring("\"hello\"\r\n")).isEqualTo("hello");
+        assertThatThrownBy(() -> nstring("other\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    private static String nstring(String line) throws ProtocolException {
+        ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
+        return new CommandParser().nstring(new ImapRequestLineReader(in, null));
     }
 
     @Test
