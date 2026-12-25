@@ -51,6 +51,14 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
             while (!isQuitting()) {
                 handleCommand();
             }
+        } catch (Pop3Connection.LineDrainLimitExceededException e) {
+            if (state != null) {
+                state.releaseLock();
+            }
+            if (conn != null) {
+                conn.printlnErr("Command line too long");
+                conn.quit();
+            }
         } catch (SocketTimeoutException ste) {
             if (state != null) {
                 state.releaseLock();
@@ -74,7 +82,7 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
             }
         } catch (Exception e) {
             if (!isQuitting()) {
-                throw new IllegalStateException("Can not handle POP3 connection", e);
+                log.error("Can not handle POP3 connection", e);
             }
         } finally {
             if (state != null) {
@@ -118,7 +126,12 @@ public class Pop3Handler extends AbstractSocketProtocolHandler {
         Pop3Command command = registry.getCommand(commandName);
 
         if (command == null) {
-            conn.printlnErr("Command '" + commandName + "' not recognized");
+            String sanitizedName = Pop3Connection.formatResponseLine(commandName);
+            if (!sanitizedName.equals(commandName) && registry.getCommand(sanitizedName) != null) {
+                conn.printlnErr("Invalid command syntax");
+            } else {
+                conn.printlnErr("Command '" + commandName + "' not recognized");
+            }
             return;
         }
 
