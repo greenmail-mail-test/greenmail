@@ -1,11 +1,14 @@
 package com.icegreen.greenmail.store;
 
+import com.icegreen.greenmail.imap.commands.IdRange;
+import jakarta.mail.Flags;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Properties;
@@ -50,5 +53,19 @@ public class ListBasedStoredMessageCollectionTest {
         assertThat(seen).isEqualTo(2);
         assertThat(messages).hasSize(2);
         assertThat(collection.size()).isEqualTo(3);
+    }
+
+    @Test
+    public void expungeWithWildcardRangeMatchesOnlyLastDeletedMessage() throws Exception {
+        ListBasedStoredMessageCollection collection = new ListBasedStoredMessageCollection();
+        for (long uid = 1; uid <= 3; uid++) {
+            StoredMessage msg = message(uid);
+            msg.setFlag(Flags.Flag.DELETED, true);
+            collection.add(msg);
+        }
+
+        collection.expunge(Collections.emptyList(), new IdRange[]{IdRange.parseRange("999:*")});
+
+        assertThat(collection.getMessageUids()).containsExactly(1L, 2L);
     }
 }

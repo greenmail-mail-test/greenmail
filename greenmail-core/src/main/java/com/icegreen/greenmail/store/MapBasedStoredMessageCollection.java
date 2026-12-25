@@ -127,8 +127,9 @@ public class MapBasedStoredMessageCollection implements StoredMessageCollection 
         synchronized (mailMessages) {
             for (final Iterator<Map.Entry<Long, StoredMessage>> messageEntryIt = mailMessages.entrySet().iterator(); messageEntryIt.hasNext(); ) {
                 final Map.Entry<Long, StoredMessage> messageEntry = messageEntryIt.next();
+                final boolean isLastMessage = !messageEntryIt.hasNext();
                 if (messageEntry.getValue().isSet(Flags.Flag.DELETED) &&
-                        (idRanges == null || IdRange.containsUid(idRanges, messageEntry.getValue().getUid()))) {
+                        (idRanges == null || IdRange.containsUid(idRanges, messageEntry.getValue().getUid(), isLastMessage))) {
                     // Notify all the listeners of the pending delete
                     synchronized (mailboxListeners) {
                         messageEntryIt.remove();

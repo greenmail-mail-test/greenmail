@@ -1,5 +1,6 @@
 package com.icegreen.greenmail.store;
 
+import com.icegreen.greenmail.imap.commands.IdRange;
 import jakarta.mail.Flags;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
@@ -78,5 +79,21 @@ public class MapBasedStoredMessageCollectionExpungeTest {
 
         assertThat(listener.expunged).containsExactly(2);
         assertThat(collection.size()).isEqualTo(2);
+    }
+
+    @Test
+    public void expungeWithWildcardRangeMatchesOnlyLastDeletedMessage() throws Exception {
+        MapBasedStoredMessageCollection collection = new MapBasedStoredMessageCollection(100);
+        for (long uid = 1; uid <= 3; uid++) {
+            StoredMessage msg = message(uid);
+            msg.setFlag(Flags.Flag.DELETED, true);
+            collection.add(msg);
+        }
+
+        RecordingListener listener = new RecordingListener();
+        collection.expunge(Collections.singletonList(listener), new IdRange[]{IdRange.parseRange("999:*")});
+
+        assertThat(listener.expunged).containsExactly(3);
+        assertThat(collection.getMessageUids()).containsExactly(1L, 2L);
     }
 }

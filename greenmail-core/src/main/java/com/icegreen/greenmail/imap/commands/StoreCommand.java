@@ -78,9 +78,10 @@ class StoreCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         // TODO do this in one hit.
         long[] uids = mailbox.getMessageUids();
-        for (long uid : uids) {
+        for (int i = 0; i < uids.length; i++) {
+            long uid = uids[i];
             int msn = mailbox.getMsn(uid);
-            boolean isLastMessage = uid == uids[uids.length - 1];
+            boolean isLastMessage = i == uids.length - 1;
 
             if (includes(idSet, useUids ? uid : msn, isLastMessage)) {
                 if (directive.getSign() < 0) {

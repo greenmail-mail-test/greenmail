@@ -1,5 +1,7 @@
 package com.icegreen.greenmail.imap.commands;
 
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.junit.Test;
@@ -84,5 +86,14 @@ public class IdRangeTest {
                 .as("expected IllegalArgumentException for '%s'", invalid)
                 .isInstanceOf(IllegalArgumentException.class);
         }
+    }
+
+    @Test
+    public void testUidsToRangeStringCoalescesWithoutDuplicatingFirstUid() {
+        assertThat(IdRange.uidsToRangeString(Collections.emptyList())).isEmpty();
+        assertThat(IdRange.uidsToRangeString(Collections.singletonList(9L))).isEqualTo("9");
+        assertThat(IdRange.uidsToRangeString(Arrays.asList(9L, 10L))).isEqualTo("9:10");
+        assertThat(IdRange.uidsToRangeString(Arrays.asList(1L, 2L, 3L, 5L, 7L, 8L))).isEqualTo("1:3,5,7:8");
+        assertThat(IdRange.uidsToRangeString(Arrays.asList(5L, 1L, 2L, 2L))).isEqualTo("1:2,5");
     }
 }
