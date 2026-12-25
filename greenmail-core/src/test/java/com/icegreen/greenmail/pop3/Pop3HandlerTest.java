@@ -4,9 +4,12 @@ import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 import com.icegreen.greenmail.pop3.commands.Pop3CommandRegistry;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.InMemoryStore;
+import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
+import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
+import jakarta.mail.Flags;
 import org.junit.Test;
 
 import javax.net.ssl.SSLException;
@@ -88,6 +91,7 @@ public class Pop3HandlerTest {
         nextSession.releaseLock();
     }
 
+    @Test
     public void missingInboxFailsAuthenticationWithErrInsteadOfReplyingOk() throws Exception {
         ImapHostManagerImpl hostManager = new ImapHostManagerImpl(new InMemoryStore());
         UserManager userManager = new UserManager(hostManager);
@@ -119,6 +123,119 @@ public class Pop3HandlerTest {
         assertThat(lines[3]).startsWith("-ERR Authentication failed, internal error:"); // AUTH PLAIN
         assertThat(lines[4]).isEqualTo("-ERR Command 'STAT' not valid for this state");
         assertThat(lines[5]).startsWith("+OK"); // QUIT
+    }
+
+    @Test
+    public void bareCrDoesNotSplitCommandsOrTriggerSmuggledQuit() throws Exception {
+        ImapHostManagerImpl hostManager = new ImapHostManagerImpl(new InMemoryStore());
+        UserManager userManager = new UserManager(hostManager);
+        GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
+        MailFolder inbox = hostManager.getInbox(user);
+        inbox.store(GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n"));
+
+        // 1) "PASS pwd\rQUIT\r\n" must be parsed as a single PASS command (invalid password),
+        //    never split into "PASS pwd" + "QUIT".
+        // 2) After valid login and DELE 1, "QUIT\r\r\n" and "NOOP\rSTAT\r\n" must be rejected as
+        //    single unrecognized commands without closing or expunging.
+        byte[] input = (
+            "USER user\r\n"
+            + "PASS pwd\rQUIT\r\n"
+            + "STAT\r\n"
+            + "USER user\r\n"
+            + "PASS pwd\r\n"
+            + "DELE 1\r\n"
+            + "QUIT\r\r\n"
+            + "NOOP\rSTAT\r\n"
+            + "RSET\r\n"
+            + "QUIT\r\n"
+        ).getBytes(StandardCharsets.ISO_8859_1);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Socket socket = socketWithStreams(new ByteArrayInputStream(input), out);
+        Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
+        handler.run();
+
+        String[] lines = out.toString(StandardCharsets.ISO_8859_1).split("\r\n");
+        assertThat(lines).hasSize(11);
+        assertThat(lines[0]).startsWith("+OK POP3 GreenMail Server v");
+        assertThat(lines[1]).isEqualTo("+OK"); // USER user
+        assertThat(lines[2]).startsWith("-ERR Authentication failed:"); // PASS pwd\rQUIT
+        assertThat(lines[3]).isEqualTo("-ERR Command 'STAT' not valid for this state"); // still AUTHORIZATION
+        assertThat(lines[4]).isEqualTo("+OK"); // USER user
+        assertThat(lines[5]).isEqualTo("+OK"); // PASS pwd
+        assertThat(lines[6]).startsWith("+OK"); // DELE 1
+        assertThat(lines[7]).startsWith("-ERR Command 'QUIT' not recognized"); // QUIT\r (bare CR stripped in -ERR)
+        assertThat(lines[8]).startsWith("-ERR Command 'NOOPSTAT' not recognized"); // NOOP\rSTAT
+        assertThat(lines[9]).startsWith("+OK"); // RSET (session still alive)
+        assertThat(lines[10]).startsWith("+OK"); // QUIT
+        assertThat(inbox.getMessages()).hasSize(1);
+    }
+
+    @Test
+    public void readLinePreservesBareCrAndEnforcesMaxLength() throws Exception {
+        byte[] input = (
+            "abc\r\n"
+            + "def\n"
+            + "a\rb\r\n"
+            + "a\r\r\n"
+            + "12345\r\n"
+            + "12345\rX\r\n"
+            + "12345\r\r\n"
+            + "QUIT\r"
+        ).getBytes(StandardCharsets.ISO_8859_1);
+
+        Pop3Connection conn = new Pop3Connection(null, socketWithStreams(new ByteArrayInputStream(input), new ByteArrayOutputStream()));
+        assertThat(conn.readLine(5)).isEqualTo("abc");
+        assertThat(conn.readLine(5)).isEqualTo("def");
+        assertThat(conn.readLine(5)).isEqualTo("a\rb");
+        assertThat(conn.readLine(5)).isEqualTo("a\r");
+        assertThat(conn.readLine(5)).isEqualTo("12345");
+        assertThat(conn.readLine(5)).hasSize(6); // exceeds maxLength=5
+        assertThat(conn.readLine(5)).hasSize(6); // exceeds maxLength=5
+        assertThat(conn.readLine(5)).isNull(); // EOF after bare CR without LF
+    }
+
+    @Test
+    public void writeErrorClosesHandlerReleasesLockAndSkipsSubsequentCommands() throws Exception {
+        ImapHostManagerImpl hostManager = new ImapHostManagerImpl(new InMemoryStore());
+        UserManager userManager = new UserManager(hostManager);
+        GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
+        MailFolder inbox = hostManager.getInbox(user);
+        inbox.store(GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n"));
+
+        // Allow greeting + USER +OK + PASS +OK + RETR +OK, then fail on message body write.
+        // Subsequent DELE 1 and QUIT must never execute once the write error closes the handler.
+        byte[] input = "USER user\r\nPASS pwd\r\nRETR 1\r\nDELE 1\r\nQUIT\r\n"
+            .getBytes(StandardCharsets.ISO_8859_1);
+        OutputStream failingOut = new OutputStream() {
+            private int lineCount = 0;
+
+            @Override
+            public void write(int b) throws IOException {
+                if (lineCount >= 4) {
+                    throw new IOException("Broken pipe");
+                }
+                if (b == '\n') {
+                    lineCount++;
+                }
+            }
+        };
+
+        Socket socket = socketWithStreams(new ByteArrayInputStream(input), failingOut);
+        Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
+        assertThatCode(handler::run).doesNotThrowAnyException();
+
+        assertThat(handler.isQuitting()).isTrue();
+        // RETR write failed, so message must remain UNSEEN and DELE/QUIT must not have executed.
+        assertThat(inbox.getMessages()).hasSize(1);
+        assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.SEEN)).isFalse();
+
+        // Maildrop lock must have been released.
+        Pop3State nextSession = new Pop3State(userManager);
+        nextSession.setUser(user);
+        nextSession.authenticate("pwd");
+        assertThat(nextSession.isAuthenticated()).isTrue();
+        nextSession.releaseLock();
     }
 
     private static Socket socketWithStreams(InputStream in, OutputStream out) {

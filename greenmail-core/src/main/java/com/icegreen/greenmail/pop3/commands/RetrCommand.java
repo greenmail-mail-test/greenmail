@@ -54,10 +54,16 @@ public class RetrCommand
         }
 
         conn.printlnOk();
-        if (!email.isEmpty()) {
+        if (!conn.checkError() && !email.isEmpty()) {
             conn.print(email);
         }
-        conn.println(".");
+        if (!conn.checkError()) {
+            conn.println(".");
+        }
+        if (conn.checkError()) {
+            log.debug("Write error while sending message {} for RETR, leaving message UNSEEN", msg.getUid());
+            return;
+        }
         try {
             msg.setFlag(Flags.Flag.SEEN, true);
         } catch (RuntimeException e) {

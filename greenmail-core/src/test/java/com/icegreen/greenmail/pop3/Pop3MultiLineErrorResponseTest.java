@@ -57,6 +57,46 @@ public class Pop3MultiLineErrorResponseTest {
     }
 
     @Test
+    public void retrDoesNotMarkMessageSeenWhenWriteFails() throws Exception {
+        String raw = "Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n";
+
+        // Fail at three different points: on "+OK", during body write, and on terminating ".".
+        for (int failAfterBytes : new int[]{0, 10, 5 + raw.length()}) {
+            MimeMessage mime = GreenMailUtil.newMimeMessage(raw);
+            StoredMessage msg = new TestStoredMessage(mime, new Date(), 1L);
+            OutputStream failingOut = new OutputStream() {
+                private int written = 0;
+
+                @Override
+                public void write(int b) throws IOException {
+                    if (written >= failAfterBytes) {
+                        throw new IOException("Simulated write failure after " + written + " bytes");
+                    }
+                    written++;
+                }
+            };
+
+            Pop3Connection conn = connectionWritingTo(failingOut);
+            new RetrCommand().execute(conn, stateWith(Collections.singletonList(msg)), "RETR 1");
+
+            assertThat(conn.checkError()).as("failAfterBytes=%d", failAfterBytes).isTrue();
+            assertThat(msg.isSet(Flags.Flag.SEEN))
+                .as("message must remain UNSEEN when RETR write fails (failAfterBytes=%d)", failAfterBytes)
+                .isFalse();
+        }
+
+        // Baseline: successful RETR marks the message SEEN.
+        MimeMessage mime = GreenMailUtil.newMimeMessage(raw);
+        StoredMessage okMsg = new TestStoredMessage(mime, new Date(), 2L);
+        ByteArrayOutputStream okOut = new ByteArrayOutputStream();
+        Pop3Connection okConn = connectionWritingTo(okOut);
+        new RetrCommand().execute(okConn, stateWith(Collections.singletonList(okMsg)), "RETR 1");
+
+        assertThat(okConn.checkError()).isFalse();
+        assertThat(okMsg.isSet(Flags.Flag.SEEN)).isTrue();
+    }
+
+    @Test
     public void retrEmitsOnlySingleLineErrWhenSerializationFails() throws Exception {
         StoredMessage failingWriteMsg = failingSerializationMessage(1L);
 
@@ -321,7 +361,7 @@ public class Pop3MultiLineErrorResponseTest {
         };
     }
 
-    private static Pop3Connection connectionWritingTo(ByteArrayOutputStream out) throws IOException {
+    private static Pop3Connection connectionWritingTo(OutputStream out) throws IOException {
         Socket socket = new Socket() {
             @Override
             public InputStream getInputStream() {

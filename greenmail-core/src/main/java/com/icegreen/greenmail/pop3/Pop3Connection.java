@@ -113,6 +113,7 @@ public class Pop3Connection {
      */
     public void println(String line) {
         out.println(line);
+        checkWriteError();
     }
 
     /**
@@ -226,15 +227,35 @@ public class Pop3Connection {
     }
 
     /**
+     * Flushes the underlying output writer and reports whether a write error has occurred.
+     *
+     * @return {@code true} if the output stream encountered an error
+     */
+    public boolean checkError() {
+        return out.checkError();
+    }
+
+    private void checkWriteError() {
+        if (out.checkError()) {
+            log.debug("Write error on POP3 connection, closing handler");
+            if (handler != null) {
+                handler.close();
+            }
+        }
+    }
+
+    /**
      * @deprecated Unused legacy method; use {@link #println(String)}.
      */
     @Deprecated
     public void println() {
         out.println();
+        checkWriteError();
     }
 
     public void print(String line) {
         out.print(line);
+        checkWriteError();
     }
 
     /**
@@ -244,6 +265,7 @@ public class Pop3Connection {
     public void print(Reader in) throws IOException {
         StreamUtils.copy(in, out);
         out.flush();
+        checkWriteError();
     }
 
     /**
@@ -253,6 +275,7 @@ public class Pop3Connection {
     public void println(Reader in) throws IOException {
         StreamUtils.copy(in, out);
         out.println();
+        checkWriteError();
     }
 
     /**
@@ -264,8 +287,10 @@ public class Pop3Connection {
     }
 
     /**
-     * Reads a single terminated line while buffering at most {@code maxLength + 1} characters and
-     * draining any remaining characters through the line terminator.
+     * Reads a single terminated line ({@code CRLF}, or bare {@code LF}) while buffering at most
+     * {@code maxLength + 1} characters and draining any remaining characters through the line
+     * terminator. Bare {@code CR} octets not followed by {@code LF} are preserved as data rather
+     * than splitting the command line.
      * Returns {@code null} on EOF before a line terminator is reached so a truncated command on
      * abrupt disconnect is never executed (RFC 1939 §3).
      *
@@ -275,6 +300,7 @@ public class Pop3Connection {
      */
     public String readLine(int maxLength) throws IOException {
         StringBuilder sb = new StringBuilder();
+        boolean prevCr = false;
         while (true) {
             int c = in.read();
             if (c < 0) {
@@ -283,18 +309,15 @@ public class Pop3Connection {
             if (c == '\n') {
                 return sb.toString();
             }
-            if (c == '\r') {
-                in.mark(1);
-                int next = in.read();
-                if (next < 0) {
-                    return null;
+            if (prevCr) {
+                if (sb.length() <= maxLength) {
+                    sb.append('\r');
                 }
-                if (next != '\n') {
-                    in.reset();
-                }
-                return sb.toString();
+                prevCr = false;
             }
-            if (sb.length() <= maxLength) {
+            if (c == '\r') {
+                prevCr = true;
+            } else if (sb.length() <= maxLength) {
                 sb.append((char) c);
             }
         }
