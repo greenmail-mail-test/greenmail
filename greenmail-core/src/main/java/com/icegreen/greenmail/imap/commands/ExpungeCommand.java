@@ -77,8 +77,11 @@ public class ExpungeCommand extends SelectedStateCommand implements UidEnabledCo
      * as per <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8">rfc3501#section-6.4.8</a>
      */
     private IdRange[] resolveWildcard(IdRange[] idSet, MailFolder folder) {
+        if (!includes(idSet, IdRange.VALUE_WILDCARD)) {
+            return idSet;
+        }
         long[] uids = folder.getMessageUids();
-        if (uids.length == 0 || !includes(idSet, IdRange.VALUE_WILDCARD)) {
+        if (uids.length == 0) {
             return idSet;
         }
         IdRange[] resolved = Arrays.copyOf(idSet, idSet.length + 1);
