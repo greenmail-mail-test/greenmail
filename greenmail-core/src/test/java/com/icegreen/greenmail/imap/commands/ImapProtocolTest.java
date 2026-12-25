@@ -564,26 +564,59 @@ public class ImapProtocolTest {
 
             // The last message is not deleted, so the wildcard must not expunge the one before it
             doOkCommand(folder, "STORE 1:9 +FLAGS (\\Deleted)");
-            doOkCommand(folder, "UID EXPUNGE *");
+            Response[] ret = doOkCommand(folder, "UID EXPUNGE *");
+            assertThat(ret).hasSize(1); // Only tagged OK, no EXPUNGE
             assertThat(inbox.getMessageCount()).isEqualTo(10);
 
             doOkCommand(folder, "STORE 10 +FLAGS (\\Deleted)");
             int expected = 10;
             for (String command : new String[]{"UID EXPUNGE *", "UID EXPUNGE 9999:*", "UID EXPUNGE *:9999"}) {
-                doOkCommand(folder, command);
+                ret = doOkCommand(folder, command);
+                assertThat(ret).as(command).hasSize(2); // 1 EXPUNGE + tagged OK
+                IMAPResponse expungeResponse = (IMAPResponse) ret[0];
+                assertThat(expungeResponse.keyEquals("EXPUNGE")).as(command).isTrue();
+                assertThat(expungeResponse.getNumber()).as(command).isEqualTo(expected);
                 expected--;
                 assertThat(inbox.getMessages()).as(command)
                     .extracting(m -> m.getMimeMessage().getSubject())
                     .hasSize(expected).last().isEqualTo("Test search " + (expected - 1));
             }
+
+            // Lower-bound wildcard range expunges from the lower bound through the last message
+            long uid5 = inbox.getMessages().get(4).getUid();
+            ret = doOkCommand(folder, "UID EXPUNGE " + uid5 + ":*");
+            assertThat(ret).hasSize(4); // 3 EXPUNGE (messages 7, 6, 5) + tagged OK
+            assertThat(inbox.getMessages())
+                .extracting(m -> m.getMimeMessage().getSubject())
+                .containsExactly("Test search 0", "Test search 1", "Test search 2", "Test search 3");
+
+            // Overlapping literal UID and wildcard expunges the last message once
+            long lastUid = inbox.getMessages().get(3).getUid();
+            ret = doOkCommand(folder, "UID EXPUNGE " + lastUid + ",*");
+            assertThat(ret).hasSize(2); // 1 EXPUNGE + tagged OK
+            assertThat(((IMAPResponse) ret[0]).keyEquals("EXPUNGE")).isTrue();
+            assertThat(((IMAPResponse) ret[0]).getNumber()).isEqualTo(4);
+            assertThat(inbox.getMessages())
+                .extracting(m -> m.getMimeMessage().getSubject())
+                .containsExactly("Test search 0", "Test search 1", "Test search 2");
+
+            // Empty mailbox: UID EXPUNGE * must succeed with no EXPUNGE responses
+            ret = doOkCommand(folder, "UID EXPUNGE 1:*");
+            assertThat(ret).hasSize(4); // 3 EXPUNGE + tagged OK
+            assertThat(inbox.getMessageCount()).isZero();
+
+            ret = doOkCommand(folder, "UID EXPUNGE *");
+            assertThat(ret).hasSize(1); // Only tagged OK
+            assertThat(inbox.getMessageCount()).isZero();
         } finally {
             store.close();
         }
     }
 
-    private static void doOkCommand(IMAPFolder folder, String command) throws MessagingException {
+    private static Response[] doOkCommand(IMAPFolder folder, String command) throws MessagingException {
         Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
         assertThat(ret[ret.length - 1].isOK()).as(command).isTrue();
+        return ret;
     }
 
     @Test
