@@ -128,7 +128,7 @@ public class SaslOAuthBearerMessage {
         String accessToken = null;
         String host = null;
         Integer port = null;
-        Set<String> seenKeys = new HashSet<String>();
+        Set<String> seenKeys = new HashSet<>();
 
         for (int i = 1; i < parts.length - 2; i++) {
             String kv = parts[i];
@@ -233,7 +233,7 @@ public class SaslOAuthBearerMessage {
         if (parsed < 1 || parsed > 65535) {
             throw new IllegalArgumentException("Invalid OAUTHBEARER port value");
         }
-        return Integer.valueOf(parsed);
+        return parsed;
     }
 
     private static boolean isAlpha(String value) {

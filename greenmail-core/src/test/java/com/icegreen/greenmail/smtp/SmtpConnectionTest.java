@@ -197,7 +197,7 @@ public class SmtpConnectionTest {
 
         conn.send("550 Réjected — naïve");
 
-        assertThat(new String(out.toByteArray(), StandardCharsets.UTF_8))
+        assertThat(out.toString(StandardCharsets.UTF_8))
             .isEqualTo("550 Réjected — naïve\r\n");
     }
 
