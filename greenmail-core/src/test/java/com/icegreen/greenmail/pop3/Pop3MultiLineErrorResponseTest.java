@@ -273,6 +273,39 @@ public class Pop3MultiLineErrorResponseTest {
     }
 
     @Test
+    public void topEmitsSeparatingBlankLineForHeaderOnlyMessageWithoutBlankLine() throws Exception {
+        String headerOnly = "Subject: header-only\r\nFrom: f@localhost\r\n";
+        StoredMessage msg = new TestStoredMessage(rawWritingMessage(headerOnly), new Date(), 1L);
+
+        for (String cmd : new String[]{"TOP 1 0", "TOP 1 5"}) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            new TopCommand().execute(connectionWritingTo(out), stateWith(Collections.singletonList(msg)), cmd);
+
+            String wire = out.toString(StandardCharsets.ISO_8859_1);
+            assertThat(wire)
+                .as("RFC 1939 §7 requires separating blank line for %s", cmd)
+                .isEqualTo("+OK\r\n" + headerOnly + "\r\n.\r\n");
+        }
+    }
+
+    @Test
+    public void errResponsePreventsExceptionMessageFromForgingRespCode() throws Exception {
+        StoredMessage bracketMsg = failingSerializationMessage(1L, "[FORGED-CODE] storage error");
+        ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+        new ListCommand().execute(connectionWritingTo(out1), stateWith(Collections.singletonList(bracketMsg)), "LIST");
+        assertThat(out1.toString(StandardCharsets.ISO_8859_1))
+            .isEqualTo("-ERR Error: [FORGED-CODE] storage error\r\n")
+            .doesNotStartWith("-ERR [");
+
+        StoredMessage controlPrefixBracketMsg = failingSerializationMessage(2L, "\r\n [IN-USE] disguised");
+        ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+        new RetrCommand().execute(connectionWritingTo(out2), stateWith(Collections.singletonList(controlPrefixBracketMsg)), "RETR 1");
+        assertThat(out2.toString(StandardCharsets.ISO_8859_1))
+            .isEqualTo("-ERR Error:  [IN-USE] disguised\r\n")
+            .doesNotStartWith("-ERR [");
+    }
+
+    @Test
     public void pop3OctetSizeHandlesBoundaryLineEndingsAndCachesPerSession() throws Exception {
         // Boundary inputs written verbatim by a custom MimeMessage.writeTo(OutputStream)
         assertThat(Pop3State.computeMessageOctetSize(rawWritingMessage(""))).isEqualTo(0L);

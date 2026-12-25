@@ -55,6 +55,9 @@ public class Pop3ServerTest {
             assertThat(capabilities).containsKey("RESP-CODES");
             assertThat(capabilities).containsKey("SASL");
             assertThat(capabilities).containsKey("IMPLEMENTATION");
+            String implementation = capabilities.get("IMPLEMENTATION");
+            assertThat(implementation).startsWith("IMPLEMENTATION GreenMail-");
+            assertThat(implementation.substring("IMPLEMENTATION ".length())).doesNotContain(" ");
         }
     }
 

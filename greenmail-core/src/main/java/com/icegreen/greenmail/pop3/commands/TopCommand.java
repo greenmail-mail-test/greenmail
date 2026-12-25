@@ -73,12 +73,18 @@ public class TopCommand
 
     private static void collectHeaders(BufferedReader in, List<String> out)
             throws IOException {
+        boolean sawBlankLine = false;
         String line;
         while ((line = in.readLine()) != null) {
             out.add(line);
             if (line.isEmpty()) {
+                sawBlankLine = true;
                 break;
             }
+        }
+        // RFC 1939 §7: TOP always sends the blank line separating headers from body.
+        if (!sawBlankLine) {
+            out.add("");
         }
     }
 
