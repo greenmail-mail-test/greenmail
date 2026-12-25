@@ -4,7 +4,10 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
@@ -52,12 +55,22 @@ public class EncodingUtil {
     }
 
     /**
-     * Decodes the base64 encoded string to a string.
+     * Decodes the base64 encoded string to a UTF-8 string, rejecting malformed UTF-8 byte sequences.
      *
      * @param encoded the base64 encoded value
      * @return a string of the decoded value (UTF-8)
+     * @throws IllegalArgumentException if {@code encoded} is not valid Base64 or not valid UTF-8
      */
     public static String decodeBase64(String encoded) {
-        return new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
+        byte[] decoded = Base64.getDecoder().decode(encoded);
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(decoded))
+                .toString();
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException("Invalid UTF-8 encoding", e);
+        }
     }
 }

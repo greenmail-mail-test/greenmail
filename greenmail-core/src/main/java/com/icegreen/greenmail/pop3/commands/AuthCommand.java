@@ -109,17 +109,30 @@ public class AuthCommand
             return;
         }
 
-        // authorization-id\0authentication-id\0passwd
-        final SaslMessage saslMessage;
+        final String decoded;
         try {
-            saslMessage = SaslMessage.parse(EncodingUtil.decodeBase64(initialResponse));
-        } catch (IllegalArgumentException ex) { // Invalid Base64 or malformed SASL PLAIN
+            decoded = EncodingUtil.decodeBase64(initialResponse);
+        } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded SASL PLAIN message", ex);
             } else {
-                log.warn("Invalid SASL PLAIN authentication response. Enable debug logging for details.");
+                log.warn("Invalid base64 in SASL PLAIN authentication response. Enable debug logging for details.");
             }
             conn.printlnErr("Authentication failed, expected base64 encoding : " + errorMessage(ex));
+            return;
+        }
+
+        // authorization-id\0authentication-id\0passwd
+        final SaslMessage saslMessage;
+        try {
+            saslMessage = SaslMessage.parse(decoded);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Invalid SASL PLAIN message payload", ex);
+            } else {
+                log.warn("Invalid SASL PLAIN authentication response. Enable debug logging for details.");
+            }
+            conn.printlnErr("Authentication failed, expected PLAIN format : " + errorMessage(ex));
             return;
         }
 
@@ -151,6 +164,11 @@ public class AuthCommand
             return;
         }
 
+        if (username.trim().isEmpty() || containsLineBreak(username)) {
+            conn.printlnErr("Authentication failed: invalid credentials");
+            return;
+        }
+
         conn.printlnResponseLine(LOGIN_PASSWORD_CHALLENGE);
         String pwdB64 = readContinuationResponse(conn);
         if (null == pwdB64) {
@@ -170,7 +188,7 @@ public class AuthCommand
             return;
         }
 
-        if (username.trim().isEmpty() || containsLineBreak(username) || containsLineBreak(password)) {
+        if (containsLineBreak(password)) {
             conn.printlnErr("Authentication failed: invalid credentials");
             return;
         }
@@ -261,38 +279,8 @@ public class AuthCommand
             return;
         }
 
-        authenticateOAuthBearerUser(conn, state, oauthBearerMessage.getUsername(), oauthBearerMessage.getAccessToken());
-    }
-
-    private void authenticateOAuthBearerUser(Pop3Connection conn, Pop3State state, String username, String accessToken)
-            throws IOException {
-        GreenMailUser user;
-        try {
-            user = state.isAuthRequired()
-                ? state.getUser(username)
-                : state.findOrCreateUser(username);
-        } catch (UserException e) {
-            log.error("Can not get user <{}>", username, e);
-            failOAuthBearer(conn, "Authentication failed: " + errorMessage(e));
-            return;
-        }
-
-        state.setUser(user);
-        try {
-            state.authenticate(accessToken);
-            conn.printlnOk();
-        } catch (UserException e) {
-            state.setUser(null);
-            log.error("Can not authenticate using user <{}>", user.getLogin(), e);
-            failOAuthBearer(conn, "Authentication failed: " + errorMessage(e));
-        } catch (MaildropLockedException e) {
-            state.setUser(null);
-            conn.printlnErr("[IN-USE] " + errorMessage(e));
-        } catch (FolderException e) {
-            state.setUser(null);
-            log.error("Can not authenticate using user {}, internal error", user, e);
-            conn.printlnErr("Authentication failed, internal error: " + errorMessage(e));
-        }
+        authenticateUser(conn, state, oauthBearerMessage.getUsername(), oauthBearerMessage.getAccessToken(), null,
+            errorDetail -> failOAuthBearer(conn, errorDetail));
     }
 
     /**
@@ -306,8 +294,9 @@ public class AuthCommand
         if (clientAck == null) {
             return;
         }
+        final String decodedAck;
         try {
-            EncodingUtil.decodeBase64(clientAck);
+            decodedAck = EncodingUtil.decodeBase64(clientAck);
         } catch (IllegalArgumentException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Expected base64 encoded OAUTHBEARER error acknowledgement", ex);
@@ -315,6 +304,10 @@ public class AuthCommand
                 log.warn("Invalid base64 in OAUTHBEARER error acknowledgement. Enable debug logging for details.");
             }
             conn.printlnErr("Authentication failed, expected base64 encoding : " + errorMessage(ex));
+            return;
+        }
+        if (!"\u0001".equals(decodedAck)) {
+            conn.printlnErr("Authentication failed, expected OAUTHBEARER error acknowledgement");
             return;
         }
         conn.printlnErr(errorDetail);
@@ -365,15 +358,20 @@ public class AuthCommand
     }
 
     private void authenticateUser(Pop3Connection conn, Pop3State state, String username, String credentials,
-                                  String authzid) {
+                                  String authzid) throws IOException {
+        authenticateUser(conn, state, username, credentials, authzid, conn::printlnErr);
+    }
+
+    private void authenticateUser(Pop3Connection conn, Pop3State state, String username, String credentials,
+                                  String authzid, AuthFailureResponder onAuthFailure) throws IOException {
         GreenMailUser user;
         try {
             user = state.isAuthRequired()
                 ? state.getUser(username)
                 : state.findOrCreateUser(username);
         } catch (UserException e) {
-            log.error("Can not get user <{}>", username, e);
-            conn.printlnErr("Authentication failed: " + errorMessage(e) /* GreenMail is just a test server */);
+            log.debug("Can not get user <{}>", username, e);
+            onAuthFailure.respond("Authentication failed: " + errorMessage(e) /* GreenMail is just a test server */);
             return;
         }
 
@@ -381,7 +379,7 @@ public class AuthCommand
             && !authzid.equalsIgnoreCase(username)
             && !authzid.equalsIgnoreCase(user.getLogin())
             && !authzid.equalsIgnoreCase(user.getEmail())) {
-            conn.printlnErr("Authentication failed: authorization identity mismatch");
+            onAuthFailure.respond("Authentication failed: authorization identity mismatch");
             return;
         }
 
@@ -391,8 +389,8 @@ public class AuthCommand
             conn.printlnOk();
         } catch (UserException e) {
             state.setUser(null);
-            log.error("Can not authenticate using user <{}>", user.getLogin(), e);
-            conn.printlnErr("Authentication failed: " + errorMessage(e));
+            log.debug("Can not authenticate using user <{}>", user.getLogin(), e);
+            onAuthFailure.respond("Authentication failed: " + errorMessage(e));
         } catch (MaildropLockedException e) {
             state.setUser(null);
             conn.printlnErr("[IN-USE] " + errorMessage(e));
@@ -401,6 +399,11 @@ public class AuthCommand
             log.error("Can not authenticate using user {}, internal error", user, e);
             conn.printlnErr("Authentication failed, internal error: " + errorMessage(e));
         }
+    }
+
+    @FunctionalInterface
+    private interface AuthFailureResponder {
+        void respond(String errorDetail) throws IOException;
     }
 
     private static boolean containsLineBreak(String value) {

@@ -1,8 +1,5 @@
 package com.icegreen.greenmail.util;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
-
 /**
  * Parses and holds the details of a SASL XOAUTH2 message.
  */
@@ -43,13 +40,12 @@ public class SaslXoauth2Message {
         if (message == null) {
             throw new IllegalArgumentException("Invalid Base64 input: message must not be null");
         }
-        final byte[] decodedBytes;
+        final String decodedString;
         try {
-            decodedBytes = Base64.getDecoder().decode(message);
+            decodedString = EncodingUtil.decodeBase64(message);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid Base64 input: " + e.getMessage(), e);
         }
-        String decodedString = new String(decodedBytes, StandardCharsets.UTF_8);
         return parse(decodedString);
     }
 
