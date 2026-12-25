@@ -48,6 +48,9 @@ class StoreCommand extends SelectedStateCommand implements UidEnabledCommand {
         storeParser.endLine(request);
 
         ImapSessionFolder mailbox = session.getSelected();
+        if (!useUids) {
+            validateMsnSequenceSet(idSet, mailbox);
+        }
         if (mailbox.isReadonly()) {
             response.commandFailed(this, "Mailbox selected read only.");
             return;

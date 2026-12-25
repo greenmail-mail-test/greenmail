@@ -227,6 +227,16 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
         return folder.getMessageCount();
     }
 
+    /**
+     * Returns the client-visible message count for this session, accounting for expunges
+     * that have not yet been reported via untagged {@code EXPUNGE} responses (RFC 3501 §7.4.1).
+     */
+    public int getVisibleMessageCount() {
+        synchronized (pendingUpdatesLock) {
+            return folder.getMessageCount() + expungedMsns.size();
+        }
+    }
+
     @Override
     public int getRecentCount(boolean reset) {
         return folder.getRecentCount(reset);

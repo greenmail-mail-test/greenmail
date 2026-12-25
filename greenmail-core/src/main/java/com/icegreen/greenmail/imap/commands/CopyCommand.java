@@ -49,6 +49,9 @@ class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
         parser.endLine(request);
 
         ImapSessionFolder currentMailbox = session.getSelected();
+        if (!useUids) {
+            validateMsnSequenceSet(idSet, currentMailbox);
+        }
         MailFolder toFolder;
         try {
             toFolder = getMailbox(mailboxName, session, true);
