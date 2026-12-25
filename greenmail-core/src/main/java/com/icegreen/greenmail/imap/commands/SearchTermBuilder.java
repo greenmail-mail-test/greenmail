@@ -24,7 +24,7 @@ public abstract class SearchTermBuilder {
     public static final AllSearchTerm ALL_SEARCH_TERM = new AllSearchTerm();
 
     public static SearchTermBuilder create(final String pTerm) {
-        return create(SearchKey.valueOf(pTerm));
+        return create(SearchKey.valueOf(pTerm.toUpperCase(Locale.ROOT)));
     }
 
     public static SearchTermBuilder create(final SearchKey key) {

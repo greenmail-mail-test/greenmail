@@ -145,24 +145,22 @@ public class IdRange {
             return new IdRange[0];
         }
 
-        List<Long> uidsLocal = new LinkedList<>(uids);
+        List<Long> uidsLocal = new ArrayList<>(uids);
         Collections.sort(uidsLocal);
 
-        List<IdRange> ids = new LinkedList<>();
+        List<IdRange> ids = new ArrayList<>();
 
         IdRange currentIdRange = new IdRange(uidsLocal.get(0));
-        for (Long uid : uidsLocal) {
-            if (uid > currentIdRange.getHighVal() && (uid == currentIdRange.getHighVal() + 1)) {
+        for (int i = 1; i < uidsLocal.size(); i++) {
+            long uid = uidsLocal.get(i);
+            if (uid == currentIdRange.getHighVal() + 1) {
                 currentIdRange = new IdRange(currentIdRange.getLowVal(), uid);
-            } else {
+            } else if (uid > currentIdRange.getHighVal()) {
                 ids.add(currentIdRange);
                 currentIdRange = new IdRange(uid);
             }
         }
-
-        if (!ids.contains(currentIdRange)) {
-            ids.add(currentIdRange);
-        }
+        ids.add(currentIdRange);
 
         return ids.toArray(new IdRange[0]);
     }
@@ -213,9 +211,22 @@ public class IdRange {
      * @return true, if ranges contain given uid
      */
     public static boolean containsUid(IdRange[] idRanges, long uid) {
+        return containsUid(idRanges, uid, false);
+    }
+
+    /**
+     * Checks if ranges contain the uid, matching {@link #VALUE_WILDCARD} when {@code isLastMessage} is true
+     * (RFC 3501 §§6.4.8, 9).
+     *
+     * @param idRanges      the id ranges
+     * @param uid           the uid
+     * @param isLastMessage true if {@code uid} is the last message in the folder
+     * @return true, if ranges match given uid
+     */
+    public static boolean containsUid(IdRange[] idRanges, long uid, boolean isLastMessage) {
         if (null != idRanges) {
             for (IdRange range : idRanges) {
-                if (range.includes(uid)) {
+                if (range.includes(uid) || (isLastMessage && range.includes(VALUE_WILDCARD))) {
                     return true;
                 }
             }

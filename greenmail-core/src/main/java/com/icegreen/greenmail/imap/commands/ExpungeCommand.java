@@ -13,8 +13,6 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 
-import java.util.Arrays;
-
 /**
  * Handles processing for the EXPUNGE imap command.
  * <p>
@@ -63,30 +61,13 @@ public class ExpungeCommand extends SelectedStateCommand implements UidEnabledCo
         }
 
         if (useUids) {
-            folder.expunge(resolveWildcard(idSet, folder));
+            folder.expunge(idSet);
         } else {
             folder.expunge();
         }
 
         session.unsolicitedResponses(response);
         response.commandComplete(this);
-    }
-
-    /**
-     * Adds the UID of the last message if there is a wildcard, which always includes the last message
-     * as per <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8">rfc3501#section-6.4.8</a>
-     */
-    private IdRange[] resolveWildcard(IdRange[] idSet, MailFolder folder) {
-        if (!includes(idSet, IdRange.VALUE_WILDCARD)) {
-            return idSet;
-        }
-        long[] uids = folder.getMessageUids();
-        if (uids.length == 0) {
-            return idSet;
-        }
-        IdRange[] resolved = Arrays.copyOf(idSet, idSet.length + 1);
-        resolved[idSet.length] = new IdRange(uids[uids.length - 1]);
-        return resolved;
     }
 }
 

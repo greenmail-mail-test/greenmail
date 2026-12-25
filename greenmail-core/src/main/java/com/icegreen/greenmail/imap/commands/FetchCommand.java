@@ -73,18 +73,13 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             validateMsnSequenceSet(idSet, mailbox);
         }
         List<StoredMessage> messages = mailbox.getMessages();
-        boolean includesWildcard = includes(idSet, IdRange.VALUE_WILDCARD);
         for (int i = 0; i < messages.size(); i++) {
             StoredMessage storedMessage = messages.get(i);
             long uid = storedMessage.getUid();
             int msn = mailbox.adjustMsnForExpunged(i + 1);
             boolean isLastMessage = i == messages.size() - 1;
 
-            // A wildcard sequence set must include the last message if the folder is not empty,
-            // as per https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8
-            if ((useUids && includes(idSet, uid)) ||
-                (!useUids && includes(idSet, msn)) ||
-                (isLastMessage && includesWildcard)) {
+            if (includes(idSet, useUids ? uid : msn, isLastMessage)) {
                 String msgData = outputMessage(fetch, storedMessage, mailbox, useUids);
                 response.fetchResponse(msn, msgData);
             }

@@ -127,10 +127,13 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
     @Override
     public void expunge(List<FolderListener> folderListeners, IdRange[] idRanges) {
         synchronized (mailMessages) {
-            for (int i = mailMessages.size() - 1; i >= 0; i--) {
+            // Capture the initial last index so removing the tail does not make earlier
+            // messages match '*' (IdRange.VALUE_WILDCARD).
+            final int lastIndex = mailMessages.size() - 1;
+            for (int i = lastIndex; i >= 0; i--) {
                 StoredMessage message = mailMessages.get(i);
                 if (message.isSet(Flags.Flag.DELETED) &&
-                    (idRanges == null || IdRange.containsUid(idRanges, message.getUid()))) {
+                    (idRanges == null || IdRange.containsUid(idRanges, message.getUid(), i == lastIndex))) {
                     expungeMessage(i + 1, folderListeners); // MSNs start counting at 1
                 }
             }

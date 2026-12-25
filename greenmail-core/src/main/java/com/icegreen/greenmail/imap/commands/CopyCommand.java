@@ -62,17 +62,13 @@ class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         List<Long> uidsFilteredByIdSet = new ArrayList<>();
         final List<StoredMessage> messages = currentMailbox.getMessages();
-        messages.forEach(storedMessage -> {
-            final long uid = storedMessage.getUid();
-            final boolean isLastMessage = uid == messages.get(messages.size() - 1).getUid();
-            try {
-                if (includes(idSet, useUids ? uid : currentMailbox.getMsn(uid), isLastMessage)) {
-                    uidsFilteredByIdSet.add(uid);
-                }
-            } catch (FolderException e) {
-                throw new IllegalStateException("Can not get msn for message in folder "+currentMailbox.getName()+" using uid +"+uid, e);
+        for (int i = 0; i < messages.size(); i++) {
+            final long uid = messages.get(i).getUid();
+            final boolean isLastMessage = i == messages.size() - 1;
+            if (includes(idSet, useUids ? uid : currentMailbox.getMsn(uid), isLastMessage)) {
+                uidsFilteredByIdSet.add(uid);
             }
-        });
+        }
 
         List<Long> uidsAfterAction = new ArrayList<>();
         for(long uid:uidsFilteredByIdSet) {

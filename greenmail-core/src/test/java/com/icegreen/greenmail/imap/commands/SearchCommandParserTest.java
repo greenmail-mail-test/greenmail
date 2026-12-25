@@ -9,6 +9,7 @@ import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -94,6 +95,14 @@ public class SearchCommandParserTest {
         SearchTerm searchTerm = parse("not keyword aBc Or header X-Id Ab seen");
 
         assertThat(searchTerm).isEqualTo(expectedTerm);
+
+        // Jakarta Mail's FlagTerm/HeaderTerm equals() is case-insensitive, so assert preserved case explicitly.
+        AndTerm andTerm = (AndTerm) searchTerm;
+        FlagTerm keywordTerm = (FlagTerm) ((NotTerm) andTerm.getTerms()[0]).getTerm();
+        HeaderTerm headerTerm = (HeaderTerm) ((OrTerm) andTerm.getTerms()[1]).getTerms()[0];
+        assertThat(keywordTerm.getFlags().getUserFlags()).containsExactly("aBc");
+        assertThat(headerTerm.getHeaderName()).isEqualTo("X-Id");
+        assertThat(headerTerm.getPattern()).isEqualTo("Ab");
     }
 
     @Test
@@ -154,6 +163,37 @@ public class SearchCommandParserTest {
         assertThat(parse("(HEADER Message-ID <abc@def>)")).isEqualTo(new HeaderTerm("Message-ID", "<abc@def>"));
         assertThat(parse("(SINCE 01-Jan-2010)")).isInstanceOf(ReceivedDateTerm.class);
         assertThat(parse("(SINCE \"01-Jan-2010\")")).isInstanceOf(ReceivedDateTerm.class);
+
+        // Wildcard sequence sets, including immediately before ')'
+        SearchTermBuilder.MessageNumberSearchTerm wildcardOnly =
+            (SearchTermBuilder.MessageNumberSearchTerm) parse("*");
+        assertThat(wildcardOnly.match(IdRange.VALUE_WILDCARD)).isTrue();
+        SearchTermBuilder.MessageNumberSearchTerm oneToWildcard =
+            (SearchTermBuilder.MessageNumberSearchTerm) parse("1:*");
+        assertThat(oneToWildcard.match(1)).isTrue();
+        assertThat(oneToWildcard.match(IdRange.VALUE_WILDCARD)).isTrue();
+        SearchTermBuilder.MessageNumberSearchTerm parenOneToWildcard =
+            (SearchTermBuilder.MessageNumberSearchTerm) parse("(1:*)");
+        assertThat(parenOneToWildcard.match(1)).isTrue();
+        assertThat(parenOneToWildcard.match(IdRange.VALUE_WILDCARD)).isTrue();
+    }
+
+    @Test
+    public void testCaseInsensitiveKeysInTurkishLocale() throws ProtocolException {
+        Locale previous = Locale.getDefault();
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        try {
+            assertThat(parse("since 01-Jan-2010 sentsince 01-Jan-2010 uid 1")).isInstanceOf(AndTerm.class);
+            assertThat(SearchTermBuilder.create("since").addParameter("01-Jan-2010").build())
+                .isInstanceOf(ReceivedDateTerm.class);
+
+            ByteArrayInputStream sortIn = new ByteArrayInputStream(
+                "(arrival reverse size) utf-8 since 01-Jan-2010\r\n".getBytes(StandardCharsets.ISO_8859_1));
+            SortTerm sortTerm = new SortCommandParser().sortTerm(new ImapRequestLineReader(sortIn, null));
+            assertThat(sortTerm.getSortCriteria()).containsExactly(SortKey.ARRIVAL, SortKey.REVERSE, SortKey.SIZE);
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 
     @Test
@@ -166,6 +206,7 @@ public class SearchCommandParserTest {
             "UID 1:",
             "KEYWORD *",
             "KEYWORD foo*",
+            "UNKEYWORD foo*",
             "KEYWORD foo(SEEN)",
             "LARGER abc",
             "LARGER -5",

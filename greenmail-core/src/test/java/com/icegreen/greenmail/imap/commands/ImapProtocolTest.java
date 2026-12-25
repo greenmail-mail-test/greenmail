@@ -525,32 +525,61 @@ public class ImapProtocolTest {
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
             folder.open(Folder.READ_WRITE);
 
-            for (String command : new String[]{"STORE *", "STORE 10:*", "UID STORE *", "UID STORE 9999:*"}) {
-                doOkCommand(folder, "STORE 1:10 -FLAGS (\\Flagged)");
-                doOkCommand(folder, command + " +FLAGS (\\Flagged)");
+            // Expunge first two messages so MSNs (1..8) and UIDs (3..10) diverge
+            folder.setFlags(new int[]{1, 2}, new Flags(Flags.Flag.DELETED), true);
+            folder.expunge();
+            assertThat(folder.getMessageCount()).isEqualTo(8);
+            long uid9 = folder.getUID(folder.getMessage(7));
+            long uid10 = folder.getUID(folder.getMessage(8));
+            assertThat(uid9).isGreaterThan(8L);
+            assertThat(uid10).isGreaterThan(uid9);
+
+            for (String command : new String[]{"STORE *", "STORE 8:*", "UID STORE *", "UID STORE 9999:*", "UID STORE *:9999"}) {
+                doOkCommand(folder, "STORE 1:8 -FLAGS (\\Flagged)");
+                Response[] ret = doOkCommand(folder, command + " +FLAGS (\\Flagged)");
+                assertThat(ret).as(command).hasSize(2); // 1 untagged FETCH + tagged OK
+                assertThat(ret[0]).as(command).isInstanceOf(FetchResponse.class);
+                assertThat(((FetchResponse) ret[0]).getNumber()).as(command).isEqualTo(8);
+                if (command.startsWith("UID ")) {
+                    assertThat(((FetchResponse) ret[0]).getItem(UID.class).uid).as(command).isEqualTo(uid10);
+                }
                 assertThat(inbox.getMessages()).as(command).filteredOn(m -> m.isSet(Flags.Flag.FLAGGED))
                     .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 9");
             }
 
-            for (String command : new String[]{"COPY *", "COPY 10:*", "UID COPY *", "UID COPY 9999:*"}) {
-                doOkCommand(folder, command + " Trash");
+            for (String command : new String[]{"COPY *", "COPY 8:*", "UID COPY *", "UID COPY 9999:*", "UID COPY *:9999"}) {
+                Response[] ret = doOkCommand(folder, command + " Trash");
+                assertThat(ret[ret.length - 1].toString()).as(command)
+                    .contains("[COPYUID " + trash.getUidValidity() + " " + uid10 + " ");
                 assertThat(trash.getMessages()).as(command)
                     .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 9");
                 trash.deleteAllMessages();
             }
 
+            // UID COPY with divergent UID lower bound (uid9 > max MSN 8) copies both UID 9 and UID 10
+            Response[] uidCopyRange = doOkCommand(folder, "UID COPY " + uid9 + ":* Trash");
+            assertThat(uidCopyRange[uidCopyRange.length - 1].toString())
+                .contains("[COPYUID " + trash.getUidValidity() + " " + uid9 + ":" + uid10 + " ");
+            assertThat(trash.getMessages())
+                .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 8", "Test search 9");
+            trash.deleteAllMessages();
+
             // Each MOVE makes the message before it the last one
             int expected = 9;
-            for (String command : new String[]{"MOVE *", "MOVE 9:*", "UID MOVE *", "UID MOVE 9999:*"}) {
-                doOkCommand(folder, command + " Trash");
+            for (String command : new String[]{"MOVE *", "MOVE 7:*", "UID MOVE *", "UID MOVE 9999:*"}) {
+                long[] currentUids = inbox.getMessageUids();
+                long movedUid = currentUids[currentUids.length - 1];
+                Response[] ret = doOkCommand(folder, command + " Trash");
+                assertThat(ret).as(command).anyMatch(r -> r.toString()
+                    .contains("[COPYUID " + trash.getUidValidity() + " " + movedUid + " "));
                 assertThat(trash.getMessages()).as(command)
                     .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search " + expected--);
                 trash.deleteAllMessages();
             }
-            assertThat(inbox.getMessageCount()).isEqualTo(6);
+            assertThat(inbox.getMessageCount()).isEqualTo(4);
 
             // The last message is used only once if a number and the wildcard both match it
-            doOkCommand(folder, "COPY 5:6,* Trash");
+            doOkCommand(folder, "COPY 3:4,* Trash");
             assertThat(trash.getMessages())
                 .extracting(m -> m.getMimeMessage().getSubject()).containsExactly("Test search 4", "Test search 5");
         } finally {
@@ -1084,19 +1113,37 @@ public class ImapProtocolTest {
                 {"SEARCH 1:* UNSEEN", "1 2 4 5 6 7 8"},
                 {"SEARCH UNSEEN 2:*", "2 4 5 6 7 8"},
                 {"SEARCH (1:* SEEN)", "3"},
+                {"SEARCH (1:*)", "1 2 3 4 5 6 7 8"},
+                {"SEARCH (*)", "8"},
+                {"SEARCH (SEEN 1:*)", "3"},
+                {"SEARCH *:*", "8"},
                 {"SEARCH *:7", "7 8"},
+                {"SEARCH *:20", "8"},
                 {"SEARCH *", "8"},
                 {"SEARCH 2,*", "2 8"},
                 {"SEARCH 20:*", "8"},
                 {"SEARCH NOT *", "1 2 3 4 5 6 7"},
+                {"SEARCH UID *", "8"},
                 {"UID SEARCH *", String.valueOf(lastUid)},
                 {"UID SEARCH UID *", String.valueOf(lastUid)},
                 {"UID SEARCH UID " + (lastUid + 1) + ":*", String.valueOf(lastUid)},
+                {"UID SEARCH UID *:" + (lastUid + 1), String.valueOf(lastUid)},
                 {"SORT (DATE) UTF-8 7:*", "7 8"}
             }) {
                 Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmdAndExpected[0], null));
+                softly.assertThat(ret).as(cmdAndExpected[0]).hasSize(2);
                 softly.assertThat(ret[ret.length - 1].isOK()).as("%s returned %s", cmdAndExpected[0], ret[ret.length - 1]).isTrue();
                 softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+            }
+
+            // Empty mailbox: SEARCH * and UID SEARCH UID * return empty SEARCH + OK
+            folder.setFlags(new int[]{1, 2, 3, 4, 5, 6, 7, 8}, new Flags(Flags.Flag.DELETED), true);
+            folder.expunge();
+            for (String emptyCmd : new String[]{"SEARCH *", "UID SEARCH UID *"}) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(emptyCmd, null));
+                softly.assertThat(ret).as(emptyCmd).hasSize(2);
+                softly.assertThat(ret[ret.length - 1].isOK()).as(emptyCmd).isTrue();
+                softly.assertThat(ret[0].getRest()).as(emptyCmd).isEmpty();
             }
             softly.assertAll();
         } finally {
@@ -1115,7 +1162,9 @@ public class ImapProtocolTest {
                 "SEARCH %",
                 "SEARCH 1:",
                 "SEARCH 1:*x",
+                "SEARCH KEYWORD *",
                 "SEARCH KEYWORD foo*",
+                "SEARCH UNKEYWORD foo*",
                 "SEARCH )",
                 "SEARCH (",
                 "SEARCH OR",
@@ -1233,6 +1282,8 @@ public class ImapProtocolTest {
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
             folder.open(Folder.READ_WRITE);
             folder.setFlags(new int[]{2, 3}, new Flags(Flags.Flag.ANSWERED), true);
+            long uid2 = folder.getUID(folder.getMessage(2));
+            long uid3 = folder.getUID(folder.getMessage(3));
 
             SoftAssertions softly = new SoftAssertions();
             for (final String[] cmdAndExpected : new String[][]{
@@ -1243,9 +1294,14 @@ public class ImapProtocolTest {
                 {"SEARCH subject \"search 4\"", "5"},
                 {"SEARCH charset utf-8 answered", "2 3"},
                 {"SORT (DATE) UTF-8 answered", "2 3"},
-                {"SORT (date) UTF-8 ANSWERED", "2 3"}
+                {"SORT (date) UTF-8 ANSWERED", "2 3"},
+                {"SORT (reverse subject) utf-8 answered", "3 2"},
+                {"uid search answered", uid2 + " " + uid3},
+                {"uid search uid " + uid2 + ":" + uid3, uid2 + " " + uid3},
+                {"uid sort (reverse subject) utf-8 answered", uid3 + " " + uid2}
             }) {
                 Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmdAndExpected[0], null));
+                softly.assertThat(ret).as(cmdAndExpected[0]).hasSize(2);
                 softly.assertThat(ret[ret.length - 1].isOK()).as("%s returned %s", cmdAndExpected[0], ret[ret.length - 1]).isTrue();
                 softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
             }
