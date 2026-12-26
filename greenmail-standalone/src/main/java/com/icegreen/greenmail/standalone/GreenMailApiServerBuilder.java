@@ -19,6 +19,7 @@ import static com.icegreen.greenmail.util.PropertiesBasedServerSetupBuilder.*;
  * Builds an API Server using JDK internal HTTP Server as default.
  */
 public class GreenMailApiServerBuilder {
+    public static final String GREENMAIL_SETUP_API = "greenmail.setup.api";
     public static final String GREENMAIL_API_HOSTNAME = "greenmail.api.hostname";
     public static final String GREENMAIL_API_PORT = "greenmail.api.port";
     public static final int GREENMAIL_API_PORT_DEFAULT = 8080;
@@ -79,6 +80,7 @@ public class GreenMailApiServerBuilder {
 
     public GreenMailApiServerBuilder configure(Properties properties) {
         if (properties.containsKey(GREENMAIL_API_HOSTNAME)
+            || properties.containsKey(GREENMAIL_SETUP_API)
             || properties.containsKey(GREENMAIL_SETUP_ALL)
             || properties.containsKey(GREENMAIL_SETUP_TEST_ALL)
             || properties.containsKey(GREENMAIL_HOSTNAME)) {
