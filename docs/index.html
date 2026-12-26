@@ -655,7 +655,7 @@ java [OPTIONS] -jar greenmail-standalone.jar
                                 <li>IMAPS : 993</li>
                                 <li>POP3 : 110</li>
                                 <li>POP3S : 995</li>
-                                <li>API : 8080</li>
+                                <li>auto-activates also GreenMail API : 8080</li>
                             </ul>
                             <div class="bs-example">
                                 <code>-Dgreenmail.setup.all</code>
@@ -675,7 +675,7 @@ java [OPTIONS] -jar greenmail-standalone.jar
                                 <li>IMAPS : 3993</li>
                                 <li>POP3 : 3110</li>
                                 <li>POP3S : 3995</li>
-                                <li>API : 8080</li>
+                                <li>auto-activates also GreenMail API : 8080</li>
                             </ul>
                             <div class="bs-example">
                                 <code>-Dgreenmail.setup.test.all</code>
@@ -702,13 +702,12 @@ java [OPTIONS] -jar greenmail-standalone.jar
                                 <li>imaps</li>
                                 <li>pop3</li>
                                 <li>pop3s</li>
-                                <li>api</li>
                             </ul>
                             <div class="bs-example">
                                 <code>-Dgreenmail.smtp.hostname=127.0.0.1 -Dgreenmail.smtp.port=3025</code>
                             </div>
                             <div class="alert alert-warning" role="alert">
-                                Note: Requires -Dgreenmail.PROTOCOL.port option! Exception is api with default port 8080.
+                                Note: Requires -Dgreenmail.PROTOCOL.port option!
                             </div>
                         </td>
                     </tr>
@@ -724,14 +723,13 @@ java [OPTIONS] -jar greenmail-standalone.jar
                                 <li>imaps</li>
                                 <li>pop3</li>
                                 <li>pop3s</li>
-                                <li>api</li>
                             </ul>
                             <p>
                             <div class="bs-example">
                                 <code>-Dgreenmail.smtp.port=3025 -Dgreenmail.smtp.hostname=127.0.0.1</code>
                             </div>
                             <div class="alert alert-warning" role="alert">
-                                Note: Requires -Dgreenmail.PROTOCOL.hostname option! Exception is api with default port 8080.
+                                Note: Requires -Dgreenmail.PROTOCOL.hostname option!
                             </div>
                         </td>
                     </tr>
@@ -742,12 +740,37 @@ java [OPTIONS] -jar greenmail-standalone.jar
                                 Note: Hostnames must be DNS resolvable!
                             </div>
                             <div class="alert alert-info" role="alert">
-                                Note: Default hostname is 127.0.0.1
+                                Note: Default hostname is 127.0.0.1. Setting <code>-Dgreenmail.hostname</code> also enables the <a href="#features-api">API</a> service on that bind address (default port <code>8080</code>; disable with <code>-Dgreenmail.api.port=0</code>).
                             </div>
                             <p>
                             <div class="bs-example"><!-- @formatter:off -->
                                 <code>-Dgreenmail.smtp.port=3025 -Dgreenmail.imap.port=3143 -Dgreenmail.hostname=0.0.0.0</code>
                             </div><!-- @formatter:on -->
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="text-nowrap">-Dgreenmail.api.hostname</td>
+                        <td>Configures the hostname (or IP bind address) for the HTTP <a href="#features-api">API</a> service and enables it on the configured port (default <code>8080</code>).
+                            <p>Overrides <code>-Dgreenmail.hostname</code> and the default <code>127.0.0.1</code>.</p>
+                            <div class="alert alert-info" role="alert">
+                                Note: The API service is also automatically enabled (default port <code>8080</code>) when <code>-Dgreenmail.setup.all</code>, <code>-Dgreenmail.setup.test.all</code>, or <code>-Dgreenmail.hostname</code> is set. At least one mail service must also be configured for GreenMail standalone to start.
+                            </div>
+                            <div class="bs-example">
+                                <code>-Dgreenmail.setup.test.smtp -Dgreenmail.api.hostname=127.0.0.1</code>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="text-nowrap">-Dgreenmail.api.port</td>
+                        <td>Configures the port for the HTTP <a href="#features-api">API</a> service (default <code>8080</code>).
+                            <p>Set to <code>0</code> to disable the API service (unlike mail protocols, <code>0</code> does not select a dynamic port).</p>
+                            <div class="alert alert-warning" role="alert">
+                                Note: Setting <code>-Dgreenmail.api.port</code> alone does not enable the API service. At least one of <code>-Dgreenmail.api.hostname</code>, <code>-Dgreenmail.hostname</code>, <code>-Dgreenmail.setup.all</code>, or <code>-Dgreenmail.setup.test.all</code> must also be configured.
+                            </div>
+                            <div class="bs-example">
+                                Custom port: <code>-Dgreenmail.setup.test.smtp -Dgreenmail.api.hostname=127.0.0.1 -Dgreenmail.api.port=8081</code><br>
+                                Disable API: <code>-Dgreenmail.setup.test.all -Dgreenmail.api.port=0</code>
+                            </div>
                         </td>
                     </tr>
                     <tr>
@@ -914,7 +937,7 @@ java -Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap \
                 </code></pre><!-- @formatter:on -->
                 <h5>Test setup for SMTP(S)/IMAP(S)/POP3(S) and two user</h5>
                 Starts GreenMail for SMTP (test port 3025), SMTPS (test port 3465), IMAP (test port 3143),
-                IMAPS (test port 3993), POP3 (test port 3110) and POP3S (test port 3995) using
+                IMAPS (test port 3993), POP3 (test port 3110), POP3S (test port 3995) and API (port 8080) using
                 localhost/127.0.0.1 :
                 <pre><code class="language-bash"><!-- @formatter:off -->
 java -Dgreenmail.setup.test.all -Dgreenmail.users=test1:pwd1,test2:pwd2@example.com \
@@ -932,6 +955,18 @@ java -Dgreenmail.setup.test.all -Dgreenmail.users=test1:pwd1 \
                 Starts GreenMail with directly configured SMTP on 127.0.0.1:4025
                 <pre><code class="language-bash"><!-- @formatter:off -->
 java -Dgreenmail.smtp.hostname=127.0.0.1 -Dgreenmail.smtp.port=4025 \
+     -jar greenmail-standalone.jar
+                </code></pre><!-- @formatter:on -->
+                <h5>SMTP with API on custom port</h5>
+                Starts GreenMail for SMTP (test port 3025) on 127.0.0.1 and the HTTP API on 127.0.0.1:8081 :
+                <pre><code class="language-bash"><!-- @formatter:off -->
+java -Dgreenmail.setup.test.smtp -Dgreenmail.api.hostname=127.0.0.1 -Dgreenmail.api.port=8081 \
+     -jar greenmail-standalone.jar
+                </code></pre><!-- @formatter:on -->
+                <h5>Test setup with API disabled</h5>
+                Starts all test mail services on 127.0.0.1 without the HTTP API service :
+                <pre><code class="language-bash"><!-- @formatter:off -->
+java -Dgreenmail.setup.test.all -Dgreenmail.api.port=0 \
      -jar greenmail-standalone.jar
                 </code></pre><!-- @formatter:on -->
 
@@ -1157,6 +1192,12 @@ docker run -t -i \
                 <div class="alert alert-info" role="alert">
                     The API in GreenMail standalone and GreenMail Webapp differs due to different configuration.
                 </div>
+                <h3>Configuring the API service (Standalone)</h3>
+                <p>In <a href="#deploy_standalone">GreenMail standalone</a>, the HTTP API service is automatically enabled on default port <code>8080</code> whenever any of <code>-Dgreenmail.api.hostname</code>, <code>-Dgreenmail.hostname</code>, <code>-Dgreenmail.setup.all</code>, or <code>-Dgreenmail.setup.test.all</code> is configured (alongside at least one mail service).</p>
+                <ul>
+                    <li>Bind address precedence: <code>-Dgreenmail.api.hostname</code>, then <code>-Dgreenmail.hostname</code>, then <code>127.0.0.1</code>.</li>
+                    <li>Port: configured via <code>-Dgreenmail.api.port</code> (defaults to <code>8080</code>). Setting <code>-Dgreenmail.api.port=0</code> disables the API service.</li>
+                </ul>
                 <figure class="figure">
                 <img src="images/greenmail_standalone_openapi.png" class="img-fluid"
                      alt="GreenMail OpenAPI UI"/>
