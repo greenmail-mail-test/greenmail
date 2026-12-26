@@ -849,12 +849,12 @@ java [OPTIONS] -jar greenmail-standalone.jar
                         </td>
                     </tr>
                     <tr>
-                        <td class="text-nowrap">-Dgreenmail.sieve.ignore.detail<br><mark><b>Requires 2.1.0-alpha-2</b></mark></td>
-                        <td>Disables <a href="https://www.rfc-editor.org/rfc/rfc5233">RFC5233 sub addressing</a> handling.
+                        <td class="text-nowrap">-Dgreenmail.sieve.ignore.detail=true<br><mark><b>Requires 2.1.0-alpha-2</b></mark></td>
+                        <td>Enables <a href="https://www.rfc-editor.org/rfc/rfc5233">RFC5233 sub addressing</a> handling (disabled by default).
                             <p>
-                            Use this flag if you want to avoid removing sub address detail from email.
+                            Use this flag if you want to remove the sub address detail from the recipient email on delivery. The value <i>true</i> is required.
                             <div class="bs-example">
-                                Example: <code>-Dgreenmail.sieve.ignore.detail</code> (would not strip sub address detail part '+bar' from email 'foo+bar@localhost')
+                                Example: <code>-Dgreenmail.sieve.ignore.detail=true</code> (strips sub address detail part '+bar' from email 'foo+bar@localhost', so that 'foo@localhost' receives the mail)
                             </div>
                         </td>
                     </tr>
