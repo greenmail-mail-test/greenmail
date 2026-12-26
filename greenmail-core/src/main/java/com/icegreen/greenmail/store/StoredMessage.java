@@ -32,11 +32,13 @@ public class StoredMessage {
         final UidAwareMimeMessage target;
         final int messageNumber;
         final boolean lastMessage;
+        final int size;
 
-        SearchContext(UidAwareMimeMessage target, int messageNumber, boolean lastMessage) {
+        SearchContext(UidAwareMimeMessage target, int messageNumber, boolean lastMessage, int size) {
             this.target = target;
             this.messageNumber = messageNumber;
             this.lastMessage = lastMessage;
+            this.size = size;
         }
     }
 
@@ -88,6 +90,18 @@ public class StoredMessage {
                 return ctx.messageNumber;
             }
             return super.getMessageNumber();
+        }
+
+        /**
+         * @return the size of the body, or the full RFC822.SIZE while a search evaluates LARGER and SMALLER.
+         */
+        @Override
+        public int getSize() throws MessagingException {
+            SearchContext ctx = SEARCH_CONTEXT.get();
+            if (ctx != null && ctx.target == this) {
+                return ctx.size;
+            }
+            return super.getSize();
         }
 
         /**
@@ -177,7 +191,7 @@ public class StoredMessage {
      */
     public boolean match(SearchTerm searchTerm, int messageNumber, boolean lastMessage) {
         SearchContext previous = SEARCH_CONTEXT.get();
-        SEARCH_CONTEXT.set(new SearchContext(mimeMessage, messageNumber, lastMessage));
+        SEARCH_CONTEXT.set(new SearchContext(mimeMessage, messageNumber, lastMessage, attributes.getSize()));
         try {
             return searchTerm.match(mimeMessage);
         } finally {

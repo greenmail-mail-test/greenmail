@@ -228,6 +228,31 @@ public class ImapSearchTest {
     }
 
     @Test
+    public void testSearchLargerAndSmallerUseFetchedSize() throws Exception {
+        GreenMailUser user = greenMail.setUser("to1@localhost", "pwd");
+        Session session = greenMail.getImap().createSession();
+        MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        storeMessage(session, folder, "to1@localhost", "from@localhost", "small", "content");
+        storeMessage(session, folder, "to1@localhost", "from@localhost", "large", "content".repeat(100));
+
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to1@localhost", "pwd");
+            Folder inbox = store.getFolder("INBOX");
+            inbox.open(Folder.READ_ONLY);
+            Message[] m = inbox.getMessages();
+            int small = m[0].getSize(); // FETCH RFC822.SIZE
+            int large = m[1].getSize();
+
+            assertThat(inbox.search(new SizeTerm(ComparisonTerm.GT, small - 1))).containsExactly(m[0], m[1]);
+            assertThat(inbox.search(new SizeTerm(ComparisonTerm.GT, small))).containsExactly(m[1]);
+            assertThat(inbox.search(new SizeTerm(ComparisonTerm.GT, large))).isEmpty();
+            assertThat(inbox.search(new SizeTerm(ComparisonTerm.LT, small))).isEmpty();
+            assertThat(inbox.search(new SizeTerm(ComparisonTerm.LT, large))).containsExactly(m[0]);
+            assertThat(inbox.search(new SizeTerm(ComparisonTerm.LT, large + 1))).containsExactly(m[0], m[1]);
+        }
+    }
+
+    @Test
     public void testSearchIssue319() throws Exception {
         String from = "from@localhost";
         String to = from;
