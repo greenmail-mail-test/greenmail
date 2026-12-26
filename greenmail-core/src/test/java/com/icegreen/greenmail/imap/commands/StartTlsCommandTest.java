@@ -108,19 +108,19 @@ public class StartTlsCommandTest {
             List<String> login = client.command("a1", "LOGIN foo@localhost pwd");
             assertThat(login.get(login.size() - 1)).startsWith("a1 OK ");
 
-            // Rejected in AUTHENTICATED state without dropping auth state
+            // Rejected in AUTHENTICATED state without dropping auth state (RFC 3501 §7.1.3 -> tagged BAD)
             List<String> authStartTls = client.command("a2", "STARTTLS");
             assertThat(authStartTls).hasSize(1);
-            assertThat(authStartTls.get(0)).startsWith("a2 NO ");
+            assertThat(authStartTls.get(0)).startsWith("a2 BAD ");
 
             // Session must still be authenticated
             List<String> select = client.command("a3", "SELECT INBOX");
             assertThat(select.get(select.size() - 1)).startsWith("a3 OK ");
 
-            // Rejected in SELECTED state without deselecting mailbox
+            // Rejected in SELECTED state without deselecting mailbox (RFC 3501 §7.1.3 -> tagged BAD)
             List<String> selectedStartTls = client.command("a4", "STARTTLS");
             assertThat(selectedStartTls).hasSize(1);
-            assertThat(selectedStartTls.get(0)).startsWith("a4 NO ");
+            assertThat(selectedStartTls.get(0)).startsWith("a4 BAD ");
 
             // Mailbox must still be selected (CLOSE is only valid in SELECTED state)
             List<String> close = client.command("a5", "CLOSE");

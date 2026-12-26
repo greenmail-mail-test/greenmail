@@ -13,17 +13,22 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLException;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.SocketTimeoutException;
 
 /**
  * @author Darrell DeBoer <darrell@apache.org>
  */
 public final class ImapRequestHandler {
+    static final int MAX_DRAIN_LINE_LENGTH = 65536;
     private final Logger log = LoggerFactory.getLogger(getClass());
     private final ImapCommandFactory imapCommands = new ImapCommandFactory();
     private final CommandParser parser = new CommandParser();
     private static final String REQUEST_SYNTAX = "Protocol Error: Was expecting <tag SPACE command [arguments]>";
+    private static final String AUTOLOGOUT_MESSAGE = "Autologout; idle for too long";
+    private static final String LINE_TOO_LONG_MESSAGE = "Command line too long";
 
     /**
      * This method parses commands read off the wire in handleConnection.
@@ -46,64 +51,116 @@ public final class ImapRequestHandler {
         try {
             request.nextChar();
         } catch (ProtocolException e) {
-            if (e.getCause() instanceof SSLException
-                    && (session.getHandler() == null || !session.getHandler().isQuitting())) {
-                log.debug("TLS handshake or transport failed for IMAP connection", e.getCause());
-            }
+            handleTransportReadFailure(e, new ImapResponse(output), session);
             return false;
         }
 
         ImapResponse response = new ImapResponse(output);
 
-        doProcessRequest(request, response, session);
+        if (!doProcessRequest(request, response, session)) {
+            return false;
+        }
 
-        if (session.getHandler() != null && session.getHandler().isQuitting()) {
+        if (isClosing(session)) {
             return false;
         }
 
         // Consume the rest of the line, throwing away any extras. This allows us
         // to clean up after a protocol error.
-        request.consumeLine();
+        try {
+            if (!request.consumeLine(MAX_DRAIN_LINE_LENGTH)) {
+                log.debug("IMAP line drain limit ({}) exceeded, closing connection", MAX_DRAIN_LINE_LENGTH);
+                closeWithBye(LINE_TOO_LONG_MESSAGE, response, session);
+                return false;
+            }
+        } catch (ProtocolException e) {
+            handleTransportReadFailure(e, response, session);
+            return false;
+        }
 
         return true;
     }
 
-    private void doProcessRequest(ImapRequestLineReader request,
-                                  ImapResponse response,
-                                  ImapSession session) {
+    private boolean doProcessRequest(ImapRequestLineReader request,
+                                     ImapResponse response,
+                                     ImapSession session) {
         String tag;
         String commandName;
 
+        // RFC 3501 §9: command = tag SP (command-any / command-auth / command-nonauth / command-select) CRLF
+        // Reject leading whitespace or empty line before tag with untagged BAD.
         try {
+            char first = request.nextChar();
+            if (first == ' ' || first == '\t' || first == '\r' || first == '\n') {
+                response.badResponse(REQUEST_SYNTAX);
+                return true;
+            }
             tag = parser.tag(request);
         } catch (ProtocolException e) {
+            if (e.getCause() instanceof IOException) {
+                handleTransportReadFailure(e, response, session);
+                return false;
+            }
             response.badResponse(REQUEST_SYNTAX);
-            return;
+            return true;
         }
         response.setTag(tag);
 
         try {
             commandName = parser.atom(request);
         } catch (ProtocolException e) {
+            if (e.getCause() instanceof IOException) {
+                handleTransportReadFailure(e, response, session);
+                return false;
+            }
             response.commandError(REQUEST_SYNTAX);
-            return;
+            return true;
         }
 
         ImapCommand command = imapCommands.getCommand(commandName);
         if (command == null) {
-            log.error("Command '{}' not valid", commandName);
+            log.debug("Command '{}' not valid", commandName);
             response.commandError("Invalid command.");
-            return;
+            return true;
         }
 
         if (!command.validForState(session.getState())) {
-            log.error("Command '{}' not valid in this state {}", commandName, session.getState());
-            response.commandFailed(command, "Command not valid in this state");
-            return;
+            log.debug("Command '{}' not valid in this state {}", commandName, session.getState());
+            response.commandError("Command " + command.getName() + " not valid in this state");
+            return true;
         }
 
         command.process(request, response, session);
+        return true;
     }
 
+    private boolean isClosing(ImapSession session) {
+        return session.getState() == ImapSessionState.LOGOUT
+                || (session.getHandler() != null && session.getHandler().isQuitting());
+    }
 
+    private void handleTransportReadFailure(ProtocolException e, ImapResponse response, ImapSession session) {
+        Throwable cause = e.getCause();
+        if (cause instanceof SocketTimeoutException) {
+            if (!isClosing(session)) {
+                log.debug("Socket timeout on IMAP connection, closing");
+                closeWithBye(AUTOLOGOUT_MESSAGE, response, session);
+            }
+            return;
+        }
+        if (cause instanceof SSLException && !isClosing(session)) {
+            log.debug("TLS handshake or transport failed for IMAP connection", cause);
+        } else if (cause instanceof IOException && !isClosing(session)) {
+            log.debug("I/O error reading from IMAP connection", cause);
+        }
+    }
+
+    private void closeWithBye(String message, ImapResponse response, ImapSession session) {
+        if (session.getHandler() != null) {
+            session.closeConnection(message);
+        } else {
+            response.byeResponse(message);
+            session.closeConnection();
+        }
+    }
 }

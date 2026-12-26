@@ -13,8 +13,10 @@ import com.icegreen.greenmail.util.LoggingInputStream;
 import com.icegreen.greenmail.util.LoggingOutputStream;
 import com.icegreen.greenmail.util.ServerSetup;
 
+import javax.net.ssl.SSLException;
 import java.io.*;
 import java.net.Socket;
+import java.net.SocketException;
 
 /**
  * The handler class for IMAP connections.
@@ -24,7 +26,7 @@ import java.net.Socket;
  */
 public class ImapHandler extends AbstractSocketProtocolHandler implements ImapConstants {
     private final ImapRequestHandler requestHandler = new ImapRequestHandler();
-    private ImapSession session;
+    private volatile ImapSessionImpl session;
 
     private volatile ImapResponse response;
 
@@ -41,45 +43,79 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
     }
 
     public void forceConnectionClose(final String message) {
-        // response is null before run() starts and after close() clears handler state.
-        // deleteUser can still notify selected folders on a closed session (GH-902).
-        final ImapResponse currentResponse = response;
-        if (currentResponse != null) {
-            currentResponse.byeResponse(message);
+        synchronized (closeMonitor) {
+            if (isQuitting()) {
+                return;
+            }
+            // response is null before run() starts and after close() clears handler state.
+            // deleteUser can still notify selected folders on a closed session (GH-902).
+            final ImapResponse currentResponse = response;
+            if (currentResponse != null) {
+                currentResponse.byeResponse(message);
+            }
+            setQuitting(true);
         }
         close();
     }
 
     public void upgradeConnectionToSsl() throws IOException {
-        super.upgradeToSsl(); // AbstractSocketProtocolHandler.upgradeToSsl
-        ins = prepareInputStream();
-        outs = prepareOutputStream();
-        response = new ImapResponse(outs);
+        synchronized (closeMonitor) {
+            super.upgradeToSsl(); // AbstractSocketProtocolHandler.upgradeToSsl
+            ins = prepareInputStream();
+            outs = prepareOutputStream();
+            response = new ImapResponse(outs);
+        }
     }
 
     @Override
     public void run() {
         try {
-            ins = prepareInputStream();
-            outs = prepareOutputStream();
-            response = new ImapResponse(outs);
+            final ImapResponse greetingResponse;
+            final ImapSessionImpl currentSession;
+            synchronized (closeMonitor) {
+                if (isQuitting()) {
+                    return;
+                }
+                ins = prepareInputStream();
+                outs = prepareOutputStream();
+                greetingResponse = new ImapResponse(outs);
+                response = greetingResponse;
+                currentSession = new ImapSessionImpl(imapHost,
+                        userManager,
+                        this,
+                        socket.getInetAddress().getHostAddress());
+                session = currentSession;
+            }
 
             // Write welcome message
             String responseBuffer = VERSION + " Server GreenMail v" +
                     BuildInfo.INSTANCE.getProjectVersion() + " ready";
-            response.okResponse(null, responseBuffer);
+            greetingResponse.okResponse(null, responseBuffer);
+            if (greetingResponse.checkError()) {
+                if (!isQuitting()) {
+                    log.debug("Failed to write IMAP greeting, closing connection");
+                }
+                return;
+            }
 
-            session = new ImapSessionImpl(imapHost,
-                    userManager,
-                    this,
-                    socket.getInetAddress().getHostAddress());
-
-            while (!isQuitting() && requestHandler.handleRequest(ins, outs, session) )  {
+            while (!isQuitting() && requestHandler.handleRequest(ins, outs, currentSession)) {
                 // Continue to handle requests
+            }
+        } catch (SSLException e) {
+            if (!isQuitting()) {
+                log.debug("TLS handshake or transport failed for IMAP connection", e);
+            }
+        } catch (SocketException e) {
+            if (!isQuitting()) {
+                log.debug("Client disconnected abruptly from IMAP connection", e);
+            }
+        } catch (IOException e) {
+            if (!isQuitting()) {
+                log.debug("I/O error on IMAP connection", e);
             }
         } catch (Exception e) {
             if (!isQuitting()) {
-                throw new IllegalStateException("Can not handle IMAP connection", e);
+                log.error("Can not handle IMAP connection", e);
             }
         } finally {
             close();
@@ -107,10 +143,16 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
      */
     @Override
     public void close() {
-        super.close();
-
-        // Clear user data
-        session = null;
-        response = null;
+        final ImapSessionImpl currentSession;
+        synchronized (closeMonitor) {
+            super.close();
+            currentSession = session;
+            // Clear user data
+            session = null;
+            response = null;
+        }
+        if (currentSession != null) {
+            currentSession.logout();
+        }
     }
 }

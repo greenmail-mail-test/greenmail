@@ -56,9 +56,9 @@ public class IdleCommandTest {
              BufferedReader in = reader(socket)) {
             assertThat(in.readLine()).startsWith("* OK");
 
-            // IDLE is not valid before authentication
+            // IDLE is not valid before authentication (RFC 3501 §7.1.3 -> tagged BAD)
             send(out, "a0 IDLE" + CRLF);
-            assertThat(lastLine(in, "a0")).startsWith("a0 NO");
+            assertThat(lastLine(in, "a0")).startsWith("a0 BAD");
 
             // Authenticate -> AUTHENTICATED state
             send(out, "a1 LOGIN foo@localhost pwd" + CRLF);

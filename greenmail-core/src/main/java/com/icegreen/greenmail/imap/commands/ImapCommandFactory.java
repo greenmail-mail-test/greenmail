@@ -79,6 +79,9 @@ public class ImapCommandFactory {
     }
 
     public ImapCommand getCommand(String commandName) {
+        if (commandName == null) {
+            return null;
+        }
         Class<? extends ImapCommand> cmdClass = imapCommands.get(commandName.toUpperCase(Locale.ROOT));
 
         if (cmdClass == null) {

@@ -202,13 +202,15 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public void signalDeletion() {
-        // Notify all the listeners of the new message
+        // Snapshot listeners before notifying so callbacks can safely detach without
+        // ConcurrentModificationException or performing socket I/O while holding _mailboxListeners.
+        final List<FolderListener> listenersSnapshot;
         synchronized (_mailboxListeners) {
-            for (FolderListener listener : _mailboxListeners) {
-                listener.mailboxDeleted();
-            }
+            listenersSnapshot = new ArrayList<>(_mailboxListeners);
         }
-
+        for (FolderListener listener : listenersSnapshot) {
+            listener.mailboxDeleted();
+        }
     }
 
     @Override

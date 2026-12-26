@@ -25,7 +25,7 @@ import java.util.*;
 public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder {
     private static final int[] EMPTY_EXPUNGED = new int[0];
 
-    private MailFolder folder;
+    private volatile MailFolder folder;
     private ImapSession session;
     private boolean readonly;
     private final Object pendingUpdatesLock = new Object();
@@ -43,8 +43,14 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     }
 
     public void deselect() {
-        folder.removeListener(this);
-        folder = null;
+        final MailFolder currentFolder;
+        synchronized (pendingUpdatesLock) {
+            currentFolder = folder;
+            folder = null;
+        }
+        if (currentFolder != null) {
+            currentFolder.removeListener(this);
+        }
     }
 
     @Override
@@ -199,7 +205,9 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public void mailboxDeleted() {
-        session.closeConnection("Mailbox " + folder.getName() + " has been deleted");
+        MailFolder currentFolder = folder;
+        String folderName = currentFolder != null ? currentFolder.getName() : "";
+        session.closeConnection("Mailbox " + folderName + " has been deleted");
     }
 
     @Override

@@ -12,6 +12,9 @@ import com.icegreen.greenmail.store.MailFolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+
 /**
  * Base class for all command implementations. This class provides common
  * core functionality useful for all {@link com.icegreen.greenmail.imap.commands.ImapCommand} implementations.
@@ -31,13 +34,13 @@ abstract class CommandTemplate
     }
 
     /**
-     * By default, valid in any state (unless overridden by subclass).
+     * By default, valid in any non-logout state (unless overridden by subclass).
      *
      * @see com.icegreen.greenmail.imap.commands.ImapCommand#validForState
      */
     @Override
     public boolean validForState(ImapSessionState state) {
-        return true;
+        return state != ImapSessionState.LOGOUT;
     }
 
     /**
@@ -62,8 +65,28 @@ abstract class CommandTemplate
             String msg = "Authorization error: Lacking permissions to perform requested operation.";
             response.commandFailed(this, msg);
         } catch (ProtocolException e) {
-            String msg = e.getMessage() + " Command should be '" +
-                    getExpectedMessage() + '\'';
+            if (e.getCause() instanceof SocketTimeoutException) {
+                if (session.getHandler() == null || !session.getHandler().isQuitting()) {
+                    log.debug("Socket timeout while processing command {}", getName(), e.getCause());
+                    if (session.getHandler() != null) {
+                        session.closeConnection("Autologout; idle for too long");
+                    } else {
+                        response.byeResponse("Autologout; idle for too long");
+                        session.closeConnection();
+                    }
+                }
+                return;
+            }
+            if (e.getCause() instanceof IOException) {
+                if (session.getHandler() == null || !session.getHandler().isQuitting()) {
+                    log.debug("I/O error while processing command {}", getName(), e.getCause());
+                }
+                session.closeConnection();
+                return;
+            }
+            String detail = e.getMessage();
+            String msg = (detail != null && !detail.isEmpty() ? detail + " " : "")
+                    + "Command should be '" + getExpectedMessage() + '\'';
             log.warn("Error processing command: {}", msg, e);
             response.commandError(msg);
         }

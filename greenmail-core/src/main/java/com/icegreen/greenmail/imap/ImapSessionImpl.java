@@ -19,9 +19,9 @@ import java.util.List;
  * @author Darrell DeBoer <darrell@apache.org>
  */
 public final class ImapSessionImpl implements ImapSession {
-    private ImapSessionState state = ImapSessionState.NON_AUTHENTICATED;
+    private volatile ImapSessionState state = ImapSessionState.NON_AUTHENTICATED;
     private GreenMailUser user = null;
-    private ImapSessionFolder selectedMailbox = null;
+    private volatile ImapSessionFolder selectedMailbox = null;
 
     private String clientAddress;
 
@@ -110,12 +110,35 @@ public final class ImapSessionImpl implements ImapSession {
 
     @Override
     public void closeConnection(String byeMessage) {
-        handler.forceConnectionClose(byeMessage);
+        logout();
+        if (handler != null) {
+            handler.forceConnectionClose(byeMessage);
+        }
     }
 
     @Override
     public void closeConnection() {
-        handler.close();
+        logout();
+        if (handler != null) {
+            handler.close();
+        }
+    }
+
+    /**
+     * Transitions this session into {@link ImapSessionState#LOGOUT} state and detaches any
+     * selected mailbox listener without expunging {@code \Deleted} messages (RFC 3501 §§3.4, 6.1.3).
+     */
+    void logout() {
+        final ImapSessionFolder mailboxToDetach;
+        synchronized (this) {
+            state = ImapSessionState.LOGOUT;
+            mailboxToDetach = selectedMailbox;
+            selectedMailbox = null;
+            user = null;
+        }
+        if (mailboxToDetach != null) {
+            mailboxToDetach.deselect();
+        }
     }
 
     @Override
@@ -146,11 +169,14 @@ public final class ImapSessionImpl implements ImapSession {
 
     @Override
     public void deselect() {
-        state = ImapSessionState.AUTHENTICATED;
-        if (selectedMailbox != null) {
-            // TODO is there more to do here, to cleanup the mailbox.
-            selectedMailbox.deselect();
+        final ImapSessionFolder mailboxToDetach;
+        synchronized (this) {
+            state = ImapSessionState.AUTHENTICATED;
+            mailboxToDetach = selectedMailbox;
             selectedMailbox = null;
+        }
+        if (mailboxToDetach != null) {
+            mailboxToDetach.deselect();
         }
     }
 

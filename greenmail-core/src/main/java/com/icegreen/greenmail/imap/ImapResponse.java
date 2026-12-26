@@ -232,7 +232,11 @@ public class ImapResponse implements ImapConstants {
     }
 
     public void byeResponse(String message) {
-        untaggedResponse(BYE + SP + message);
+        String sanitized = stripLineBreaks(message);
+        if (sanitized == null || sanitized.isEmpty()) {
+            sanitized = "Connection closing";
+        }
+        untaggedResponse(BYE + SP + sanitized);
     }
 
     /**

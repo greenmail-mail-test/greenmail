@@ -183,6 +183,31 @@ public class ImapRequestLineReader {
     }
 
     /**
+     * Consumes the remainder of the current line through {@code '\n'}, discarding at most
+     * {@code maxLength} characters before {@code '\n'}.
+     *
+     * @param maxLength maximum number of characters to discard before {@code '\n'}
+     * @return {@code true} if the line terminator was consumed, or {@code false} if more than
+     *         {@code maxLength} characters were encountered without a newline
+     * @throws ProtocolException on end-of-stream or I/O error
+     */
+    public boolean consumeLine(int maxLength)
+            throws ProtocolException {
+        int discarded = 0;
+        char next = nextChar();
+        while (next != '\n') {
+            if (discarded >= maxLength) {
+                return false;
+            }
+            consume();
+            discarded++;
+            next = nextChar();
+        }
+        consume();
+        return true;
+    }
+
+    /**
      * Consumes all given chars.
      *
      * @throws ProtocolException on error.
