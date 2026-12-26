@@ -147,6 +147,20 @@ public class GreenMailStandaloneRunnerTest {
         }
     }
 
+    @Test
+    public void testApiEnabledBySetupApi() {
+        final Properties properties = new Properties();
+        properties.setProperty("greenmail.setup.api", "");
+        runner = createAndConfigureRunner(properties);
+
+        // Default host and port
+        try (Client client = ClientBuilder.newClient();
+             Response response = client.target("http://127.0.0.1:8080").path("/api/configuration")
+                 .request(MediaType.APPLICATION_JSON).get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+        }
+    }
+
     private GreenMailStandaloneRunner createAndConfigureRunner(Properties properties) {
         GreenMailStandaloneRunner runner = new GreenMailStandaloneRunner();
         properties.setProperty(PropertiesBasedServerSetupBuilder.GREENMAIL_VERBOSE, "");
