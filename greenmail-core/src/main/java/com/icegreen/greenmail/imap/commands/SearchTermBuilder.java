@@ -10,7 +10,9 @@ import org.slf4j.LoggerFactory;
 import java.text.DateFormat;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
+import java.time.ZoneId;
 import java.util.*;
+import java.util.function.BiFunction;
 
 /**
  * Builder for search terms.
@@ -118,7 +120,7 @@ public abstract class SearchTermBuilder {
                 builder = createReceivedDateTermBuilder(ComparisonTerm.GE);
                 break;
             case ON:
-                builder = createReceivedDateTermBuilder(ComparisonTerm.EQ);
+                builder = createDayTermBuilder(ReceivedDateTerm::new);
                 break;
             case BEFORE:
                 builder = createReceivedDateTermBuilder(ComparisonTerm.LT);
@@ -127,7 +129,7 @@ public abstract class SearchTermBuilder {
                 builder = createSentDateTermBuilder(ComparisonTerm.GE);
                 break;
             case SENTON:
-                builder = createSentDateTermBuilder(ComparisonTerm.EQ);
+                builder = createDayTermBuilder(SentDateTerm::new);
                 break;
             case SENTBEFORE:
                 builder = createSentDateTermBuilder(ComparisonTerm.LT);
@@ -159,6 +161,20 @@ public abstract class SearchTermBuilder {
             @Override
             public SearchTerm build() {
                 return new ReceivedDateTerm(searchTerm, parseDate(getParameters()));
+            }
+        };
+    }
+
+    /**
+     * Matches the whole day, whereas {@link ComparisonTerm#EQ} only matches its first millisecond.
+     */
+    private static SearchTermBuilder createDayTermBuilder(final BiFunction<Integer, Date, SearchTerm> dateTerm) {
+        return new SearchTermBuilder() {
+            @Override
+            public SearchTerm build() {
+                Date day = parseDate(getParameters());
+                Date nextDay = Date.from(day.toInstant().atZone(ZoneId.systemDefault()).plusDays(1).toInstant());
+                return new AndTerm(dateTerm.apply(ComparisonTerm.GE, day), dateTerm.apply(ComparisonTerm.LT, nextDay));
             }
         };
     }

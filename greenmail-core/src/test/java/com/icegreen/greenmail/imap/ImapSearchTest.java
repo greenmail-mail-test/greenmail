@@ -261,6 +261,38 @@ public class ImapSearchTest {
         }
     }
 
+    @Test
+    public void testSearchOnMatchesWholeDay() throws Exception {
+        GreenMailUser user = greenMail.setUser("to1@localhost", "pwd");
+        Session session = greenMail.getImap().createSession();
+        MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+
+        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        for (String date : new String[]{"2010-01-01 23:59:59", "2010-01-02 00:00:00", "2010-01-02 15:30:00",
+            "2010-01-02 23:59:59", "2010-01-03 00:00:00"}) {
+            MimeMessage message = new MimeMessage(session);
+            message.setSubject(date);
+            message.setText("content");
+            message.setSentDate(format.parse(date));
+            folder.appendMessage(message, new Flags(), format.parse(date));
+        }
+
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to1@localhost", "pwd");
+            Folder inbox = store.getFolder("INBOX");
+            inbox.open(Folder.READ_ONLY);
+            Message[] m = inbox.getMessages();
+
+            // SEARCH ON and SEARCH SENTON
+            testDateTerm(inbox, new ReceivedDateTerm(ComparisonTerm.EQ, getSampleDate(2)), m[1], m[2], m[3]);
+            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.EQ, getSampleDate(2)), m[1], m[2], m[3]);
+
+            // SEARCH NOT ON and SEARCH NOT SENTON
+            testDateTerm(inbox, new ReceivedDateTerm(ComparisonTerm.NE, getSampleDate(2)), m[0], m[4]);
+            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.NE, getSampleDate(2)), m[0], m[4]);
+        }
+    }
+
     private void storeMessage(Session session, MailFolder folder, String to, String from, String subject, String content)
             throws Exception {
         MimeMessage message = new MimeMessage(session);
