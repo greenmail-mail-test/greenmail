@@ -323,6 +323,24 @@ public class LogoutCommandTest {
 
         assertThat(session2.getState()).isEqualTo(ImapSessionState.LOGOUT);
         assertThat(out2.toString(StandardCharsets.US_ASCII)).isEmpty();
+
+        // Case 3: forceConnectionClose already ran via closeConnection(byeMessage);
+        // ImapRequestHandler must stop without emitting a spurious tagged BAD after * BYE
+        ImapHandler handler3 = new ImapHandler(users, host, new Socket(), ServerSetupTest.IMAP);
+        ImapSessionImpl session3 = new ImapSessionImpl(host, users, handler3, "127.0.0.1");
+        session3.setAuthenticated(user);
+        session3.setSelected(inbox, false);
+        session3.closeConnection("Mailbox work has been deleted");
+
+        ByteArrayOutputStream out3 = new ByteArrayOutputStream();
+        boolean keepOpen = new ImapRequestHandler().handleRequest(
+            new ByteArrayInputStream(("a3 LOGOUT" + CRLF).getBytes(StandardCharsets.US_ASCII)),
+            out3,
+            session3);
+
+        assertThat(keepOpen).isFalse();
+        assertThat(session3.getState()).isEqualTo(ImapSessionState.LOGOUT);
+        assertThat(out3.toString(StandardCharsets.US_ASCII)).isEmpty();
     }
 
     @Test

@@ -44,6 +44,7 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
     }
 
     public void forceConnectionClose(final String message) {
+        final ImapSessionImpl currentSession;
         synchronized (closeMonitor) {
             if (isQuitting()) {
                 return;
@@ -51,12 +52,24 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
             // response is null before run() starts and after close() clears handler state.
             // deleteUser can still notify selected folders on a closed session (GH-902).
             final ImapResponse currentResponse = response;
-            if (currentResponse != null) {
-                currentResponse.byeResponse(message);
+            final OutputStream currentOuts = outs;
+            if (currentResponse != null && currentOuts != null) {
+                // Close the socket before releasing the output monitor so no concurrent writer
+                // can flush a response line onto the wire after * BYE.
+                synchronized (currentOuts) {
+                    currentResponse.byeResponse(message);
+                    currentSession = closeUnderLock();
+                }
+            } else {
+                if (currentResponse != null) {
+                    currentResponse.byeResponse(message);
+                }
+                currentSession = closeUnderLock();
             }
-            setQuitting(true);
         }
-        close();
+        if (currentSession != null) {
+            currentSession.logout();
+        }
     }
 
     /**
@@ -169,14 +182,19 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
     public void close() {
         final ImapSessionImpl currentSession;
         synchronized (closeMonitor) {
-            super.close();
-            currentSession = session;
-            // Clear user data
-            session = null;
-            response = null;
+            currentSession = closeUnderLock();
         }
         if (currentSession != null) {
             currentSession.logout();
         }
+    }
+
+    private ImapSessionImpl closeUnderLock() {
+        super.close();
+        final ImapSessionImpl currentSession = session;
+        // Clear user data
+        session = null;
+        response = null;
+        return currentSession;
     }
 }

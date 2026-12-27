@@ -117,10 +117,10 @@ public final class ImapSessionImpl implements ImapSession {
 
     @Override
     public void closeConnection(String byeMessage) {
-        logout();
         if (handler != null) {
             handler.forceConnectionClose(byeMessage);
         }
+        logout();
     }
 
     @Override
