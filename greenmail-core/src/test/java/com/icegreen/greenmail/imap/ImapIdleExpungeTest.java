@@ -30,7 +30,7 @@ public class ImapIdleExpungeTest {
      */
     @Test
     public void idleReportsExpungeOfOtherSessionOnlyOnce() throws Exception {
-        assertThat(idleWhileOtherSessionExpunges(false)).containsExactly(
+        assertThat(idleWhileOtherSessionExpunges(false).idleResponses).containsExactly(
             "* 1 FETCH (FLAGS (\\Deleted))",
             "* 1 EXPUNGE",
             "a3 OK IDLE completed.");
@@ -39,18 +39,27 @@ public class ImapIdleExpungeTest {
     /**
      * A new message followed by an expunge while idling must report EXISTS, RECENT,
      * flag update, and EXPUNGE once each without a duplicate or stale EXISTS on DONE.
+     * Per RFC 3501 §2.3.2, when another read-write session concurrently selects the same
+     * mailbox, exactly one of the two sessions receives {@code * 1 RECENT} and the other
+     * receives {@code * 0 RECENT}.
      */
     @Test
     public void idleReportsExpungeOnlyOnceAfterNewMessage() throws Exception {
-        assertThat(idleWhileOtherSessionExpunges(true)).containsExactly(
+        IdleExpungeResult result = idleWhileOtherSessionExpunges(true);
+        boolean otherSessionClaimedRecent = result.otherSelectResponses.contains("* 1 RECENT");
+        assertThat(result.otherSelectResponses)
+            .contains(otherSessionClaimedRecent ? "* 1 RECENT" : "* 0 RECENT");
+        String expectedIdleRecent = otherSessionClaimedRecent ? "* 0 RECENT" : "* 1 RECENT";
+
+        assertThat(result.idleResponses).containsExactly(
             "* 4 EXISTS",
-            "* 1 RECENT",
+            expectedIdleRecent,
             "* 1 FETCH (FLAGS (\\Deleted))",
             "* 1 EXPUNGE",
             "a3 OK IDLE completed.");
     }
 
-    private List<String> idleWhileOtherSessionExpunges(boolean newMessageWhileIdling) throws IOException {
+    private IdleExpungeResult idleWhileOtherSessionExpunges(boolean newMessageWhileIdling) throws IOException {
         greenMail.setUser("foo@localhost", "pwd");
         for (int i = 0; i < 3; i++) {
             sendMessage();
@@ -82,7 +91,9 @@ public class ImapIdleExpungeTest {
             send(out, "b1 LOGIN foo@localhost pwd" + CRLF);
             assertThat(lastLine(in, "b1")).startsWith("b1 OK");
             send(out, "b2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "b2")).startsWith("b2 OK");
+            List<String> otherSelectResponses = readUntilTag(in, "b2");
+            assertThat(otherSelectResponses).isNotEmpty();
+            assertThat(otherSelectResponses.get(otherSelectResponses.size() - 1)).startsWith("b2 OK");
             send(out, "b3 STORE 1 +FLAGS (\\Deleted)" + CRLF);
             assertThat(lastLine(in, "b3")).startsWith("b3 OK");
             send(out, "b4 EXPUNGE" + CRLF);
@@ -95,7 +106,17 @@ public class ImapIdleExpungeTest {
             send(idleOut, "a4 NOOP" + CRLF);
             assertThat(readUntilTag(idleIn, "a4")).containsExactly("a4 OK NOOP completed.");
 
-            return idleResponses;
+            return new IdleExpungeResult(idleResponses, otherSelectResponses);
+        }
+    }
+
+    private static final class IdleExpungeResult {
+        private final List<String> idleResponses;
+        private final List<String> otherSelectResponses;
+
+        private IdleExpungeResult(List<String> idleResponses, List<String> otherSelectResponses) {
+            this.idleResponses = idleResponses;
+            this.otherSelectResponses = otherSelectResponses;
         }
     }
 
