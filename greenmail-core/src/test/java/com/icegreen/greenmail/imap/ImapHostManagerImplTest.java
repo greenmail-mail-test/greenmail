@@ -12,6 +12,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
@@ -386,5 +387,119 @@ public class ImapHostManagerImplTest {
         assertThat(siblingFailures).isEmpty();
         assertThat(siblings).hasSize(siblingCount);
         assertThat(host.getFolder(alice, "SharedParent").isSelectable()).isFalse();
+    }
+
+    @Test
+    public void listMailboxesSupportsWildcardsAnywhereAndCaseInsensitiveMatching() throws Exception {
+        String alicePrefix = ImapConstants.USER_NAMESPACE + "." + alice.getQualifiedMailboxName() + ".";
+        host.createMailbox(alice, "Foo.Bar");
+        host.createMailbox(alice, "Foo.Bar.Baz");
+        host.createMailbox(alice, "FooBar");
+        host.createMailbox(alice, "Alpha.Bar");
+
+        assertThat(host.listMailboxes(alice, "*.Bar"))
+            .extracting(MailFolder::getFullName)
+            .containsExactlyInAnyOrder(alicePrefix + "Foo.Bar", alicePrefix + "Alpha.Bar");
+        assertThat(host.listMailboxes(alice, "%.Bar"))
+            .extracting(MailFolder::getFullName)
+            .containsExactlyInAnyOrder(alicePrefix + "Foo.Bar", alicePrefix + "Alpha.Bar");
+        assertThat(host.listMailboxes(alice, "%.%.Baz"))
+            .extracting(MailFolder::getFullName)
+            .containsExactly(alicePrefix + "Foo.Bar.Baz");
+        assertThat(host.listMailboxes(alice, "%.Baz")).isEmpty();
+        assertThat(host.listMailboxes(alice, "*.Baz"))
+            .extracting(MailFolder::getFullName)
+            .containsExactly(alicePrefix + "Foo.Bar.Baz");
+
+        // Case-insensitive mid-pattern '*' vs '%'
+        assertThat(host.listMailboxes(alice, "f*r"))
+            .extracting(MailFolder::getFullName)
+            .containsExactlyInAnyOrder(alicePrefix + "Foo.Bar", alicePrefix + "FooBar");
+        assertThat(host.listMailboxes(alice, "f%r"))
+            .extracting(MailFolder::getFullName)
+            .containsExactly(alicePrefix + "FooBar");
+
+        // Case-insensitive INBOX wildcard variants
+        for (String inboxPattern : new String[]{"inb*", "INB*X", "i%x", "inbox", "*box"}) {
+            assertThat(host.listMailboxes(alice, inboxPattern))
+                .as("listMailboxes(%s)", inboxPattern)
+                .extracting(MailFolder::getFullName)
+                .containsExactly(alicePrefix + "INBOX");
+        }
+
+        // Consecutive wildcards and qualified wildcard pattern
+        assertThat(host.listMailboxes(alice, "**"))
+            .extracting(MailFolder::getFullName)
+            .containsExactlyInAnyOrder(
+                alicePrefix + "INBOX",
+                alicePrefix + "Foo",
+                alicePrefix + "Foo.Bar",
+                alicePrefix + "Foo.Bar.Baz",
+                alicePrefix + "FooBar",
+                alicePrefix + "Alpha",
+                alicePrefix + "Alpha.Bar");
+        assertThat(host.listMailboxes(alice, "%%"))
+            .extracting(MailFolder::getFullName)
+            .containsExactlyInAnyOrder(
+                alicePrefix + "INBOX",
+                alicePrefix + "Foo",
+                alicePrefix + "FooBar",
+                alicePrefix + "Alpha");
+        assertThat(host.listMailboxes(alice, alicePrefix + "*.Bar"))
+            .extracting(MailFolder::getFullName)
+            .containsExactlyInAnyOrder(alicePrefix + "Foo.Bar", alicePrefix + "Alpha.Bar");
+
+        // Store-level listMailboxes("*") still spans all users for getAllMessages()
+        host.getInbox(alice).store(GreenMailUtil.newMimeMessage("From: a@localhost\r\nSubject: A\r\n\r\n1"));
+        host.getInbox(bob).store(GreenMailUtil.newMimeMessage("From: b@localhost\r\nSubject: B\r\n\r\n2"));
+        assertThat(host.getAllMessages()).hasSize(2);
+
+        // Unknown namespace or empty segments on store.listMailboxes return empty safely
+        assertThat(host.getStore().listMailboxes("#other.*")).isEmpty();
+        assertThat(host.getStore().listMailboxes("#other.foo")).isEmpty();
+        assertThat(host.getStore().listMailboxes(alicePrefix + ".INBOX")).isEmpty();
+    }
+
+    @Test
+    public void subscriptionsPersistAcrossRenameAndSupportWildcardsAndCaseInsensitiveUserKey() throws Exception {
+        String alicePrefix = ImapConstants.USER_NAMESPACE + "." + alice.getQualifiedMailboxName() + ".";
+        host.createMailbox(alice, "Foo.Bar");
+        host.createMailbox(alice, "Archive");
+
+        // Subscribing via uppercase login alias shares the same subscription set
+        GreenMailUser aliceUpper = new UserImpl("alice@localhost", " ALICE ", "pwd", host);
+        host.subscribe(aliceUpper, "Foo.Bar");
+        host.subscribe(alice, "Archive");
+
+        assertThat(host.listSubscribedMailboxes(alice, "*.Bar"))
+            .extracting(MailFolder::getFullName)
+            .containsExactly(alicePrefix + "Foo.Bar");
+        assertThat(host.listSubscribedMailboxes(alice, "a*e"))
+            .extracting(MailFolder::getFullName)
+            .containsExactly(alicePrefix + "Archive");
+
+        // RFC 3501 §§6.3.5, 6.3.9: RENAME must not unilaterally remove subscriptions
+        host.renameMailbox(alice, "Archive", "Archive2");
+        Collection<MailFolder> afterRename = host.listSubscribedMailboxes(alice, "Archive*");
+        assertThat(afterRename).hasSize(1);
+        MailFolder oldArchiveSub = afterRename.iterator().next();
+        assertThat(oldArchiveSub.getFullName()).isEqualTo(alicePrefix + "Archive");
+        assertThat(oldArchiveSub.isSelectable()).isFalse();
+
+        // Unsubscribing the old renamed name succeeds
+        host.unsubscribe(alice, "Archive");
+        assertThat(host.listSubscribedMailboxes(alice, "Archive*")).isEmpty();
+
+        // Deleting Foo.Bar retains subscription as \Noselect and '%' yields \Noselect Foo
+        host.deleteMailbox(alice, "Foo.Bar");
+        Collection<MailFolder> starMatch = host.listSubscribedMailboxes(alice, "*.Bar");
+        assertThat(starMatch).hasSize(1);
+        assertThat(starMatch.iterator().next().isSelectable()).isFalse();
+
+        Collection<MailFolder> percentMatch = host.listSubscribedMailboxes(alice, "%");
+        assertThat(percentMatch).hasSize(1);
+        MailFolder parentPlaceholder = percentMatch.iterator().next();
+        assertThat(parentPlaceholder.getFullName()).isEqualTo(alicePrefix + "Foo");
+        assertThat(parentPlaceholder.isSelectable()).isFalse();
     }
 }

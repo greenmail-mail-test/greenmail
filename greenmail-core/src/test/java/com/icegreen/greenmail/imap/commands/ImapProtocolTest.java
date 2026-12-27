@@ -2612,6 +2612,70 @@ public class ImapProtocolTest {
         }
     }
 
+    @Test
+    public void testListAndLsubWildcardsAnywhereAndSubscriptionAcrossRename() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            doOkCommand(folder, "CREATE \"Foo.Bar\"");
+            doOkCommand(folder, "CREATE \"Foo.Bar.Baz\"");
+            doOkCommand(folder, "CREATE \"FooBar\"");
+            doOkCommand(folder, "CREATE \"Alpha.Bar\"");
+
+            // Wildcards in leading, middle, and multi-segment positions
+            Response[] starBar = doOkCommand(folder, "LIST \"\" \"*.Bar\"");
+            assertThat(starBar).extracting(r -> r.toString().trim())
+                .contains("* LIST () \".\" \"Foo.Bar\"", "* LIST () \".\" \"Alpha.Bar\"")
+                .hasSize(3); // 2 LIST + OK
+
+            Response[] pctBaz = doOkCommand(folder, "LIST \"\" \"%.Baz\"");
+            assertThat(pctBaz).hasSize(1); // Only OK
+
+            Response[] pctPctBaz = doOkCommand(folder, "LIST \"\" \"%.%.Baz\"");
+            assertThat(pctPctBaz).hasSize(2);
+            assertThat(pctPctBaz[0].toString().trim()).isEqualTo("* LIST () \".\" \"Foo.Bar.Baz\"");
+
+            Response[] fStarR = doOkCommand(folder, "LIST \"\" \"f*r\"");
+            assertThat(fStarR).extracting(r -> r.toString().trim())
+                .contains("* LIST () \".\" \"Foo.Bar\"", "* LIST () \".\" \"FooBar\"")
+                .hasSize(3);
+
+            Response[] fPctR = doOkCommand(folder, "LIST \"\" \"f%r\"");
+            assertThat(fPctR).hasSize(2);
+            assertThat(fPctR[0].toString().trim()).isEqualTo("* LIST () \".\" \"FooBar\"");
+
+            // Case-insensitive INBOX wildcard matching
+            for (String cmd : new String[]{"LIST \"\" \"inb*\"", "LIST \"\" \"INB*X\""}) {
+                Response[] ret = doOkCommand(folder, cmd);
+                assertThat(ret).as(cmd).hasSize(2);
+                assertThat(ret[0].toString().trim()).as(cmd).isEqualTo("* LIST () \".\" \"INBOX\"");
+            }
+
+            // LSUB with wildcards and subscription persistence across RENAME
+            doOkCommand(folder, "SUBSCRIBE \"Foo.Bar\"");
+            doOkCommand(folder, "SUBSCRIBE \"FooBar\"");
+            doOkCommand(folder, "RENAME \"FooBar\" \"RenamedBox\"");
+
+            Response[] lsubStarBar = doOkCommand(folder, "LSUB \"\" \"*.Bar\"");
+            assertThat(lsubStarBar).hasSize(2);
+            assertThat(lsubStarBar[0].toString().trim()).isEqualTo("* LSUB () \".\" \"Foo.Bar\"");
+
+            Response[] lsubAnyBar = doOkCommand(folder, "LSUB \"\" \"*Bar\"");
+            assertThat(lsubAnyBar).extracting(r -> r.toString().trim())
+                .contains("* LSUB () \".\" \"Foo.Bar\"", "* LSUB (\\Noselect) \".\" \"FooBar\"")
+                .hasSize(3);
+
+            doOkCommand(folder, "UNSUBSCRIBE \"FooBar\"");
+            Response[] lsubAfterUnsub = doOkCommand(folder, "LSUB \"\" \"*Bar\"");
+            assertThat(lsubAfterUnsub).hasSize(2);
+            assertThat(lsubAfterUnsub[0].toString().trim()).isEqualTo("* LSUB () \".\" \"Foo.Bar\"");
+        } finally {
+            store.close();
+        }
+    }
+
     private String msnListToUidString(Map<Integer, Long> uids, int... msnList) {
         StringBuilder buf = new StringBuilder();
         for (int msn : msnList) {
