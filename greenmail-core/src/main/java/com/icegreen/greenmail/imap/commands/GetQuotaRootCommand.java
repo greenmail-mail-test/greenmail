@@ -31,7 +31,9 @@ public class GetQuotaRootCommand extends GetQuotaCommand {
         }
 
         String root = parser.mailbox(request);
-        getMailbox(root, session, true);
+        if (!root.isEmpty()) {
+            getMailbox(root, session, true);
+        }
         // QUOTAROOT lists every quota root that applies to the mailbox, including the
         // user's default root (RFC 2087 section 4.3).
         Quota[] quota = session.getHost().getStore().getQuota(
