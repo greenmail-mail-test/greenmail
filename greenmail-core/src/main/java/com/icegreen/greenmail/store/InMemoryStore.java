@@ -22,7 +22,7 @@ import com.icegreen.greenmail.imap.ImapHostManagerImpl;
  */
 public class InMemoryStore
     implements Store, ImapConstants {
-    boolean quotaSupported = true;
+    volatile boolean quotaSupported = true;
     private final RootFolder rootMailbox = new RootFolder();
     private final Map<String, Set<Quota>> quotaMap = new HashMap<>();
 

@@ -85,7 +85,7 @@ public class ServerSetup {
     private long connectionTimeout = -1L;
     private long writeTimeout = -1L;
     private boolean verbose = false;
-    private boolean startTlsEnabled = true;
+    private volatile boolean startTlsEnabled = true;
     private int maxDataSize = DEFAULT_MAX_DATA_SIZE;
 
     /**

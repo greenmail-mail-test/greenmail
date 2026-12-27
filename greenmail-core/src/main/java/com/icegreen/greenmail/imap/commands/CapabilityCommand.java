@@ -46,11 +46,14 @@ class CapabilityCommand extends CommandTemplate {
 
         StringBuilder capabilities = new StringBuilder(CAPABILITY_RESPONSE);
         // Quota?
-        if( session.getHost().getStore().isQuotaSupported()) {
+        if (session.getHost() != null
+                && session.getHost().getStore() != null
+                && session.getHost().getStore().isQuotaSupported()) {
             capabilities.append(SP).append("QUOTA");
         }
         // StartTLS? (RFC 3501 §6.2.1: only valid in NON_AUTHENTICATED state)
         if (session.getState() == ImapSessionState.NON_AUTHENTICATED
+                && session.getHandler() != null
                 && session.getHandler().isStartTlsAvailable()) {
             capabilities.append(SP).append(StartTlsCommand.NAME);
         }
