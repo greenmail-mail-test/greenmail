@@ -17,12 +17,18 @@ import jakarta.mail.Flags;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.Month;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * @author Darrell DeBoer <darrell@apache.org>
@@ -53,6 +59,18 @@ public class CommandParser {
      * Maximum number of decimal digits in an RFC 3501 §9 unsigned 32-bit {@code number} (4294967295).
      */
     private static final int MAX_LITERAL_COUNT_DIGITS = 10;
+    /**
+     * Pattern for RFC 3501 §9 {@code date-time}:
+     * {@code date-day-fixed "-" date-month "-" date-year SP time SP zone}.
+     * <p>
+     * Design decision: RFC 3501 §9 defines {@code date-day-fixed = (SP DIGIT) / 2DIGIT}
+     * (e.g. {@code " 7-Feb-1994"} or {@code "07-Feb-1994"}). We intentionally also tolerate
+     * an unpadded single-digit day ({@code "7-Feb-1994"}) for compatibility with lenient
+     * IMAP clients and tests, while still strictly validating calendar dates, 4-digit years,
+     * 24-hour times, timezone offsets, and rejecting trailing characters.
+     */
+    private static final Pattern DATE_TIME_PATTERN = Pattern.compile(
+            "^( |\\d)?(\\d)-([A-Za-z]{3})-(\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) ([+-])(\\d{2})(\\d{2})$");
 
     /**
      * Reads an argument of type "atom" from the request.
@@ -175,15 +193,16 @@ public class CommandParser {
     }
 
     /**
-     * Reads a "date-time" argument from the request.
+     * Reads a "date-time" argument from the request (RFC 3501 §9).
+     * <p>
+     * Accepts RFC 3501 {@code date-day-fixed} ({@code " 7-Feb-1994"} and {@code "07-Feb-1994"})
+     * and, by design, also tolerates unpadded single-digit days ({@code "7-Feb-1994"}) while
+     * strictly validating calendar validity, 4-digit year, 24-hour clock, timezone offset, and
+     * full-string match without trailing characters.
      */
     public Date dateTime(ImapRequestLineReader request) throws ProtocolException {
         char next = request.nextWordChar();
         String dateString;
-        // From https://www.rfc-editor.org/rfc/rfc3501 :
-        // date-time       = DQUOTE date-day-fixed "-" date-month "-" date-year
-        //                   SP time SP zone DQUOTE
-        // zone            = ("+" / "-") 4DIGIT
         if (next == '"') {
             dateString = consumeQuoted(request);
             validateQuotedOrLiteralDelimiter(request);
@@ -191,14 +210,68 @@ public class CommandParser {
             throw new ProtocolException("DateTime values must be quoted.");
         }
 
+        Matcher matcher = DATE_TIME_PATTERN.matcher(dateString);
+        if (!matcher.matches()) {
+            throw new ProtocolException("Invalid date format <" + dateString
+                    + ">, expected RFC 3501 date-time (e.g. \"18-Jul-2017 12:33:30 +0000\")");
+        }
+
+        String dayFirst = matcher.group(1);
+        int day = (dayFirst == null || " ".equals(dayFirst))
+                ? Integer.parseInt(matcher.group(2))
+                : Integer.parseInt(dayFirst + matcher.group(2));
+        Month month = parseDateMonth(matcher.group(3), dateString);
+        int year = Integer.parseInt(matcher.group(4));
+        int hour = Integer.parseInt(matcher.group(5));
+        int minute = Integer.parseInt(matcher.group(6));
+        int second = Integer.parseInt(matcher.group(7));
+        boolean negativeOffset = "-".equals(matcher.group(8));
+        int tzHours = Integer.parseInt(matcher.group(9));
+        int tzMinutes = Integer.parseInt(matcher.group(10));
+
+        if (tzMinutes > 59 || tzHours > 18 || (tzHours == 18 && tzMinutes > 0)) {
+            throw new ProtocolException("Invalid timezone offset in date-time <" + dateString + '>');
+        }
+
         try {
-            // RFC 3501 time is a 24-hour clock (2DIGIT ":" 2DIGIT ":" 2DIGIT), so the hour
-            // field must be HH. With the 12-hour hh and no am/pm marker a noon time such as
-            // 12:33:30 is parsed as 00:33:30, storing a wrong INTERNALDATE.
-            // You can use Z or zzzz
-            return new SimpleDateFormat("dd-MMM-yyyy HH:mm:ss Z", Locale.US).parse(dateString);
-        } catch (ParseException e) {
-            throw new ProtocolException("Invalid date format <" + dateString + ">, should comply to dd-MMM-yyyy HH:mm:ss Z");
+            LocalDate date = LocalDate.of(year, month, day);
+            LocalTime time = LocalTime.of(hour, minute, second);
+            int offsetSeconds = (tzHours * 60 + tzMinutes) * 60;
+            ZoneOffset offset = ZoneOffset.ofTotalSeconds(negativeOffset ? -offsetSeconds : offsetSeconds);
+            return Date.from(OffsetDateTime.of(date, time, offset).toInstant());
+        } catch (DateTimeException e) {
+            throw new ProtocolException("Invalid date-time value <" + dateString + '>', e);
+        }
+    }
+
+    private static Month parseDateMonth(String monthText, String fullDateString) throws ProtocolException {
+        switch (monthText.toLowerCase(Locale.ROOT)) {
+            case "jan":
+                return Month.JANUARY;
+            case "feb":
+                return Month.FEBRUARY;
+            case "mar":
+                return Month.MARCH;
+            case "apr":
+                return Month.APRIL;
+            case "may":
+                return Month.MAY;
+            case "jun":
+                return Month.JUNE;
+            case "jul":
+                return Month.JULY;
+            case "aug":
+                return Month.AUGUST;
+            case "sep":
+                return Month.SEPTEMBER;
+            case "oct":
+                return Month.OCTOBER;
+            case "nov":
+                return Month.NOVEMBER;
+            case "dec":
+                return Month.DECEMBER;
+            default:
+                throw new ProtocolException("Invalid month '" + monthText + "' in date-time <" + fullDateString + '>');
         }
     }
 
@@ -282,7 +355,10 @@ public class CommandParser {
     public long consumeLong(ImapRequestLineReader request) throws ProtocolException {
         StringBuilder atom = new StringBuilder();
         char next = request.nextWordChar();
-        while (Character.isDigit(next)) {
+        while (next >= '0' && next <= '9') {
+            if (atom.length() >= MAX_TOKEN_LENGTH) {
+                throw new ProtocolException("Number exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+            }
             atom.append(next);
             request.consume();
             next = request.nextChar();
@@ -486,24 +562,66 @@ public class CommandParser {
     }
 
     /**
-     * Reads a "flags" argument from the request.
+     * Reads a "flag-list" argument from the request.
+     * <pre>
+     * flag-list       = "(" [flag *(SP flag)] ")"
+     * </pre>
      */
     public Flags flagList(ImapRequestLineReader request) throws ProtocolException {
         Flags flags = new Flags();
         request.nextWordChar();
         consumeChar(request, '(');
-        CharacterValidator validator = new NoopCharValidator();
-        String nextWord = consumeWord(request, validator);
-        while (!nextWord.endsWith(")")) {
-            setFlag(nextWord, flags);
-            nextWord = consumeWord(request, validator);
-        }
-        // Got the closing ")", may be attached to a word.
-        if (nextWord.length() > 1) {
-            setFlag(nextWord.substring(0, nextWord.length() - 1), flags);
+
+        char next = request.nextChar();
+        if (next == ')') {
+            request.consume();
+            validateFlagListDelimiter(request);
+            return flags;
         }
 
-        return flags;
+        while (true) {
+            if (isCrOrLf(next)) {
+                throw new ProtocolException("Unterminated flag list");
+            }
+            if (next == ' ') {
+                throw new ProtocolException("Unexpected space in flag list");
+            }
+            String flagToken = consumeFlagToken(request);
+            setFlag(flagToken, flags);
+
+            next = request.nextChar();
+            if (next == ')') {
+                request.consume();
+                validateFlagListDelimiter(request);
+                return flags;
+            }
+            if (next != ' ') {
+                throw new ProtocolException("Expected space or ')' in flag list, found: '" + next + '\'');
+            }
+            request.consume();
+            next = request.nextChar();
+        }
+    }
+
+    private String consumeFlagToken(ImapRequestLineReader request) throws ProtocolException {
+        StringBuilder token = new StringBuilder();
+        char next = request.nextChar();
+        while (!isWhitespace(next) && next != ')') {
+            if (token.length() >= MAX_TOKEN_LENGTH) {
+                throw new ProtocolException("Flag token exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+            }
+            token.append(next);
+            request.consume();
+            next = request.nextChar();
+        }
+        return token.toString();
+    }
+
+    private void validateFlagListDelimiter(ImapRequestLineReader request) throws ProtocolException {
+        char next = request.nextChar();
+        if (next != ' ' && next != '\r' && next != '\n') {
+            throw new ProtocolException("Expected space or end-of-line after flag list, found: '" + next + '\'');
+        }
     }
 
     public void setFlag(String flagString, Flags flags) throws ProtocolException {
@@ -533,7 +651,7 @@ public class CommandParser {
         }
         for (int i = 0; i < keyword.length(); i++) {
             char chr = keyword.charAt(i);
-            if (!isCHAR(chr) || isAtomSpecial(chr) || isQuotedSpecial(chr)) {
+            if (!isCHAR(chr) || isAtomSpecial(chr)) {
                 throw new ProtocolException("Invalid flag keyword: '" + keyword + '\'');
             }
         }
@@ -541,29 +659,38 @@ public class CommandParser {
     }
 
     /**
-     * Reads an argument of type "number" from the request.
+     * Reads an argument of type "number" from the request (RFC 3501 §9:
+     * {@code number = 1*DIGIT}, unsigned 32-bit integer {@code 0 <= n < 4,294,967,296}).
      */
     public long number(ImapRequestLineReader request) throws ProtocolException {
         String digits = consumeWord(request, new DigitCharValidator());
-        try {
-            return Long.parseLong(digits);
-        } catch (NumberFormatException ex) {
-            throw new ProtocolException("Can not parse '" + digits + "' as number", ex);
-        }
+        return parseUnsigned32BitNumber(digits);
     }
 
     /**
-     * Reads an argument of type "nznumber" (a non-zero number)
-     * (NOTE this isn't strictly as per the spec, since the spec disallows
-     * numbers such as "0123" as nzNumbers (although it's ok as a "number".
-     * I think the spec is a bit shonky.)
+     * Reads an argument of type "nz-number" from the request (RFC 3501 §9:
+     * {@code nz-number = digit-nz *DIGIT}, non-zero unsigned 32-bit integer
+     * {@code 0 < n < 4,294,967,296} with no leading zero).
      */
     public long nzNumber(ImapRequestLineReader request) throws ProtocolException {
-        long number = number(request);
-        if (number == 0) {
-            throw new ProtocolException("Zero value not permitted.");
+        String digits = consumeWord(request, new DigitCharValidator());
+        if (digits.isEmpty() || digits.charAt(0) == '0') {
+            throw new ProtocolException("Invalid nz-number '" + digits + "': zero and leading zeros are not permitted.");
         }
-        return number;
+        return parseUnsigned32BitNumber(digits);
+    }
+
+    private static long parseUnsigned32BitNumber(String digits) throws ProtocolException {
+        long parsed;
+        try {
+            parsed = Long.parseLong(digits);
+        } catch (NumberFormatException ex) {
+            throw new ProtocolException("Can not parse '" + digits + "' as number", ex);
+        }
+        if (parsed > IdRange.MAX_NZ_NUMBER) {
+            throw new ProtocolException("Number '" + digits + "' is out of 32-bit range");
+        }
+        return parsed;
     }
 
     private boolean isCHAR(char chr) {
@@ -684,8 +811,7 @@ public class CommandParser {
     protected static class DigitCharValidator implements CharacterValidator {
         @Override
         public boolean isValid(char chr) {
-            return (chr >= '0' && chr <= '9') ||
-                    chr == '*';
+            return chr >= '0' && chr <= '9';
         }
     }
 

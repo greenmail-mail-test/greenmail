@@ -194,6 +194,14 @@ public class ImapHandlerTest {
             assertThat(lastLine(in, "a8")).startsWith("a8 BAD ");
             send(out, "a9 NOOP" + CRLF);
             assertThat(readUntilTag(in, "a9")).containsExactly("a9 OK NOOP completed.");
+
+            // APPEND with RFC 3501 space-padded single-digit date-time succeeds; invalid date-time returns BAD
+            send(out, "a10 APPEND INBOX (\\Seen) \" 7-Feb-1994 21:52:25 -0800\" {5+}" + CRLF + "hello" + CRLF);
+            assertThat(lastLine(in, "a10")).startsWith("a10 OK ");
+            send(out, "a11 APPEND INBOX \"31-Feb-2017 12:00:00 +0000\" {5}" + CRLF);
+            assertThat(lastLine(in, "a11")).startsWith("a11 BAD ");
+            send(out, "a12 NOOP" + CRLF);
+            assertThat(readUntilTag(in, "a12")).containsExactly("a12 OK NOOP completed.");
         }
     }
 

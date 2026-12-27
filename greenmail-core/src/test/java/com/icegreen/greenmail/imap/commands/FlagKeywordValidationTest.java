@@ -56,4 +56,35 @@ public class FlagKeywordValidationTest {
         assertThatThrownBy(() -> flagList("(\\Seen \\recent)\r\n"))
                 .isInstanceOf(ProtocolException.class);
     }
+
+    @Test
+    public void acceptsEmptyAndMultiFlagLists() throws ProtocolException {
+        Flags empty = flagList("()\r\n");
+        assertThat(empty.getSystemFlags()).isEmpty();
+        assertThat(empty.getUserFlags()).isEmpty();
+
+        Flags multi = flagList("(\\Seen \\Flagged $Forwarded) {5+}\r\n");
+        assertThat(multi.contains(Flags.Flag.SEEN)).isTrue();
+        assertThat(multi.contains(Flags.Flag.FLAGGED)).isTrue();
+        assertThat(multi.getUserFlags()).containsExactly("$Forwarded");
+    }
+
+    @Test
+    public void rejectsMalformedFlagListSyntaxAndUnknownSystemFlags() {
+        for (String invalid : new String[]{
+            "( \\Seen)\r\n",
+            "(\\Seen )\r\n",
+            "(\\Seen  \\Deleted)\r\n",
+            "( )\r\n",
+            "(\\Seen\r\n",
+            "(\\Seen))\r\n",
+            "(\\Seen)\"18-Jul-2017 12:33:30 +0000\"\r\n",
+            "(\\*)\r\n",
+            "(\\UnknownSystem)\r\n"
+        }) {
+            assertThatThrownBy(() -> flagList(invalid))
+                .as("expected ProtocolException for flagList %s", invalid.trim())
+                .isInstanceOf(ProtocolException.class);
+        }
+    }
 }
