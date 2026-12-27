@@ -78,33 +78,50 @@ public class CommandParser {
 
     /**
      * Reads an argument of type "astring" from the request.
+     * <pre>
+     * astring         = 1*ASTRING-CHAR / string
+     * ASTRING-CHAR    = ATOM-CHAR / resp-specials
+     * </pre>
      */
     public String astring(ImapRequestLineReader request) throws ProtocolException {
         char next = request.nextWordChar();
         switch (next) {
-            case '"':
-                return consumeQuoted(request);
-            case '{':
-                return consumeLiteral(request);
+            case '"': {
+                String value = consumeQuoted(request);
+                validateQuotedOrLiteralDelimiter(request);
+                return value;
+            }
+            case '{': {
+                String value = consumeLiteral(request);
+                validateQuotedOrLiteralDelimiter(request);
+                return value;
+            }
             default:
-                return atom(request);
+                return consumeWord(request, new AstringCharValidator());
         }
     }
 
     /**
      * Reads an argument of type "string" from the request.
-     * <p>
+     * <pre>
      * string          = quoted / literal
+     * </pre>
      */
     public String string(ImapRequestLineReader request, Charset charset) throws ProtocolException {
         char next = request.nextWordChar();
         switch (next) {
-            case '"':
-                return consumeQuoted(request);
-            case '{':
-                return new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), charset);
+            case '"': {
+                String value = consumeQuoted(request);
+                validateQuotedOrLiteralDelimiter(request);
+                return value;
+            }
+            case '{': {
+                String value = new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), charset);
+                validateQuotedOrLiteralDelimiter(request);
+                return value;
+            }
             default:
-                return consumeWord(request);
+                throw new ProtocolException("Invalid string value: expected quoted string '\"...\"' or literal '{n} CRLF ...'.");
         }
     }
 
@@ -118,10 +135,16 @@ public class CommandParser {
     public String nstring(ImapRequestLineReader request) throws ProtocolException {
         char next = request.nextWordChar();
         switch (next) {
-            case '"':
-                return consumeQuoted(request);
-            case '{':
-                return consumeLiteral(request);
+            case '"': {
+                String value = consumeQuoted(request);
+                validateQuotedOrLiteralDelimiter(request);
+                return value;
+            }
+            case '{': {
+                String value = consumeLiteral(request);
+                validateQuotedOrLiteralDelimiter(request);
+                return value;
+            }
             default:
                 String value = consumeWord(request);
                 if ("NIL".equalsIgnoreCase(value)) {
@@ -163,6 +186,7 @@ public class CommandParser {
         // zone            = ("+" / "-") 4DIGIT
         if (next == '"') {
             dateString = consumeQuoted(request);
+            validateQuotedOrLiteralDelimiter(request);
         } else {
             throw new ProtocolException("DateTime values must be quoted.");
         }
@@ -198,6 +222,9 @@ public class CommandParser {
         char next = request.nextWordChar();
         while (!isWhitespace(next)) {
             if (validator.isValid(next)) {
+                if (atom.length() >= MAX_TOKEN_LENGTH) {
+                    throw new ProtocolException("Token exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+                }
                 atom.append(next);
                 request.consume();
             } else {
@@ -221,6 +248,9 @@ public class CommandParser {
         char next = request.nextWordChar();
         while (!isWhitespace(next)) {
             if (validator.isValid(next)) {
+                if (atom.length() >= MAX_TOKEN_LENGTH) {
+                    throw new ProtocolException("Token exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+                }
                 atom.append(next);
                 request.consume();
             } else {
@@ -232,7 +262,21 @@ public class CommandParser {
     }
 
     private boolean isWhitespace(char next) {
-        return next == ' ' || next == '\n' || next == '\r' || next == '\t';
+        // RFC 3501 §9 defines SP as 0x20 only; TAB (0x09) is a CTL and must be validated/rejected.
+        return next == ' ' || next == '\n' || next == '\r';
+    }
+
+    /**
+     * Ensures a quoted string or literal argument is followed by a valid token delimiter
+     * ({@code SP}, {@code CR}, {@code LF}, or {@code ')'} in parenthesized lists), rejecting
+     * glued arguments such as {@code LOGIN "user"pass} or {@code LOGIN {4+}\r\nuserpass}.
+     */
+    protected void validateQuotedOrLiteralDelimiter(ImapRequestLineReader request)
+            throws ProtocolException {
+        char next = request.nextChar();
+        if (next != ' ' && next != '\r' && next != '\n' && next != ')') {
+            throw new ProtocolException("Expected delimiter after string argument, found: '" + next + '\'');
+        }
     }
 
     public long consumeLong(ImapRequestLineReader request) throws ProtocolException {
@@ -411,12 +455,14 @@ public class CommandParser {
         StringBuilder quoted = new StringBuilder();
         char next = request.nextChar();
         while (next != '"') {
-            // RFC 3501: a quoted string is *QUOTED-CHAR, and QUOTED-CHAR excludes CR and LF.
-            // Clients must use a literal to carry such octets. Accepting them here lets a
-            // quoted argument smuggle line breaks into the value, which later surface as
-            // forged lines in untagged responses that echo the argument.
+            // RFC 3501 §9: a quoted string is *QUOTED-CHAR, excluding CR, LF, and NUL.
+            // Clients must use a literal to carry CR/LF. Note: 8-bit octets (>= 0x80) remain
+            // accepted for compatibility with clients sending raw ISO-8859-1/UTF-8 mailbox names.
             if (isCrOrLf(next)) {
                 throw new ProtocolException("Invalid character in quoted string: CR and LF are not allowed, use a literal instead");
+            }
+            if (next == '\0') {
+                throw new ProtocolException("Invalid character in quoted string: NUL is not allowed");
             }
             if (next == '\\') {
                 request.consume();
@@ -425,6 +471,9 @@ public class CommandParser {
                     throw new ProtocolException("Invalid escaped character in quote: '" +
                             next + '\'');
                 }
+            }
+            if (quoted.length() >= MAX_TOKEN_LENGTH) {
+                throw new ProtocolException("Quoted string exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
             }
             quoted.append(next);
             request.consume();
@@ -622,6 +671,16 @@ public class CommandParser {
         }
     }
 
+    /**
+     * Validates RFC 3501 §9 {@code ASTRING-CHAR = ATOM-CHAR / resp-specials} ({@code ']'}).
+     */
+    protected class AstringCharValidator extends AtomCharValidator {
+        @Override
+        public boolean isValid(char chr) {
+            return chr == ']' || super.isValid(chr);
+        }
+    }
+
     protected static class DigitCharValidator implements CharacterValidator {
         @Override
         public boolean isValid(char chr) {
@@ -646,7 +705,7 @@ public class CommandParser {
             ;
     }
 
-    private class TagCharValidator extends AtomCharValidator {
+    private class TagCharValidator extends AstringCharValidator {
         @Override
         public boolean isValid(char chr) {
             return chr != '+' && super.isValid(chr);

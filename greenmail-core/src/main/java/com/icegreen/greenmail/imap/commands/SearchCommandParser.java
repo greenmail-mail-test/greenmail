@@ -216,6 +216,7 @@ class SearchCommandParser extends CommandParser {
                 char next = request.nextWordChar();
                 if (next == '"') {
                     paramValue = consumeQuoted(request);
+                    validateQuotedOrLiteralDelimiter(request);
                 } else {
                     paramValue = consumeWordOnly(request, UNQUOTED_STRING_CHAR_VALIDATOR);
                     if (paramValue.isEmpty()) {
@@ -233,10 +234,16 @@ class SearchCommandParser extends CommandParser {
     private String searchString(ImapRequestLineReader request, Charset charset) throws ProtocolException {
         char next = request.nextWordChar();
         switch (next) {
-            case '"':
-                return consumeQuoted(request);
-            case '{':
-                return new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), charset);
+            case '"': {
+                String value = consumeQuoted(request);
+                validateQuotedOrLiteralDelimiter(request);
+                return value;
+            }
+            case '{': {
+                String value = new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), charset);
+                validateQuotedOrLiteralDelimiter(request);
+                return value;
+            }
             default:
                 // Unquoted astring in SEARCH stops before ')' so parenthesized criteria like
                 // (SUBJECT foo) or (HEADER Message-ID <id>) do not consume the closing ')'.
@@ -249,7 +256,7 @@ class SearchCommandParser extends CommandParser {
     }
 
     private static boolean isTokenTerminator(char c) {
-        return c == ' ' || c == ')' || c == '\r' || c == '\n' || c == '\t';
+        return c == ' ' || c == ')' || c == '\r' || c == '\n';
     }
 
     private SearchTerm handleOperators(Deque<Object> stack) throws ProtocolException {

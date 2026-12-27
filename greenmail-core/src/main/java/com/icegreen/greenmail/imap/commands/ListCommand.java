@@ -175,9 +175,11 @@ class ListCommand extends AuthenticatedStateCommand {
             switch (next) {
                 case '"':
                     name = consumeQuoted(request);
+                    validateQuotedOrLiteralDelimiter(request);
                     break;
                 case '{':
                     name = consumeLiteral(request);
+                    validateQuotedOrLiteralDelimiter(request);
                     break;
                 default:
                     name = consumeWord(request, new ListCharValidator());
@@ -185,7 +187,7 @@ class ListCommand extends AuthenticatedStateCommand {
             return BASE64MailboxDecoder.decode(name);
         }
 
-        private class ListCharValidator extends AtomCharValidator {
+        private class ListCharValidator extends AstringCharValidator {
             @Override
             public boolean isValid(char chr) {
                 return isListWildcard(chr) || super.isValid(chr);
