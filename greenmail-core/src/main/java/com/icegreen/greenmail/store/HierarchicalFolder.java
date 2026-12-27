@@ -99,8 +99,8 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
 
     synchronized HierarchicalFolder createChild(String mailboxName) throws FolderException {
-        if(children.stream().anyMatch(it->mailboxName.equals(it.name))) {
-            throw new FolderException("Mailbox "+mailboxName+ " already exists in "+children);
+        if (children.stream().anyMatch(it -> mailboxName.equalsIgnoreCase(it.name))) {
+            throw new FolderException("Mailbox " + mailboxName + " already exists in " + children);
         }
         HierarchicalFolder child = new HierarchicalFolder(this, mailboxName);
         children.add(child);

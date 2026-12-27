@@ -84,25 +84,36 @@ public class InMemoryStore
     public void renameMailbox(MailFolder existingFolder, String newName) throws FolderException {
         HierarchicalFolder toRename = (HierarchicalFolder) existingFolder;
         HierarchicalFolder parent = toRename.getParent();
-
-        int idx = newName.lastIndexOf(ImapConstants.HIERARCHY_DELIMITER_CHAR);
-        String newFolderName;
-        String newFolderPathWithoutName;
-        if (idx > 0) {
-            newFolderName = newName.substring(idx + 1);
-            newFolderPathWithoutName = newName.substring(0, idx);
-        } else {
-            newFolderName = newName;
-            newFolderPathWithoutName = "";
+        if (parent == null || parent == rootMailbox) {
+            throw new FolderException("Cannot rename root or account mailbox " + toRename.getName());
+        }
+        if (newName == null || newName.isEmpty() ||
+            newName.charAt(0) == HIERARCHY_DELIMITER_CHAR ||
+            newName.charAt(newName.length() - 1) == HIERARCHY_DELIMITER_CHAR) {
+            throw new FolderException("Invalid target mailbox name " + newName);
         }
 
-        if (parent.getName().equals(newFolderPathWithoutName)) {
-            // Simple rename
+        HierarchicalFolder userRoot = getUserRootFolder(toRename);
+        String[] path = newName.split('\\' + ImapConstants.HIERARCHY_DELIMITER, -1);
+        for (String segment : path) {
+            if (segment.isEmpty()) {
+                throw new FolderException("Invalid target mailbox name " + newName);
+            }
+        }
+        String newFolderName = path[path.length - 1];
+
+        // Resolve the target parent from userRoot before mutating the hierarchy, so any
+        // error (missing parent, self-descendant, duplicate sibling) leaves the hierarchy untouched.
+        HierarchicalFolder newParent = resolveNewParent(userRoot, toRename, newName, path);
+        if (newParent.getChild(newFolderName) != null) {
+            throw new FolderException("Cannot rename mailbox " + toRename.getName() + " to " + newName
+                + ", mailbox already exists");
+        }
+
+        if (parent == newParent) {
+            // Simple rename within the same parent
             toRename.setName(newFolderName);
         } else {
-            // Hierarchy change. Resolve the target parent before detaching the mailbox,
-            // so a rename that can not be completed leaves the hierarchy untouched.
-            HierarchicalFolder newParent = resolveNewParent(toRename, newName);
             parent.removeChild(toRename);
             toRename.moveToNewParent(newParent);
             toRename.setName(newFolderName);
@@ -110,17 +121,21 @@ public class InMemoryStore
     }
 
     /**
-     * Looks up the parent a mailbox is moved to, without modifying the hierarchy.
+     * Looks up the parent a mailbox is moved to under {@code userRoot}, without modifying the hierarchy.
      *
+     * @param userRoot the user's account root folder ({@code #mail.<user>}).
      * @param toRename the mailbox being renamed.
-     * @param newName  the new name, whose leading path components address the new parent.
+     * @param newName  the target relative mailbox name.
+     * @param path     the hierarchy segments of {@code newName}.
      * @return the new parent mailbox.
-     * @throws FolderException if the new parent does not exist or is the mailbox itself.
+     * @throws FolderException if the new parent does not exist or is the mailbox itself or a descendant.
      */
-    private HierarchicalFolder resolveNewParent(HierarchicalFolder toRename, String newName)
+    private HierarchicalFolder resolveNewParent(HierarchicalFolder userRoot,
+                                                HierarchicalFolder toRename,
+                                                String newName,
+                                                String[] path)
         throws FolderException {
-        HierarchicalFolder newParent = getInboxOrUserRootFolder(toRename);
-        String[] path = newName.split('\\' + ImapConstants.HIERARCHY_DELIMITER);
+        HierarchicalFolder newParent = userRoot;
         for (int i = 0; i < path.length - 1; i++) {
             newParent = newParent.getChild(path[i]);
             if (null == newParent) {
@@ -137,20 +152,15 @@ public class InMemoryStore
         return newParent;
     }
 
-    private HierarchicalFolder getInboxOrUserRootFolder(HierarchicalFolder folder) {
-        final HierarchicalFolder inboxFolder = findParentByName(folder);
-        if (null == inboxFolder) {
-            return folder.getParent();
+    private HierarchicalFolder getUserRootFolder(HierarchicalFolder folder) throws FolderException {
+        HierarchicalFolder current = folder;
+        while (current != null && current.getParent() != rootMailbox) {
+            current = current.getParent();
         }
-        return inboxFolder.getParent();
-    }
-
-    private HierarchicalFolder findParentByName(HierarchicalFolder folder) {
-        HierarchicalFolder currentFolder = folder;
-        while (null != currentFolder && !ImapConstants.INBOX_NAME.equals(currentFolder.getName())) {
-            currentFolder = currentFolder.getParent();
+        if (current == null) {
+            throw new FolderException("Cannot resolve user root for mailbox " + folder.getName());
         }
-        return currentFolder;
+        return current;
     }
 
     @Override

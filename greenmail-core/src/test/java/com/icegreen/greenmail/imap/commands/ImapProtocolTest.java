@@ -2566,6 +2566,52 @@ public class ImapProtocolTest {
         }
     }
 
+    @Test
+    public void testRenameNestedHierarchyQualifiedTargetAndCreateNoSelectUpgrade() throws Exception {
+        final String fooNs = ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER
+            + user.getQualifiedMailboxName();
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            // CREATE a.b.c creates \Noselect intermediate folders a and a.b
+            doOkCommand(folder, "CREATE \"a.b.c\"");
+            Response[] selectNoselect = (Response[]) folder.doCommand(
+                protocol -> protocol.command("SELECT \"a\"", null));
+            assertThat(selectNoselect[selectNoselect.length - 1].isNO()).isTrue();
+
+            // Explicit CREATE on \Noselect intermediate folder upgrades it to selectable
+            doOkCommand(folder, "CREATE \"a\"");
+            Response[] duplicateCreate = (Response[]) folder.doCommand(
+                protocol -> protocol.command("CREATE \"a\"", null));
+            assertThat(duplicateCreate[duplicateCreate.length - 1].isNO()).isTrue();
+            doOkCommand(folder, "SELECT \"a\"");
+
+            // Multi-level rename, cross-branch move, top-level promotion, same-basename collision, qualified target
+            doOkCommand(folder, "RENAME \"a.b.c\" \"a.b.d\"");
+            doOkCommand(folder, "CREATE \"other\"");
+            doOkCommand(folder, "RENAME \"a.b\" \"other.moved\"");
+            doOkCommand(folder, "SELECT \"other.moved.d\"");
+
+            doOkCommand(folder, "RENAME \"other.moved\" \"top\"");
+            doOkCommand(folder, "SELECT \"top.d\"");
+
+            doOkCommand(folder, "CREATE \"x.foo.bar\"");
+            doOkCommand(folder, "CREATE \"foo\"");
+            doOkCommand(folder, "RENAME \"x.foo.bar\" \"foo.baz\"");
+            doOkCommand(folder, "SELECT \"foo.baz\"");
+            Response[] missingOldParent = (Response[]) folder.doCommand(
+                protocol -> protocol.command("SELECT \"x.foo.baz\"", null));
+            assertThat(missingOldParent[missingOldParent.length - 1].isNO()).isTrue();
+
+            doOkCommand(folder, "RENAME \"top\" \"" + fooNs + ".qualified\"");
+            doOkCommand(folder, "SELECT \"qualified.d\"");
+        } finally {
+            store.close();
+        }
+    }
+
     private String msnListToUidString(Map<Integer, Long> uids, int... msnList) {
         StringBuilder buf = new StringBuilder();
         for (int msn : msnList) {
