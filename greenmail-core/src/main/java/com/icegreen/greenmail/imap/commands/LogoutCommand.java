@@ -6,6 +6,7 @@
  */
 package com.icegreen.greenmail.imap.commands;
 
+import com.icegreen.greenmail.imap.ImapHandler;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
@@ -33,8 +34,13 @@ class LogoutCommand extends CommandTemplate {
                              ImapSession session) throws ProtocolException {
         parser.endLine(request);
 
-        response.byeResponse(BYE_MESSAGE);
-        response.commandComplete(this);
+        ImapHandler handler = session.getHandler();
+        if (handler != null) {
+            handler.sendLogoutResponse(response, this, BYE_MESSAGE);
+        } else {
+            response.byeResponse(BYE_MESSAGE);
+            response.commandComplete(this);
+        }
         session.closeConnection();
     }
 }
