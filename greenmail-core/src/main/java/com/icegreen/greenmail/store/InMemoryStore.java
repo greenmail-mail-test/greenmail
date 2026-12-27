@@ -12,6 +12,7 @@ import jakarta.mail.MessagingException;
 import jakarta.mail.Quota;
 
 import com.icegreen.greenmail.imap.ImapConstants;
+import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 
 /**
  * A simple in-memory implementation of {@link Store}, used for testing
@@ -177,50 +178,84 @@ public class InMemoryStore
     @Override
     public Collection<MailFolder> listMailboxes(String searchPattern)
         throws FolderException {
-        int starIndex = searchPattern.indexOf('*');
-        int percentIndex = searchPattern.indexOf('%');
-
-        // We only handle wildcard at the end of the search pattern.
-        if ((starIndex > -1 && starIndex < searchPattern.length() - 1) ||
-            (percentIndex > -1 && percentIndex < searchPattern.length() - 1)) {
-            throw new FolderException("Wildcard characters <" + searchPattern
-                + "> are only handled as the last character of a list argument");
+        if (searchPattern == null || searchPattern.isEmpty()) {
+            return Collections.emptyList();
         }
+        String qualifiedPattern = searchPattern.startsWith(NAMESPACE_PREFIX)
+            ? searchPattern
+            : USER_NAMESPACE + HIERARCHY_DELIMITER + searchPattern;
 
         List<MailFolder> mailboxes = new ArrayList<>();
-        if (starIndex != -1 || percentIndex != -1) {
-            int lastDot = searchPattern.lastIndexOf(HIERARCHY_DELIMITER);
-            String parentName;
-            if (lastDot < 0) {
-                parentName = USER_NAMESPACE;
-            } else {
-                parentName = searchPattern.substring(0, lastDot);
+        int firstWildcard = findFirstWildcard(qualifiedPattern);
+        if (firstWildcard < 0) {
+            if (hasEmptyPathSegment(qualifiedPattern) || !startsWithUserNamespace(qualifiedPattern)) {
+                return mailboxes;
             }
-            String matchPattern = searchPattern.substring(lastDot + 1, searchPattern.length() - 1);
-
-            HierarchicalFolder parent = (HierarchicalFolder) getMailbox(parentName);
-            // If the parent from the search pattern doesn't exist,
-            // return empty.
-            if (parent != null) {
-                for (final HierarchicalFolder child : parent.getChildren()) {
-                    if (child.getName().startsWith(matchPattern)) {
-                        mailboxes.add(child);
-
-                        if (starIndex != -1) {
-                            addAllChildren(child, mailboxes);
-                        }
-                    }
-                }
-            }
-
-        } else {
-            MailFolder folder = getMailbox(searchPattern);
+            MailFolder folder = getMailbox(qualifiedPattern);
             if (folder != null) {
                 mailboxes.add(folder);
             }
+            return mailboxes;
         }
 
+        // Start traversal from the deepest non-wildcard ancestor folder for efficiency.
+        HierarchicalFolder startFolder = rootMailbox;
+        int lastDelimiterBeforeWildcard = qualifiedPattern.lastIndexOf(HIERARCHY_DELIMITER_CHAR, firstWildcard);
+        if (lastDelimiterBeforeWildcard > 0) {
+            String ancestorPath = qualifiedPattern.substring(0, lastDelimiterBeforeWildcard);
+            if (hasEmptyPathSegment(ancestorPath) || !startsWithUserNamespace(ancestorPath)) {
+                return mailboxes;
+            }
+            MailFolder ancestor = getMailbox(ancestorPath);
+            if (!(ancestor instanceof HierarchicalFolder)) {
+                return mailboxes;
+            }
+            startFolder = (HierarchicalFolder) ancestor;
+        }
+
+        collectMatchingMailboxes(startFolder, qualifiedPattern, mailboxes);
         return mailboxes;
+    }
+
+    private static int findFirstWildcard(String pattern) {
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (c == '*' || c == '%') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean hasEmptyPathSegment(String path) {
+        int len = path.length();
+        if (len == 0 || path.charAt(0) == HIERARCHY_DELIMITER_CHAR ||
+            path.charAt(len - 1) == HIERARCHY_DELIMITER_CHAR) {
+            return true;
+        }
+        for (int i = 1; i < len; i++) {
+            if (path.charAt(i) == HIERARCHY_DELIMITER_CHAR &&
+                path.charAt(i - 1) == HIERARCHY_DELIMITER_CHAR) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean startsWithUserNamespace(String qualifiedPath) {
+        int firstDot = qualifiedPath.indexOf(HIERARCHY_DELIMITER_CHAR);
+        String root = firstDot < 0 ? qualifiedPath : qualifiedPath.substring(0, firstDot);
+        return USER_NAMESPACE.equalsIgnoreCase(root);
+    }
+
+    private void collectMatchingMailboxes(HierarchicalFolder folder, String qualifiedPattern,
+                                          Collection<MailFolder> mailboxes) {
+        if (ImapHostManagerImpl.matchesMailboxPattern(folder.getFullName(), qualifiedPattern)) {
+            mailboxes.add(folder);
+        }
+        for (HierarchicalFolder child : folder.getChildren()) {
+            collectMatchingMailboxes(child, qualifiedPattern, mailboxes);
+        }
     }
 
     @Override
@@ -308,14 +343,6 @@ public class InMemoryStore
     @Override
     public void deleteQuota(String qualifiedRootPrefix) {
         quotaMap.keySet().removeIf(key -> key.startsWith(qualifiedRootPrefix));
-    }
-
-    private void addAllChildren(HierarchicalFolder mailbox, Collection<MailFolder> mailboxes) {
-        Collection<HierarchicalFolder> children = mailbox.getChildren();
-        for (HierarchicalFolder child : children) {
-            mailboxes.add(child);
-            addAllChildren(child, mailboxes);
-        }
     }
 
     @Override

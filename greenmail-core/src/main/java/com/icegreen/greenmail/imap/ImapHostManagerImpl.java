@@ -356,10 +356,6 @@ public class ImapHostManagerImpl
     }
 
     /**
-     * Partial implementation of list functionality.
-     * TODO: Handle wildcards anywhere in store pattern
-     * (currently only supported as last character of pattern)
-     *
      * @see ImapHostManager#listMailboxes
      */
     @Override
@@ -404,7 +400,7 @@ public class ImapHostManagerImpl
      * character) and '%' (zero or more characters except the hierarchy delimiter).
      * Comparison is case-insensitive, matching {@link InMemoryStore}'s mailbox lookup semantics.
      */
-    static boolean matchesMailboxPattern(String name, String pattern) {
+    public static boolean matchesMailboxPattern(String name, String pattern) {
         int nameLen = name.length();
         int patternLen = pattern.length();
         boolean[] dp = new boolean[nameLen + 1];
@@ -412,6 +408,9 @@ public class ImapHostManagerImpl
 
         for (int p = 0; p < patternLen; p++) {
             char pc = pattern.charAt(p);
+            if (pc == '*' && p > 0 && pattern.charAt(p - 1) == '*') {
+                continue;
+            }
             boolean[] next = new boolean[nameLen + 1];
             if (pc == '*') {
                 boolean seenMatch = false;
@@ -600,7 +599,7 @@ public class ImapHostManagerImpl
          * @return {@code true} if a matching subscription was removed.
          */
         boolean unsubscribe(GreenMailUser user, String fullName) {
-            Set<String> subs = userSubs.get(user.getLogin());
+            Set<String> subs = userSubs.get(userKey(user));
             if (subs == null) {
                 return false;
             }
@@ -620,7 +619,7 @@ public class ImapHostManagerImpl
          * Returns a snapshot of the user's subscribed qualified mailbox names.
          */
         List<String> getSubscriptions(GreenMailUser user) {
-            Set<String> subs = userSubs.get(user.getLogin());
+            Set<String> subs = userSubs.get(userKey(user));
             if (subs == null) {
                 return Collections.emptyList();
             }
@@ -630,11 +629,22 @@ public class ImapHostManagerImpl
         }
 
         void clear(GreenMailUser user) {
-            userSubs.remove(user.getLogin());
+            userSubs.remove(userKey(user));
         }
 
         private Set<String> getUserSubs(GreenMailUser user) {
-            return userSubs.computeIfAbsent(user.getLogin(), k -> new LinkedHashSet<>());
+            return userSubs.computeIfAbsent(userKey(user), k -> new LinkedHashSet<>());
+        }
+
+        private static String userKey(GreenMailUser user) {
+            String id = user.getLogin();
+            if (id == null || id.isEmpty()) {
+                id = user.getEmail();
+            }
+            if (id == null) {
+                id = user.getQualifiedMailboxName();
+            }
+            return id.trim().toLowerCase(Locale.ROOT);
         }
     }
 
