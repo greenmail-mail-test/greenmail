@@ -20,7 +20,7 @@ import java.util.List;
  */
 public final class ImapSessionImpl implements ImapSession {
     private volatile ImapSessionState state = ImapSessionState.NON_AUTHENTICATED;
-    private GreenMailUser user = null;
+    private volatile GreenMailUser user = null;
     private volatile ImapSessionFolder selectedMailbox = null;
 
     private String clientAddress;
@@ -55,18 +55,19 @@ public final class ImapSessionImpl implements ImapSession {
         ImapSessionFolder selected = getSelected();
         if (selected != null) {
             ImapSessionFolder.PendingUpdates updates = selected.drainPendingUpdates(omitExpunged);
+            MailFolder underlyingFolder = selected.getUnderlyingFolder();
 
             // New message response
-            if (updates.isSizeChanged()) {
+            if (updates.isSizeChanged() && underlyingFolder != null) {
                 int existsCount = updates.getExistsCount();
                 if (existsCount < 0) {
-                    existsCount = selected.getMessageCount()
+                    existsCount = underlyingFolder.getMessageCount()
                             + updates.getExpunged().length
                             + updates.getPendingExpungedCount();
                 }
                 response.existsResponse(existsCount);
                 // RFC 3501 §6.3.2: EXAMINE (read-only) must not clear \Recent flags
-                response.recentResponse(selected.getRecentCount(!selected.isReadonly()));
+                response.recentResponse(underlyingFolder.getRecentCount(!selected.isReadonly()));
             }
 
             // Message updates
@@ -158,8 +159,13 @@ public final class ImapSessionImpl implements ImapSession {
 
     @Override
     public void setAuthenticated(GreenMailUser user) {
-        state = ImapSessionState.AUTHENTICATED;
-        this.user = user;
+        synchronized (this) {
+            if (state == ImapSessionState.LOGOUT) {
+                return;
+            }
+            state = ImapSessionState.AUTHENTICATED;
+            this.user = user;
+        }
     }
 
     @Override
@@ -171,7 +177,9 @@ public final class ImapSessionImpl implements ImapSession {
     public void deselect() {
         final ImapSessionFolder mailboxToDetach;
         synchronized (this) {
-            state = ImapSessionState.AUTHENTICATED;
+            if (state == ImapSessionState.SELECTED) {
+                state = ImapSessionState.AUTHENTICATED;
+            }
             mailboxToDetach = selectedMailbox;
             selectedMailbox = null;
         }
@@ -183,8 +191,24 @@ public final class ImapSessionImpl implements ImapSession {
     @Override
     public void setSelected(MailFolder folder, boolean readOnly) {
         ImapSessionFolder sessionMailbox = new ImapSessionFolder(folder, this, readOnly);
-        state = ImapSessionState.SELECTED;
-        selectedMailbox = sessionMailbox;
+        final ImapSessionFolder previousMailbox;
+        final boolean alreadyLoggedOut;
+        synchronized (this) {
+            if (state == ImapSessionState.LOGOUT) {
+                alreadyLoggedOut = true;
+                previousMailbox = null;
+            } else {
+                alreadyLoggedOut = false;
+                previousMailbox = selectedMailbox;
+                state = ImapSessionState.SELECTED;
+                selectedMailbox = sessionMailbox;
+            }
+        }
+        if (alreadyLoggedOut) {
+            sessionMailbox.deselect();
+        } else if (previousMailbox != null) {
+            previousMailbox.deselect();
+        }
     }
 
     @Override
@@ -199,8 +223,18 @@ public final class ImapSessionImpl implements ImapSession {
 
     @Override
     public void resetState() {
-        deselect();
-        state = ImapSessionState.NON_AUTHENTICATED;
-        user = null;
+        final ImapSessionFolder mailboxToDetach;
+        synchronized (this) {
+            if (state == ImapSessionState.LOGOUT) {
+                return;
+            }
+            state = ImapSessionState.NON_AUTHENTICATED;
+            user = null;
+            mailboxToDetach = selectedMailbox;
+            selectedMailbox = null;
+        }
+        if (mailboxToDetach != null) {
+            mailboxToDetach.deselect();
+        }
     }
 }

@@ -89,6 +89,10 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
         return readonly;
     }
 
+    MailFolder getUnderlyingFolder() {
+        return folder;
+    }
+
     public int[] getExpunged() {
         synchronized (pendingUpdatesLock) {
             int[] expungedMsnsArray = new int[this.expungedMsns.size()];
@@ -97,14 +101,33 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
                 expungedMsnsArray[i] = msn;
             }
             this.expungedMsns.clear();
-
-            // TODO - renumber any cached ids (for now we assume the modifiedFlags has been cleared)
-            // A pending size change holds no message number, so it does not have to be reported first.
-            if (!modifiedFlags.isEmpty()) {
-                throw new IllegalStateException("Need to do this properly...");
+            if (expungedMsnsArray.length > 0) {
+                this.pendingExistsCount = -1;
+                if (!modifiedFlags.isEmpty()) {
+                    renumberModifiedFlagsAfterExpunges(expungedMsnsArray);
+                }
             }
             return expungedMsnsArray;
         }
+    }
+
+    private void renumberModifiedFlagsAfterExpunges(int[] expungedMsnsArray) {
+        Map<Integer, FlagUpdate> current = new TreeMap<>(modifiedFlags);
+        for (int expungedMsn : expungedMsnsArray) {
+            Map<Integer, FlagUpdate> next = new TreeMap<>();
+            for (FlagUpdate update : current.values()) {
+                int msn = update.getMsn();
+                if (msn < expungedMsn) {
+                    next.put(msn, update);
+                } else if (msn > expungedMsn) {
+                    int shifted = msn - 1;
+                    next.put(shifted, new FlagUpdate(shifted, update.getUid(), update.getFlags()));
+                }
+            }
+            current = next;
+        }
+        modifiedFlags.clear();
+        modifiedFlags.putAll(current);
     }
 
     public List<ImapSessionFolder.FlagUpdate> getFlagUpdates() {
@@ -170,6 +193,9 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
                     expunged[i] = this.expungedMsns.get(i);
                 }
                 this.expungedMsns.clear();
+                // Reset cached pre-expunge EXISTS count so a later unsolicitedResponses()
+                // recomputes EXISTS against the post-expunge mailbox size.
+                this.pendingExistsCount = -1;
             }
             return new PendingUpdates(false, -1, flagUpdates, expunged, 0);
         }
@@ -198,8 +224,12 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     @Override
     public void flagsUpdated(int msn, Flags flags, Long uid) {
         synchronized (pendingUpdatesLock) {
+            // Translate the folder's current post-expunge MSN into this session's client-visible
+            // MSN because unsolicited FETCH (FLAGS ...) responses are emitted before EXPUNGE
+            // (and EXPUNGE is suppressed during FETCH/STORE/SEARCH per RFC 3501 §7.4.1).
+            int clientMsn = adjustMsnForExpunged(msn);
             // This will overwrite any earlier changes
-            modifiedFlags.put(msn, new FlagUpdate(msn, uid, flags));
+            modifiedFlags.put(clientMsn, new FlagUpdate(clientMsn, uid, flags));
         }
     }
 
@@ -240,8 +270,15 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
      * that have not yet been reported via untagged {@code EXPUNGE} responses (RFC 3501 §7.4.1).
      */
     public int getVisibleMessageCount() {
+        MailFolder currentFolder = folder;
+        if (currentFolder == null) {
+            return 0;
+        }
+        // Read message count outside pendingUpdatesLock to match HierarchicalFolder lock ordering
+        // (mailMessages -> _mailboxListeners -> pendingUpdatesLock) and avoid deadlock.
+        int currentCount = currentFolder.getMessageCount();
         synchronized (pendingUpdatesLock) {
-            return folder.getMessageCount() + expungedMsns.size();
+            return currentCount + expungedMsns.size();
         }
     }
 
@@ -265,12 +302,16 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
      * yet been notified.
      */
     public int adjustMsnForExpunged(int absoluteMsn) {
+        if (absoluteMsn <= 0) {
+            return absoluteMsn;
+        }
         int correctedMsn = absoluteMsn;
-        // Loop through the expunged list backwards, adjusting the msn as we go.
+        // Loop through the expunged list backwards, inverting each expunge in reverse
+        // chronological order (m' >= e -> m' + 1).
         synchronized (pendingUpdatesLock) {
             for (int i = expungedMsns.size() - 1; i >= 0; i--) {
                 int expunged = expungedMsns.get(i);
-                if (expunged <= absoluteMsn) {
+                if (expunged <= correctedMsn) {
                     correctedMsn++;
                 }
             }
