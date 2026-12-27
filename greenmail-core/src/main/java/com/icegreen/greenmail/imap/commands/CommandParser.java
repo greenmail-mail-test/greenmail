@@ -23,9 +23,7 @@ import java.time.LocalTime;
 import java.time.Month;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -734,38 +732,19 @@ public class CommandParser {
     }
 
     /**
-     * Reads a "message set" argument, and parses into an IdSet.
-     * Currently only supports a single range of values.
+     * Reads a comma-separated RFC 3501 §9 {@code sequence-set} argument and parses it into
+     * an array of {@link IdRange} instances.
      */
     public IdRange[] parseIdRange(ImapRequestLineReader request)
             throws ProtocolException {
         CharacterValidator validator = new MessageSetCharValidator();
         String nextWord = consumeWord(request, validator);
 
-        // IdRange.parseRange raises an unchecked IllegalArgumentException for a malformed
-        // (e.g. "1:") or out of range (e.g. more digits than a long holds) message set.
-        // That is not caught by CommandTemplate.process, so it would drop the connection
-        // instead of failing the command; translate it into a ProtocolException so a
-        // tagged BAD is returned, as the sibling number/literal parsers already do.
+        // IdRange.parseRangeSequence raises an unchecked IllegalArgumentException for malformed
+        // (e.g. "1:", "1,,2") or out-of-range (> 2^32 - 1) sequence sets; translate it into a
+        // ProtocolException so a tagged BAD is returned instead of dropping the connection.
         try {
-            int commaPos = nextWord.indexOf(',');
-            if (commaPos == -1) {
-                return new IdRange[]{IdRange.parseRange(nextWord)};
-            }
-
-            List<IdRange> rangeList = new ArrayList<>();
-            int pos = 0;
-            while (commaPos != -1) {
-                String range = nextWord.substring(pos, commaPos);
-                IdRange set = IdRange.parseRange(range);
-                rangeList.add(set);
-
-                pos = commaPos + 1;
-                commaPos = nextWord.indexOf(',', pos);
-            }
-            String range = nextWord.substring(pos);
-            rangeList.add(IdRange.parseRange(range));
-            return rangeList.toArray(new IdRange[0]);
+            return IdRange.parseRangeSequence(nextWord).toArray(new IdRange[0]);
         } catch (IllegalArgumentException ex) {
             throw new ProtocolException("Invalid message set '" + nextWord + '\'', ex);
         }
@@ -841,7 +820,7 @@ public class CommandParser {
     private static class MessageSetCharValidator implements CharacterValidator {
         @Override
         public boolean isValid(char chr) {
-            return Character.isDigit(chr) ||
+            return (chr >= '0' && chr <= '9') ||
                     chr == ':' ||
                     chr == '*' ||
                     chr == ',';

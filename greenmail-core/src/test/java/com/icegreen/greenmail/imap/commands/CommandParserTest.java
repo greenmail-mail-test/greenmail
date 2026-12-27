@@ -356,15 +356,23 @@ public class CommandParserTest {
     public void parseIdRangeRejectsEmptyRangeInList() {
         assertThatThrownBy(() -> parseIdRange("1,,2\r\n"))
             .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parseIdRange(",1\r\n"))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parseIdRange("1,\r\n"))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parseIdRange("1:2:3\r\n"))
+            .isInstanceOf(ProtocolException.class);
     }
 
     @Test
     public void parseIdRangeParsesRegularContent() throws ProtocolException {
-        IdRange[] ranges = parseIdRange("1,3:5\r\n");
-        assertThat(ranges).hasSize(2);
-        assertThat(ranges[0].getLowVal()).isEqualTo(1L);
-        assertThat(ranges[1].getLowVal()).isEqualTo(3L);
-        assertThat(ranges[1].getHighVal()).isEqualTo(5L);
+        IdRange[] ranges = parseIdRange("1,5:3,*:4,4294967295:*\r\n");
+        assertThat(ranges).containsExactly(
+            new IdRange(1L),
+            new IdRange(3L, 5L),
+            new IdRange(4L, IdRange.VALUE_WILDCARD),
+            new IdRange(IdRange.MAX_NZ_NUMBER, IdRange.VALUE_WILDCARD)
+        );
     }
 
     @Test

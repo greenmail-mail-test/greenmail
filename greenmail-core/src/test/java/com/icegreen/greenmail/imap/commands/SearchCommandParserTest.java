@@ -204,6 +204,8 @@ public class SearchCommandParserTest {
             "UID 1,,*",
             "UID 1:*,",
             "UID 1:",
+            "UID 4294967296",
+            "UID 99999999999999999999",
             "KEYWORD *",
             "KEYWORD foo*",
             "UNKEYWORD foo*",

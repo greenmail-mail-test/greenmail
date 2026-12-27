@@ -67,25 +67,82 @@ public class IdRangeTest {
         sequenceSetText = "4294967295";
         assertThat(IdRange.SEQUENCE.matcher(sequenceSetText).matches()).isTrue();
         assertThat(IdRange.parseRange(sequenceSetText)).isEqualTo(new IdRange(IdRange.MAX_NZ_NUMBER));
+
+        for (String validBoundary : new String[]{
+            "999999999",
+            "1000000000",
+            "3999999999",
+            "4000000000",
+            "4294967294",
+            "4294967295",
+            "*:*",
+            "4294967295:*",
+            "*:4294967295",
+            "1,4294967295:2"
+        }) {
+            assertThat(IdRange.SEQUENCE.matcher(validBoundary).matches())
+                .as("expected SEQUENCE to match '%s'", validBoundary)
+                .isTrue();
+            assertThat(IdRange.parseRangeSequence(validBoundary)).isNotEmpty();
+        }
     }
 
     @Test
     public void testRejectsInvalidNzNumbers() {
-        assertThat(IdRange.SEQUENCE.matcher("0").matches()).isFalse();
-        assertThat(IdRange.SEQUENCE.matcher("01").matches()).isFalse();
-        assertThat(IdRange.SEQUENCE.matcher("0:5").matches()).isFalse();
-
         for (String invalid : new String[]{
+            "",
+            ",",
+            ",1",
+            "1,",
+            "1,,2",
             "0",
             "0:5",
             "01",
+            "1:",
+            ":2",
+            "1:2:3",
             "4294967296",
-            Long.toString(Long.MAX_VALUE)
+            "4294967300",
+            "5000000000",
+            "9999999999",
+            "99999999999",
+            "1:4294967296",
+            Long.toString(Long.MAX_VALUE),
+            "\u0661"
         }) {
-            assertThatThrownBy(() -> IdRange.parseRange(invalid))
-                .as("expected IllegalArgumentException for '%s'", invalid)
+            assertThat(IdRange.SEQUENCE.matcher(invalid).matches())
+                .as("expected SEQUENCE not to match '%s'", invalid)
+                .isFalse();
+            assertThatThrownBy(() -> IdRange.parseRangeSequence(invalid))
+                .as("expected IllegalArgumentException from parseRangeSequence('%s')", invalid)
                 .isInstanceOf(IllegalArgumentException.class);
         }
+
+        assertThatThrownBy(() -> IdRange.parseRangeSequence(null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IdRange.parseRange(null))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    public void testConstructorNormalizesInvertedBounds() {
+        IdRange range = new IdRange(5, 2);
+        assertThat(range).isEqualTo(new IdRange(2, 5));
+        assertThat(range.getLowVal()).isEqualTo(2L);
+        assertThat(range.getHighVal()).isEqualTo(5L);
+        assertThat(range.includes(3L)).isTrue();
+    }
+
+    @Test
+    public void testFormattingRendersWildcardAsAsterisk() {
+        assertThat(IdRange.parseRange("*").toString()).isEqualTo("*");
+        assertThat(IdRange.parseRange("*:*").toString()).isEqualTo("*");
+        assertThat(IdRange.parseRange("1:*").toString()).isEqualTo("1:*");
+        assertThat(IdRange.parseRange("*:4").toString()).isEqualTo("4:*");
+        assertThat(IdRange.idRangesToString(new IdRange[]{
+            IdRange.parseRange("1"),
+            IdRange.parseRange("4:*")
+        })).isEqualTo("1,4:*");
     }
 
     @Test

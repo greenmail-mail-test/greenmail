@@ -58,14 +58,26 @@ public class IdRange {
      */
     public static final long MAX_NZ_NUMBER = 0xFFFFFFFFL;
 
-    private static final String PATTERN_SEQ_NUMBER = "(\\*|[1-9]\\d*)";
-    private static final String PATTERN_SEQ_RANGE = "(" + PATTERN_SEQ_NUMBER + ":" + PATTERN_SEQ_NUMBER + ")";
-    private static final String PATTERN_SEQ_NUM_OR_RANGE = "(" + PATTERN_SEQ_NUMBER + "|" + PATTERN_SEQ_RANGE + ")";
-    private static final String PATTERN_SEQ_SET = PATTERN_SEQ_NUM_OR_RANGE + "(," + PATTERN_SEQ_NUM_OR_RANGE +")*";
+    // RFC 3501 §9: seq-number = nz-number / "*" where nz-number is 1..4294967295 (unsigned 32-bit).
+    private static final String PATTERN_NZ_NUMBER =
+            "(?:[1-9][0-9]{0,8}"
+            + "|[1-3][0-9]{9}"
+            + "|4[0-1][0-9]{8}"
+            + "|42[0-8][0-9]{7}"
+            + "|429[0-3][0-9]{6}"
+            + "|4294[0-8][0-9]{5}"
+            + "|42949[0-5][0-9]{4}"
+            + "|429496[0-6][0-9]{3}"
+            + "|4294967[0-1][0-9]{2}"
+            + "|42949672[0-8][0-9]"
+            + "|429496729[0-5])";
+    private static final String PATTERN_SEQ_NUMBER = "(?:\\*|" + PATTERN_NZ_NUMBER + ")";
+    private static final String PATTERN_SEQ_NUM_OR_RANGE = PATTERN_SEQ_NUMBER + "(?::" + PATTERN_SEQ_NUMBER + ")?";
+    private static final String PATTERN_SEQ_SET = PATTERN_SEQ_NUM_OR_RANGE + "(?:," + PATTERN_SEQ_NUM_OR_RANGE + ")*";
 
 
     /**
-     * Matches a sequence of a single id or id range
+     * Matches an RFC 3501 §9 {@code sequence-set} (unsigned 32-bit {@code nz-number} or {@code *}).
      */
     public static final Pattern SEQUENCE = Pattern.compile(PATTERN_SEQ_SET);
     public static final long VALUE_WILDCARD = Long.MAX_VALUE;
@@ -78,8 +90,13 @@ public class IdRange {
     }
 
     public IdRange(long lowVal, long highVal) {
-        this.lowVal = lowVal;
-        this.highVal = highVal;
+        if (lowVal > highVal) {
+            this.lowVal = highVal;
+            this.highVal = lowVal;
+        } else {
+            this.lowVal = lowVal;
+            this.highVal = highVal;
+        }
     }
 
     public long getLowVal() {
@@ -104,11 +121,18 @@ public class IdRange {
      * @return a list of ranges, never null.
      */
     public static List<IdRange> parseRangeSequence(String idRangeSequence) {
-        StringTokenizer tokenizer = new StringTokenizer(idRangeSequence, ",");
-        List<IdRange> ranges = new ArrayList<>();
-        while (tokenizer.hasMoreTokens()) {
-            ranges.add(parseRange(tokenizer.nextToken()));
+        if (idRangeSequence == null || idRangeSequence.isEmpty()) {
+            throw new IllegalArgumentException("Empty message set");
         }
+        List<IdRange> ranges = new ArrayList<>();
+        int pos = 0;
+        int commaPos = idRangeSequence.indexOf(',');
+        while (commaPos != -1) {
+            ranges.add(parseRange(idRangeSequence.substring(pos, commaPos)));
+            pos = commaPos + 1;
+            commaPos = idRangeSequence.indexOf(',', pos);
+        }
+        ranges.add(parseRange(idRangeSequence.substring(pos)));
         return ranges;
     }
 
@@ -119,24 +143,19 @@ public class IdRange {
      * @return the parsed id range.
      */
     public static IdRange parseRange(String range) {
+        if (range == null) {
+            throw new IllegalArgumentException("Invalid message set: null");
+        }
         int pos = range.indexOf(':');
-        try {
-            if (pos == -1) {
-                long value = parseLong(range);
-                return new IdRange(value);
-            } else {
-                long lowVal = parseLong(range.substring(0, pos));
-                long highVal = parseLong(range.substring(pos + 1));
-                // two seq-number values and all values between these two regardless of order
-                // 2:4 is equivalent to 4:2
-                if (lowVal > highVal) {
-                    return new IdRange(highVal, lowVal);
-                } else {
-                    return new IdRange(lowVal, highVal);
-                }
-            }
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Invalid message set " + range);
+        if (pos == -1) {
+            long value = parseLong(range);
+            return new IdRange(value);
+        } else {
+            long lowVal = parseLong(range.substring(0, pos));
+            long highVal = parseLong(range.substring(pos + 1));
+            // two seq-number values and all values between these two regardless of order
+            // 2:4 is equivalent to 4:2
+            return new IdRange(lowVal, highVal);
         }
     }
 
@@ -171,8 +190,12 @@ public class IdRange {
 
     public static String idRangeToString(IdRange idRange) {
         return idRange.getHighVal() == idRange.getLowVal()
-                ? Long.toString(idRange.getLowVal())
-                : idRange.getLowVal() + ":" + idRange.getHighVal();
+                ? formatId(idRange.getLowVal())
+                : formatId(idRange.getLowVal()) + ":" + formatId(idRange.getHighVal());
+    }
+
+    private static String formatId(long value) {
+        return value == VALUE_WILDCARD ? "*" : Long.toString(value);
     }
 
     public static String idRangesToString(IdRange[] idRanges) {
@@ -189,12 +212,21 @@ public class IdRange {
     }
 
     private static long parseLong(String value) {
+        if (value == null || value.isEmpty()) {
+            throw new IllegalArgumentException("Invalid nz-number '" + value + '\'');
+        }
         if (value.length() == 1 && value.charAt(0) == '*') {
             return VALUE_WILDCARD;
         }
         // RFC 3501 §9: nz-number = digit-nz *DIGIT (0 < n < 4,294,967,296)
-        if (value.isEmpty() || value.charAt(0) < '1' || value.charAt(0) > '9') {
+        if (value.charAt(0) < '1' || value.charAt(0) > '9' || value.length() > 10) {
             throw new IllegalArgumentException("Invalid nz-number '" + value + '\'');
+        }
+        for (int i = 1; i < value.length(); i++) {
+            char chr = value.charAt(i);
+            if (chr < '0' || chr > '9') {
+                throw new IllegalArgumentException("Invalid nz-number '" + value + '\'');
+            }
         }
         long parsed = Long.parseLong(value);
         if (parsed > MAX_NZ_NUMBER) {
@@ -236,9 +268,7 @@ public class IdRange {
 
     @Override
     public String toString() {
-        return lowVal == highVal ?
-                Long.toString(lowVal)
-                : lowVal + ":" + highVal;
+        return idRangeToString(this);
     }
 
     @Override
