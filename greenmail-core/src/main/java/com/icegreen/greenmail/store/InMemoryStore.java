@@ -60,9 +60,7 @@ public class InMemoryStore
             throw new FolderException("Invalid mailbox name " + mailboxName);
         }
         HierarchicalFolder castParent = (HierarchicalFolder) parent;
-        HierarchicalFolder child = castParent.createChild(mailboxName);
-        child.setSelectable(selectable);
-        return child;
+        return castParent.createChild(mailboxName, selectable);
     }
 
     @Override

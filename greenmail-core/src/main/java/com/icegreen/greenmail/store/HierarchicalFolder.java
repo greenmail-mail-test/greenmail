@@ -45,13 +45,18 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     protected String name;
     private final Collection<HierarchicalFolder> children = new CopyOnWriteArrayList<>();
     private HierarchicalFolder parent;
-    private boolean isSelectable = false;
+    private volatile boolean isSelectable;
     private final AtomicLong nextUid = new AtomicLong(1);
     private final long uidValidity;
 
     protected HierarchicalFolder(HierarchicalFolder parent, String name) {
+        this(parent, name, false);
+    }
+
+    protected HierarchicalFolder(HierarchicalFolder parent, String name, boolean selectable) {
         this.name = name;
         this.parent = parent;
+        this.isSelectable = selectable;
         // From https://www.rfc-editor.org/rfc/rfc3501#section-2.3.1.1 :
         // "A good UIDVALIDITY value to use in this case
         //  is a 32-bit representation of the creation date/time of
@@ -98,11 +103,11 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     }
 
 
-    synchronized HierarchicalFolder createChild(String mailboxName) throws FolderException {
+    synchronized HierarchicalFolder createChild(String mailboxName, boolean selectable) throws FolderException {
         if (children.stream().anyMatch(it -> mailboxName.equalsIgnoreCase(it.name))) {
             throw new FolderException("Mailbox " + mailboxName + " already exists in " + children);
         }
-        HierarchicalFolder child = new HierarchicalFolder(this, mailboxName);
+        HierarchicalFolder child = new HierarchicalFolder(this, mailboxName, selectable);
         children.add(child);
         return child;
     }
