@@ -42,6 +42,106 @@ public class CommandParserTest {
             .isInstanceOf(ProtocolException.class);
     }
 
+    @Test
+    public void consumeQuotedRejectsNulAndEnforcesMaxTokenLength() throws ProtocolException {
+        assertThatThrownBy(() -> consumeQuoted("\"a\0b\"\r\n"))
+            .isInstanceOf(ProtocolException.class);
+
+        String maxLen = repeat('a', CommandParser.MAX_TOKEN_LENGTH);
+        assertThat(consumeQuoted('"' + maxLen + "\"\r\n")).hasSize(CommandParser.MAX_TOKEN_LENGTH);
+
+        String overLen = repeat('a', CommandParser.MAX_TOKEN_LENGTH + 1);
+        assertThatThrownBy(() -> consumeQuoted('"' + overLen + "\"\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void consumeWordAndAtomOnlyEnforceMaxTokenLength() throws ProtocolException {
+        String maxLen = repeat('a', CommandParser.MAX_TOKEN_LENGTH);
+        assertThat(new CommandParser().atom(readerOf(maxLen + "\r\n"))).hasSize(CommandParser.MAX_TOKEN_LENGTH);
+
+        String overLen = repeat('a', CommandParser.MAX_TOKEN_LENGTH + 1);
+        assertThatThrownBy(() -> new CommandParser().atom(readerOf(overLen + "\r\n")))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> new CommandParser().atomOnly(readerOf(overLen + "\r\n")))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void astringAndTagAllowRightBracketWhileAtomRejectsIt() throws ProtocolException {
+        CommandParser parser = new CommandParser();
+        assertThat(parser.astring(readerOf("[Gmail]\r\n"))).isEqualTo("[Gmail]");
+        assertThat(parser.tag(readerOf("a]1 NOOP\r\n"))).isEqualTo("a]1");
+        assertThatThrownBy(() -> parser.atom(readerOf("[Gmail]\r\n")))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parser.tag(readerOf("a+1 NOOP\r\n")))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void stringAcceptsQuotedAndLiteralAndRejectsUnquotedWords() throws ProtocolException {
+        CommandParser parser = new CommandParser();
+        assertThat(parser.string(readerOf("\"hello\"\r\n"), StandardCharsets.UTF_8)).isEqualTo("hello");
+
+        byte[] utf8 = "ä".getBytes(StandardCharsets.UTF_8);
+        byte[] wire = ("{" + utf8.length + "+}\r\n").getBytes(StandardCharsets.US_ASCII);
+        ByteArrayOutputStream combined = new ByteArrayOutputStream();
+        combined.write(wire, 0, wire.length);
+        combined.write(utf8, 0, utf8.length);
+        combined.write('\r');
+        combined.write('\n');
+        ImapRequestLineReader utf8Reader = new ImapRequestLineReader(
+            new ByteArrayInputStream(combined.toByteArray()), null);
+        assertThat(parser.string(utf8Reader, StandardCharsets.UTF_8)).isEqualTo("ä");
+
+        assertThatThrownBy(() -> parser.string(readerOf("unquoted\r\n"), StandardCharsets.UTF_8))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void tabCharacterIsRejectedInsteadOfReturningEmptyToken() {
+        CommandParser parser = new CommandParser();
+        assertThatThrownBy(() -> parser.tag(readerOf("a1\tNOOP\r\n")))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parser.atom(readerOf("foo\tbar\r\n")))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parser.astring(readerOf("foo\tbar\r\n")))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parser.astring(readerOf("\t\r\n")))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void quotedAndLiteralArgumentsRequireFollowingDelimiter() throws ProtocolException {
+        CommandParser parser = new CommandParser();
+        assertThat(parser.astring(readerOf("\"user\" pass\r\n"))).isEqualTo("user");
+        assertThat(parser.astring(readerOf("\"user\")\r\n"))).isEqualTo("user");
+        assertThat(parser.astring(readerOf("{4+}\r\nuser pass\r\n"))).isEqualTo("user");
+        assertThat(parser.astring(readerOf("{4+}\r\nuser)\r\n"))).isEqualTo("user");
+
+        assertThatThrownBy(() -> parser.astring(readerOf("\"user\"pass\r\n")))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parser.astring(readerOf("{4+}\r\nuserpass\r\n")))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parser.string(readerOf("\"a\"b\r\n"), StandardCharsets.US_ASCII))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> parser.nstring(readerOf("\"a\"b\r\n")))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    private static ImapRequestLineReader readerOf(String line) {
+        return new ImapRequestLineReader(
+            new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1)), null);
+    }
+
+    private static String repeat(char c, int count) {
+        StringBuilder sb = new StringBuilder(count);
+        for (int i = 0; i < count; i++) {
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
     private static String consumeQuoted(String line) throws ProtocolException {
         ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
         return new CommandParser().consumeQuoted(new ImapRequestLineReader(in, null));

@@ -122,6 +122,7 @@ public class ImapHandlerTest {
                 "   " + CRLF,
                 " a1 NOOP" + CRLF,
                 "\ta1 NOOP" + CRLF,
+                "b3\tNOOP" + CRLF,
                 "+ NOOP" + CRLF,
                 "a1+ NOOP" + CRLF,
                 "* NOOP" + CRLF
@@ -135,7 +136,7 @@ public class ImapHandlerTest {
             String[][] taggedBadCases = {
                 {"b1", "b1" + CRLF},
                 {"b2", "b2 " + CRLF},
-                {"b3", "b3\tNOOP" + CRLF},
+                {"b3", "b3 NOOP\targ" + CRLF},
                 {"b4", "b4 (NOOP)" + CRLF},
                 {"b5", "b5 UNKNOWNCMD arg1 arg2" + CRLF},
                 {"b6", "b6 NOOP unexpected" + CRLF},
@@ -151,6 +152,48 @@ public class ImapHandlerTest {
             // Session must remain synchronized after all syntax errors
             send(out, "c1 NOOP" + CRLF);
             assertThat(readUntilTag(in, "c1")).containsExactly("c1 OK NOOP completed.");
+        }
+    }
+
+    @Test
+    public void astringTagAndListMailboxAllowRightBracketAndRejectGluedOrTabArguments() throws Exception {
+        greenMail.setUser("foo@localhost", "p]wd");
+
+        try (Socket socket = connect();
+             OutputStream out = socket.getOutputStream();
+             BufferedReader in = reader(socket)) {
+            socket.setSoTimeout(5000);
+            assertThat(in.readLine()).startsWith("* OK ");
+
+            // RFC 3501 §9: ']' (resp-specials) is valid in tag, astring, and list-mailbox
+            send(out, "a]1 NOOP" + CRLF);
+            assertThat(readUntilTag(in, "a]1")).containsExactly("a]1 OK NOOP completed.");
+
+            // Glued quoted/literal arguments without SP must be rejected with tagged BAD
+            send(out, "a2 LOGIN \"foo@localhost\"p]wd" + CRLF);
+            assertThat(lastLine(in, "a2")).startsWith("a2 BAD ");
+            send(out, "a3 LOGIN {13+}" + CRLF + "foo@localhostp]wd" + CRLF);
+            assertThat(lastLine(in, "a3")).startsWith("a3 BAD ");
+
+            // Unquoted astring password with ']' must succeed
+            send(out, "a4 LOGIN foo@localhost p]wd" + CRLF);
+            assertThat(lastLine(in, "a4")).startsWith("a4 OK ");
+
+            // Unquoted mailbox name and LIST pattern with ']' (e.g. [Gmail])
+            send(out, "a5 CREATE [Gmail]" + CRLF);
+            assertThat(lastLine(in, "a5")).startsWith("a5 OK ");
+            send(out, "a6 CREATE [Gmail].Sent" + CRLF);
+            assertThat(lastLine(in, "a6")).startsWith("a6 OK ");
+            send(out, "a7 LIST \"\" [Gmail].*" + CRLF);
+            List<String> listLines = readUntilTag(in, "a7");
+            assertThat(listLines).anyMatch(l -> l.startsWith("* LIST") && l.endsWith("\"[Gmail].Sent\""));
+            assertThat(listLines.get(listLines.size() - 1)).startsWith("a7 OK ");
+
+            // TAB inside argument must return tagged BAD without desyncing session
+            send(out, "a8 SELECT foo\tbar" + CRLF);
+            assertThat(lastLine(in, "a8")).startsWith("a8 BAD ");
+            send(out, "a9 NOOP" + CRLF);
+            assertThat(readUntilTag(in, "a9")).containsExactly("a9 OK NOOP completed.");
         }
     }
 
