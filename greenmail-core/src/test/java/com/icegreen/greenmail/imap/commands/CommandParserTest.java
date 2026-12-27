@@ -379,6 +379,80 @@ public class CommandParserTest {
         assertThat(parsed).isEqualTo(expected.getTime());
     }
 
+    @Test
+    public void dateTimeParsesSpacePaddedZeroPaddedUnpaddedDaysLeapDayAndNegativeZeroOffset() throws ProtocolException {
+        Calendar expected = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+        expected.clear();
+        // 7-Feb-1994 21:52:25 -0800 == 8-Feb-1994 05:52:25 UTC
+        expected.set(1994, Calendar.FEBRUARY, 8, 5, 52, 25);
+
+        assertThat(dateTime("\" 7-Feb-1994 21:52:25 -0800\"\r\n")).isEqualTo(expected.getTime());
+        assertThat(dateTime("\"07-Feb-1994 21:52:25 -0800\"\r\n")).isEqualTo(expected.getTime());
+        assertThat(dateTime("\"7-Feb-1994 21:52:25 -0800\"\r\n")).isEqualTo(expected.getTime());
+        assertThat(dateTime("\" 7-FEB-1994 21:52:25 -0800\"\r\n")).isEqualTo(expected.getTime());
+
+        Calendar leap = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+        leap.clear();
+        leap.set(2020, Calendar.FEBRUARY, 29, 0, 0, 0);
+        assertThat(dateTime("\"29-Feb-2020 00:00:00 -0000\"\r\n")).isEqualTo(leap.getTime());
+    }
+
+    @Test
+    public void dateTimeRejectsInvalidCalendarDatesTimesOffsetsAndTrailingJunk() {
+        for (String invalid : new String[]{
+            "18-Jul-2017 12:33:30 +0000\r\n",
+            "\"31-Feb-2017 12:00:00 +0000\"\r\n",
+            "\"29-Feb-2019 12:00:00 +0000\"\r\n",
+            "\"00-Jul-2017 12:00:00 +0000\"\r\n",
+            "\" 0-Jul-2017 12:00:00 +0000\"\r\n",
+            "\"  7-Feb-1994 21:52:25 -0800\"\r\n",
+            "\"18-Foo-2017 12:00:00 +0000\"\r\n",
+            "\"18-Jul-17 12:00:00 +0000\"\r\n",
+            "\"18-Jul-2017 24:00:00 +0000\"\r\n",
+            "\"18-Jul-2017 12:60:00 +0000\"\r\n",
+            "\"18-Jul-2017 12:00:60 +0000\"\r\n",
+            "\"18-Jul-2017 12:33:30 +0099\"\r\n",
+            "\"18-Jul-2017 12:33:30 +9999\"\r\n",
+            "\"18-Jul-2017 12:33:30 +1900\"\r\n",
+            "\"18-Jul-2017 12:33:30 +0000 extra\"\r\n",
+            "\"18-Jul-2017 12:33:30 +0000\"{5+}\r\n"
+        }) {
+            assertThatThrownBy(() -> dateTime(invalid))
+                .as("expected ProtocolException for dateTime %s", invalid.trim())
+                .isInstanceOf(ProtocolException.class);
+        }
+    }
+
+    @Test
+    public void numberAndNzNumberEnforceUnsigned32BitBoundsAndRejectStarAndLeadingZeros() throws ProtocolException {
+        CommandParser parser = new CommandParser();
+        assertThat(parser.number(readerOf("0\r\n"))).isEqualTo(0L);
+        assertThat(parser.number(readerOf("01\r\n"))).isEqualTo(1L);
+        assertThat(parser.number(readerOf("4294967295\r\n"))).isEqualTo(IdRange.MAX_NZ_NUMBER);
+
+        for (String invalidNum : new String[]{"*", "4294967296", "99999999999999999999", "-1", "12a"}) {
+            assertThatThrownBy(() -> parser.number(readerOf(invalidNum + "\r\n")))
+                .as("expected ProtocolException for number '%s'", invalidNum)
+                .isInstanceOf(ProtocolException.class);
+        }
+
+        assertThat(parser.nzNumber(readerOf("1\r\n"))).isEqualTo(1L);
+        assertThat(parser.nzNumber(readerOf("4294967295\r\n"))).isEqualTo(IdRange.MAX_NZ_NUMBER);
+
+        for (String invalidNz : new String[]{"0", "01", "0123", "*", "4294967296", "99999999999999999999"}) {
+            assertThatThrownBy(() -> parser.nzNumber(readerOf(invalidNz + "\r\n")))
+                .as("expected ProtocolException for nzNumber '%s'", invalidNz)
+                .isInstanceOf(ProtocolException.class);
+        }
+    }
+
+    @Test
+    public void consumeLongEnforcesMaxTokenLength() {
+        String tooManyDigits = repeat('1', CommandParser.MAX_TOKEN_LENGTH + 1);
+        assertThatThrownBy(() -> consumeLong(tooManyDigits + "\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
     private static Date dateTime(String line) throws ProtocolException {
         ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
         return new CommandParser().dateTime(new ImapRequestLineReader(in, null));
