@@ -6,6 +6,7 @@
  */
 package com.icegreen.greenmail.imap;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -65,7 +66,7 @@ public class ImapRequestLineReader {
                 final int read = input.read();
                 final char c = (char) read;
                 if (read == -1) {
-                    throw new ProtocolException("End of stream");
+                    throw new ProtocolException("End of stream", new EOFException("End of stream"));
                 }
                 nextChar = c;
                 nextSeen = true;
@@ -77,22 +78,18 @@ public class ImapRequestLineReader {
     }
 
     /**
-     * Moves the request line reader to end of the line, checking that no non-space
-     * character are found.
+     * Checks that the request line reader is positioned at the end of the line
+     * (CRLF per RFC 3501 §9, or bare LF for tolerance with Unix/test clients).
+     * Trailing spaces before the line terminator and stray CR characters are rejected.
      *
-     * @throws ProtocolException If more non-space tokens are found in this line,
-     *                           or the end-of-file is reached.
+     * @throws ProtocolException If any extra characters (including trailing spaces or stray CR)
+     *                           are found before LF, or the end-of-file is reached.
      */
     public void eol() throws ProtocolException {
         char next = nextChar();
 
-        // Ignore trailing spaces.
-        while (next == ' ') {
-            consume();
-            next = nextChar();
-        }
-
-        // handle DOS and Unix end-of-lines
+        // Accept CRLF (RFC 3501 §9) and bare LF (tolerance for Unix/test clients),
+        // while rejecting trailing spaces and stray CR not followed by LF.
         if (next == '\r') {
             consume();
             next = nextChar();
@@ -129,18 +126,24 @@ public class ImapRequestLineReader {
      * @throws ProtocolException If a char can't be read into each array element.
      */
     public void read(byte[] holder) throws ProtocolException {
+        if (holder.length == 0) {
+            return;
+        }
         int readTotal = 0;
+        if (nextSeen) {
+            holder[readTotal++] = (byte) nextChar;
+            nextSeen = false;
+            nextChar = 0;
+        }
         try {
             while (readTotal < holder.length) {
                 int count = input.read(holder, readTotal, holder.length - readTotal);
                 if (count == -1) {
-                    throw new ProtocolException("Unexpected end of stream.");
+                    throw new ProtocolException("Unexpected end of stream.",
+                            new EOFException("Unexpected end of stream."));
                 }
                 readTotal += count;
             }
-            // Unset the next char.
-            nextSeen = false;
-            nextChar = 0;
         } catch (IOException e) {
             throw new ProtocolException("Error reading from stream.", e);
         }
@@ -152,6 +155,9 @@ public class ImapRequestLineReader {
      */
     public void commandContinuationRequest()
             throws ProtocolException {
+        if (output == null) {
+            throw new ProtocolException("Cannot send command continuation request: output stream is null.");
+        }
         try {
             synchronized (output) {
                 output.write('+');

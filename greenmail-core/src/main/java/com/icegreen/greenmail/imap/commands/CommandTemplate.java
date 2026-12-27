@@ -89,6 +89,15 @@ abstract class CommandTemplate
                     + "Command should be '" + getExpectedMessage() + '\'';
             log.warn("Error processing command: {}", msg, e);
             response.commandError(msg);
+            if (e.isCloseConnection()) {
+                String byeReason = (detail != null && !detail.isEmpty()) ? detail : "Protocol error";
+                if (session.getHandler() != null) {
+                    session.closeConnection(byeReason);
+                } else {
+                    response.byeResponse(byeReason);
+                    session.closeConnection();
+                }
+            }
         }
     }
 

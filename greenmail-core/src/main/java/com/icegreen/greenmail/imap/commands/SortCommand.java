@@ -5,6 +5,7 @@ import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
 
+import java.io.IOException;
 import java.nio.charset.UnsupportedCharsetException;
 import java.util.*;
 
@@ -52,6 +53,9 @@ class SortCommand extends SelectedStateCommand implements UidEnabledCommand {
             response.commandError("Sort/search command not supported");
             return;
         } catch (ProtocolException e) {
+            if (e.isCloseConnection() || e.getCause() instanceof IOException) {
+                throw e;
+            }
             // Malformed => return "BAD"
             response.commandError("Sort/search command failed to parse: "+e.getMessage());
             return;

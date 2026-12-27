@@ -138,7 +138,9 @@ public class ImapHandlerTest {
                 {"b3", "b3\tNOOP" + CRLF},
                 {"b4", "b4 (NOOP)" + CRLF},
                 {"b5", "b5 UNKNOWNCMD arg1 arg2" + CRLF},
-                {"b6", "b6 NOOP unexpected" + CRLF}
+                {"b6", "b6 NOOP unexpected" + CRLF},
+                {"b7", "b7 NOOP " + CRLF},
+                {"b8", "b8 CAPABILITY   " + CRLF}
             };
             for (String[] tc : taggedBadCases) {
                 send(out, tc[1]);
