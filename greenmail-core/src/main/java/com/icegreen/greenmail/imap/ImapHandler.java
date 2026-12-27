@@ -6,6 +6,7 @@
  */
 package com.icegreen.greenmail.imap;
 
+import com.icegreen.greenmail.imap.commands.ImapCommand;
 import com.icegreen.greenmail.server.AbstractSocketProtocolHandler;
 import com.icegreen.greenmail.server.BuildInfo;
 import com.icegreen.greenmail.user.UserManager;
@@ -56,6 +57,29 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
             setQuitting(true);
         }
         close();
+    }
+
+    /**
+     * Completes a client-initiated {@code LOGOUT} response sequence atomically with respect to
+     * {@link #forceConnectionClose(String)} and {@link #close()}, ensuring {@code * BYE} and
+     * the tagged {@code OK} are flushed before the socket is closed and preventing duplicate
+     * {@code * BYE} lines from concurrent forced shutdowns (RFC 3501 §6.1.3).
+     *
+     * @param logoutResponse the active request's response (carrying the client command tag)
+     * @param command        the {@code LOGOUT} command
+     * @param byeMessage     the {@code BYE} message text
+     */
+    public void sendLogoutResponse(ImapResponse logoutResponse, ImapCommand command, String byeMessage) {
+        synchronized (closeMonitor) {
+            if (isQuitting()) {
+                return;
+            }
+            setQuitting(true);
+            if (logoutResponse != null) {
+                logoutResponse.byeResponse(byeMessage);
+                logoutResponse.commandComplete(command);
+            }
+        }
     }
 
     public void upgradeConnectionToSsl() throws IOException {
