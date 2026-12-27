@@ -268,28 +268,54 @@ public class ImapSearchTest {
         MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
 
         SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-        for (String date : new String[]{"2010-01-01 23:59:59", "2010-01-02 00:00:00", "2010-01-02 15:30:00",
-            "2010-01-02 23:59:59", "2010-01-03 00:00:00"}) {
+        // Use distinct days for receivedDate (around Jan 2) and sentDate (around Jan 5)
+        // so ON and SENTON are verified independently for non-midnight timestamps.
+        String[][] dates = {
+            {"2010-01-01 23:59:59", "2010-01-04 23:59:59"},
+            {"2010-01-02 00:00:00", "2010-01-05 00:00:00"},
+            {"2010-01-02 15:30:00", "2010-01-05 15:30:00"},
+            {"2010-01-02 23:59:59", "2010-01-05 23:59:59"},
+            {"2010-01-03 00:00:00", "2010-01-06 00:00:00"}
+        };
+        for (String[] pair : dates) {
             MimeMessage message = new MimeMessage(session);
-            message.setSubject(date);
+            message.setSubject(pair[0] + " / " + pair[1]);
             message.setText("content");
-            message.setSentDate(format.parse(date));
-            folder.appendMessage(message, new Flags(), format.parse(date));
+            message.setSentDate(format.parse(pair[1]));
+            folder.appendMessage(message, new Flags(), format.parse(pair[0]));
         }
 
         try (final Store store = greenMail.getImap().createStore()) {
             store.connect("to1@localhost", "pwd");
-            Folder inbox = store.getFolder("INBOX");
+            IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
             inbox.open(Folder.READ_ONLY);
             Message[] m = inbox.getMessages();
 
-            // SEARCH ON and SEARCH SENTON
+            // SEARCH ON and SEARCH SENTON (including cross-checks against the other key's day)
             testDateTerm(inbox, new ReceivedDateTerm(ComparisonTerm.EQ, getSampleDate(2)), m[1], m[2], m[3]);
-            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.EQ, getSampleDate(2)), m[1], m[2], m[3]);
+            testDateTerm(inbox, new ReceivedDateTerm(ComparisonTerm.EQ, getSampleDate(5)));
+            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.EQ, getSampleDate(5)), m[1], m[2], m[3]);
+            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.EQ, getSampleDate(2)));
 
             // SEARCH NOT ON and SEARCH NOT SENTON
             testDateTerm(inbox, new ReceivedDateTerm(ComparisonTerm.NE, getSampleDate(2)), m[0], m[4]);
-            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.NE, getSampleDate(2)), m[0], m[4]);
+            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.NE, getSampleDate(5)), m[0], m[4]);
+
+            // GT and LE (translated by Jakarta Mail using ON / SENTON)
+            testDateTerm(inbox, new ReceivedDateTerm(ComparisonTerm.GT, getSampleDate(2)), m[4]);
+            testDateTerm(inbox, new ReceivedDateTerm(ComparisonTerm.LE, getSampleDate(2)), m[0], m[1], m[2], m[3]);
+            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.GT, getSampleDate(5)), m[4]);
+            testDateTerm(inbox, new SentDateTerm(ComparisonTerm.LE, getSampleDate(5)), m[0], m[1], m[2], m[3]);
+
+            // Direct protocol-level SEARCH commands
+            SoftAssertions softly = new SoftAssertions();
+            assertSearchResponse(softly, inbox, "ON 2-Jan-2010", "* SEARCH 2 3 4");
+            assertSearchResponse(softly, inbox, "ON 5-Jan-2010", "* SEARCH");
+            assertSearchResponse(softly, inbox, "NOT ON 2-Jan-2010", "* SEARCH 1 5");
+            assertSearchResponse(softly, inbox, "SENTON 5-Jan-2010", "* SEARCH 2 3 4");
+            assertSearchResponse(softly, inbox, "SENTON 2-Jan-2010", "* SEARCH");
+            assertSearchResponse(softly, inbox, "NOT SENTON 5-Jan-2010", "* SEARCH 1 5");
+            softly.assertAll();
         }
     }
 

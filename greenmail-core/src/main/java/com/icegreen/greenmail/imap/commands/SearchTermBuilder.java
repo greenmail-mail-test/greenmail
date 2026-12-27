@@ -173,7 +173,10 @@ public abstract class SearchTermBuilder {
             @Override
             public SearchTerm build() {
                 Date day = parseDate(getParameters());
-                Date nextDay = Date.from(day.toInstant().atZone(ZoneId.systemDefault()).plusDays(1).toInstant());
+                ZoneId zone = ZoneId.systemDefault();
+                Date nextDay = Date.from(
+                    day.toInstant().atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
+                );
                 return new AndTerm(dateTerm.apply(ComparisonTerm.GE, day), dateTerm.apply(ComparisonTerm.LT, nextDay));
             }
         };
