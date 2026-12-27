@@ -1,13 +1,21 @@
 package com.icegreen.greenmail.imap;
 
 import com.icegreen.greenmail.store.FolderException;
+import com.icegreen.greenmail.store.FolderListener;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserImpl;
 import com.icegreen.greenmail.util.GreenMailUtil;
+import jakarta.mail.Flags;
 import org.junit.Before;
 import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -201,5 +209,182 @@ public class ImapHostManagerImplTest {
         host.deletePrivateMailAccount(alice);
         assertThat(host.getInbox(alice)).isNull();
         assertThat(host.getInbox(bob)).isNotNull();
+    }
+
+    @Test
+    public void renameNestedHierarchyCrossBranchPromotionCollisionAndQualifiedTarget() throws Exception {
+        String aliceNs = ImapConstants.USER_NAMESPACE + "." + alice.getQualifiedMailboxName();
+        host.createMailbox(alice, "a.b.c");
+        host.createMailbox(alice, "other");
+
+        // 1. Multi-level same-parent rename outside INBOX (a.b.c -> a.b.d)
+        host.renameMailbox(alice, "a.b.c", "a.b.d");
+        assertThat(host.getFolder(alice, "a.b.c")).isNull();
+        assertThat(host.getFolder(alice, "a.b.d")).isNotNull();
+
+        // 2. Cross-branch move preserving descendants (a.b -> other.moved)
+        host.renameMailbox(alice, "a.b", "other.moved");
+        assertThat(host.getFolder(alice, "a.b")).isNull();
+        assertThat(host.getFolder(alice, "other.moved")).isNotNull();
+        assertThat(host.getFolder(alice, "other.moved.d")).isNotNull();
+
+        // 3. Promotion from nested hierarchy to top-level (other.moved -> TopLevel)
+        host.renameMailbox(alice, "other.moved", "TopLevel");
+        assertThat(host.getFolder(alice, "other.moved")).isNull();
+        assertThat(host.getFolder(alice, "TopLevel")).isNotNull();
+        assertThat(host.getFolder(alice, "TopLevel.d")).isNotNull();
+        assertThat(host.getFolder(alice, "TopLevel").getFullName()).isEqualTo(aliceNs + ".TopLevel");
+
+        // 4. Same-basename parent collision: x.foo.bar -> foo.baz moves to top-level foo, not x.foo
+        host.createMailbox(alice, "x.foo.bar");
+        host.createMailbox(alice, "foo");
+        host.renameMailbox(alice, "x.foo.bar", "foo.baz");
+        assertThat(host.getFolder(alice, "x.foo.bar")).isNull();
+        assertThat(host.getFolder(alice, "x.foo.baz")).isNull();
+        assertThat(host.getFolder(alice, "foo.baz")).isNotNull();
+
+        // 5. Qualified target within user's own namespace
+        host.renameMailbox(alice, "TopLevel", aliceNs + ".QualifiedTarget");
+        assertThat(host.getFolder(alice, "TopLevel")).isNull();
+        assertThat(host.getFolder(alice, "QualifiedTarget.d")).isNotNull();
+
+        // 6. Moving under lowercase inbox resolves under canonical INBOX
+        host.renameMailbox(alice, "QualifiedTarget", "inbox.MovedUnderInbox");
+        MailFolder movedUnderInbox = host.getFolder(alice, "INBOX.MovedUnderInbox");
+        assertThat(movedUnderInbox).isNotNull();
+        assertThat(movedUnderInbox.getFullName()).isEqualTo(aliceNs + ".INBOX.MovedUnderInbox");
+        assertThat(host.getFolder(alice, "INBOX.MovedUnderInbox.d")).isNotNull();
+
+        // 7. Nested self-descendant and missing-parent renames fail without mutating hierarchy
+        assertThatThrownBy(() -> host.renameMailbox(alice, "foo", "foo.baz.loop"))
+            .isInstanceOf(FolderException.class);
+        assertThatThrownBy(() -> host.renameMailbox(alice, "foo", "missing.child"))
+            .isInstanceOf(FolderException.class);
+        assertThat(host.getFolder(alice, "foo")).isNotNull();
+        assertThat(host.getFolder(alice, "foo.baz")).isNotNull();
+    }
+
+    @Test
+    public void createUpgradesExistingNoSelectFolderAndPreservesUidState() throws Exception {
+        host.createMailbox(alice, "Parent.Child");
+        MailFolder parent = host.getFolder(alice, "Parent");
+        assertThat(parent).isNotNull();
+        assertThat(parent.isSelectable()).isFalse();
+
+        // Explicit CREATE upgrades the \Noselect intermediate folder to selectable
+        MailFolder upgraded = host.createMailbox(alice, "Parent");
+        assertThat(upgraded).isSameAs(parent);
+        assertThat(upgraded.isSelectable()).isTrue();
+
+        // Second CREATE on now-selectable folder fails
+        assertThatThrownBy(() -> host.createMailbox(alice, "Parent"))
+            .isInstanceOf(FolderException.class);
+
+        // Append a message, delete Parent (keeps \Noselect due to Parent.Child), then re-create
+        long uid1 = upgraded.appendMessage(
+            GreenMailUtil.newMimeMessage("From: a@localhost\r\nSubject: S1\r\n\r\nB1"),
+            new Flags(), new java.util.Date());
+        assertThat(uid1).isEqualTo(1L);
+        long uidNextBeforeDelete = upgraded.getUIDNext();
+
+        host.deleteMailbox(alice, "Parent");
+        assertThat(parent.isSelectable()).isFalse();
+        assertThat(parent.getMessageCount()).isZero();
+
+        MailFolder recreated = host.createMailbox(alice, "Parent");
+        assertThat(recreated).isSameAs(parent);
+        assertThat(recreated.isSelectable()).isTrue();
+        assertThat(recreated.getUIDNext()).isEqualTo(uidNextBeforeDelete);
+        long uid2 = recreated.appendMessage(
+            GreenMailUtil.newMimeMessage("From: a@localhost\r\nSubject: S2\r\n\r\nB2"),
+            new Flags(), new java.util.Date());
+        assertThat(uid2).isGreaterThan(uid1);
+    }
+
+    @Test
+    public void deleteSelectableParentWithChildrenSignalsDeletionToListeners() throws Exception {
+        MailFolder parent = host.createMailbox(alice, "Parent");
+        host.createMailbox(alice, "Parent.Child");
+        parent.store(GreenMailUtil.newMimeMessage("From: a@localhost\r\nSubject: Hi\r\n\r\nBody"));
+
+        AtomicBoolean deletionSignaled = new AtomicBoolean(false);
+        parent.addListener(new FolderListener() {
+            @Override
+            public void expunged(int msn) {
+            }
+
+            @Override
+            public void added(int msn) {
+            }
+
+            @Override
+            public void flagsUpdated(int msn, Flags flags, Long uid) {
+            }
+
+            @Override
+            public void mailboxDeleted() {
+                deletionSignaled.set(true);
+            }
+        });
+
+        host.deleteMailbox(alice, "Parent");
+
+        assertThat(deletionSignaled).isTrue();
+        assertThat(parent.isSelectable()).isFalse();
+        assertThat(parent.getMessageCount()).isZero();
+        assertThat(host.getFolder(alice, "Parent.Child")).isNotNull();
+    }
+
+    @Test
+    public void concurrentCreateOfCaseVariantsAndSharedIntermediateParent() throws Exception {
+        // 1. Concurrent creation of case-variant sibling names creates only one folder
+        String[] variants = {"CaseBox", "casebox", "CASEBOX", "Casebox", "cAsEbOx", "CASEbox"};
+        List<MailFolder> created = Collections.synchronizedList(new ArrayList<>());
+        List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
+        CyclicBarrier barrier = new CyclicBarrier(variants.length);
+        Thread[] threads = new Thread[variants.length];
+        for (int i = 0; i < variants.length; i++) {
+            final String name = variants[i];
+            threads[i] = new Thread(() -> {
+                try {
+                    barrier.await();
+                    created.add(host.createMailbox(alice, name));
+                } catch (Exception e) {
+                    failures.add(e);
+                }
+            });
+            threads[i].start();
+        }
+        for (Thread t : threads) {
+            t.join();
+        }
+        assertThat(created).hasSize(1);
+        assertThat(failures).hasSize(variants.length - 1)
+            .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
+
+        // 2. Concurrent creation of siblings under a not-yet-existing shared parent all succeed
+        int siblingCount = 8;
+        List<MailFolder> siblings = Collections.synchronizedList(new ArrayList<>());
+        List<Exception> siblingFailures = Collections.synchronizedList(new ArrayList<>());
+        CyclicBarrier siblingBarrier = new CyclicBarrier(siblingCount);
+        Thread[] siblingThreads = new Thread[siblingCount];
+        for (int i = 0; i < siblingCount; i++) {
+            final String name = "SharedParent.Child" + i;
+            siblingThreads[i] = new Thread(() -> {
+                try {
+                    siblingBarrier.await();
+                    siblings.add(host.createMailbox(alice, name));
+                } catch (Exception e) {
+                    siblingFailures.add(e);
+                }
+            });
+            siblingThreads[i].start();
+        }
+        for (Thread t : siblingThreads) {
+            t.join();
+        }
+        assertThat(siblingFailures).isEmpty();
+        assertThat(siblings).hasSize(siblingCount);
+        assertThat(host.getFolder(alice, "SharedParent").isSelectable()).isFalse();
     }
 }

@@ -157,14 +157,22 @@ public class ImapHostManagerImpl
             throw new FolderException("Cannot create mailbox " + mailboxName +
                 " outside of the namespace of user " + user.getEmail());
         }
-        if (store.getMailbox(qualifiedName) != null) {
-            throw new FolderException("Mailbox " + mailboxName + " already exists.");
+        MailFolder existing = store.getMailbox(qualifiedName);
+        if (existing != null) {
+            synchronized (existing) {
+                if (existing.isSelectable()) {
+                    throw new FolderException("Mailbox " + mailboxName + " already exists.");
+                }
+                // RFC 3501 §§6.3.3–6.3.4: Upgrade an existing \Noselect intermediate hierarchy
+                // level (depth >= 3) to selectable while preserving its UID state.
+                return store.setSelectable(existing, true);
+            }
         }
 
         StringTokenizer tokens = new StringTokenizer(qualifiedName,
             HIERARCHY_DELIMITER);
 
-        if (tokens.countTokens() < 2) {
+        if (tokens.countTokens() < 3) {
             throw new FolderException("Cannot create store at namespace level.");
         }
 
@@ -177,12 +185,22 @@ public class ImapHostManagerImpl
         while (tokens.hasMoreTokens()) {
             // Get the next name from the list, and find the child
             String childName = tokens.nextToken();
+            boolean makeSelectable = !tokens.hasMoreTokens();
             MailFolder child = store.getMailbox(folder, childName);
             // Create if necessary
             if (child == null) {
                 // TODO check permissions.
-                boolean makeSelectable = !tokens.hasMoreTokens();
-                child = store.createMailbox(folder, childName, makeSelectable);
+                try {
+                    child = store.createMailbox(folder, childName, makeSelectable);
+                } catch (FolderException e) {
+                    if (!makeSelectable) {
+                        // Another thread may have concurrently created this intermediate parent
+                        child = store.getMailbox(folder, childName);
+                    }
+                    if (child == null) {
+                        throw e;
+                    }
+                }
             }
             folder = child;
         }
@@ -231,6 +249,7 @@ public class ImapHostManagerImpl
         } else {
             if (toDelete.isSelectable()) {
                 toDelete.deleteAllMessages();
+                toDelete.signalDeletion();
                 store.setSelectable(toDelete, false);
             } else {
                 throw new FolderException("Can't delete a non-selectable store " +
@@ -275,7 +294,10 @@ public class ImapHostManagerImpl
             return;
         }
 
-        store.renameMailbox(existingFolder, newMailboxName);
+        String personalNamespacePrefix = USER_NAMESPACE + HIERARCHY_DELIMITER +
+            user.getQualifiedMailboxName() + HIERARCHY_DELIMITER;
+        String relativeNewName = qualifiedNewName.substring(personalNamespacePrefix.length());
+        store.renameMailbox(existingFolder, relativeNewName);
     }
 
     /**
