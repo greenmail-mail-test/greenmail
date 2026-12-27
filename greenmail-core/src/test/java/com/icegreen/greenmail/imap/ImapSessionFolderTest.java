@@ -215,6 +215,8 @@ public class ImapSessionFolderTest {
         ImapSessionFolder selected = session.getSelected();
 
         selected.added(1);
+        selected.flagsUpdated(1, new Flags(Flags.Flag.SEEN), 1L);
+        selected.expunged(1);
         // Simulate concurrent deselect() clearing the underlying folder reference
         selected.deselect();
 
@@ -222,5 +224,12 @@ public class ImapSessionFolderTest {
         session.unsolicitedResponses(new ImapResponse(out));
         assertThat(out.toString(StandardCharsets.US_ASCII)).isEmpty();
         assertThat(selected.getVisibleMessageCount()).isZero();
+
+        // Also verify expungedResponses() suppresses stale FETCH/EXPUNGE after concurrent deselect()
+        selected.flagsUpdated(1, new Flags(Flags.Flag.FLAGGED), 2L);
+        selected.expunged(1);
+        ByteArrayOutputStream expungeOut = new ByteArrayOutputStream();
+        session.expungedResponses(new ImapResponse(expungeOut));
+        assertThat(expungeOut.toString(StandardCharsets.US_ASCII)).isEmpty();
     }
 }

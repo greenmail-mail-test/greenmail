@@ -56,9 +56,12 @@ public final class ImapSessionImpl implements ImapSession {
         if (selected != null) {
             ImapSessionFolder.PendingUpdates updates = selected.drainPendingUpdates(omitExpunged);
             MailFolder underlyingFolder = selected.getUnderlyingFolder();
+            if (underlyingFolder == null) {
+                return;
+            }
 
             // New message response
-            if (updates.isSizeChanged() && underlyingFolder != null) {
+            if (updates.isSizeChanged()) {
                 int existsCount = updates.getExistsCount();
                 if (existsCount < 0) {
                     existsCount = underlyingFolder.getMessageCount()
@@ -87,6 +90,9 @@ public final class ImapSessionImpl implements ImapSession {
         ImapSessionFolder selected = getSelected();
         if (selected != null) {
             ImapSessionFolder.PendingUpdates updates = selected.drainFlagAndExpungedUpdates();
+            if (selected.getUnderlyingFolder() == null) {
+                return;
+            }
             // The flag updates refer to the message numbers before the expunge, so they go first
             flagUpdateResponses(updates.getFlagUpdates(), response);
             for (int msn : updates.getExpunged()) {
