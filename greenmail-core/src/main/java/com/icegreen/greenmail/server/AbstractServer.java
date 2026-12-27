@@ -193,6 +193,8 @@ public abstract class AbstractServer extends Thread implements Service {
 
     protected void handleClientSocket(Socket clientSocket) throws SocketException {
         clientSocket.setSoTimeout(clientSocketTimeout);
+        // Responses are flushed line by line: with Nagle's algorithm every further line waits for a delayed ACK
+        clientSocket.setTcpNoDelay(true);
         final ProtocolHandler handler = createProtocolHandler(clientSocket);
         addHandler(handler);
         String threadName = getName() + "<-" + clientSocket.getInetAddress() + ":" + clientSocket.getPort();
