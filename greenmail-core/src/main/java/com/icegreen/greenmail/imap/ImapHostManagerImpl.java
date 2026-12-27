@@ -159,14 +159,7 @@ public class ImapHostManagerImpl
         }
         MailFolder existing = store.getMailbox(qualifiedName);
         if (existing != null) {
-            synchronized (existing) {
-                if (existing.isSelectable()) {
-                    throw new FolderException("Mailbox " + mailboxName + " already exists.");
-                }
-                // RFC 3501 §§6.3.3–6.3.4: Upgrade an existing \Noselect intermediate hierarchy
-                // level (depth >= 3) to selectable while preserving its UID state.
-                return store.setSelectable(existing, true);
-            }
+            return upgradeNoSelectOrFail(existing, mailboxName);
         }
 
         StringTokenizer tokens = new StringTokenizer(qualifiedName,
@@ -193,19 +186,34 @@ public class ImapHostManagerImpl
                 try {
                     child = store.createMailbox(folder, childName, makeSelectable);
                 } catch (FolderException e) {
-                    if (!makeSelectable) {
-                        // Another thread may have concurrently created this intermediate parent
-                        child = store.getMailbox(folder, childName);
-                    }
+                    // Another thread may have concurrently created this segment
+                    child = store.getMailbox(folder, childName);
                     if (child == null) {
                         throw e;
                     }
+                    if (makeSelectable) {
+                        return upgradeNoSelectOrFail(child, mailboxName);
+                    }
                 }
+            } else if (makeSelectable) {
+                return upgradeNoSelectOrFail(child, mailboxName);
             }
             folder = child;
         }
 
         return folder;
+    }
+
+    private MailFolder upgradeNoSelectOrFail(MailFolder existing, String mailboxName)
+        throws FolderException {
+        synchronized (existing) {
+            if (existing.isSelectable()) {
+                throw new FolderException("Mailbox " + mailboxName + " already exists.");
+            }
+            // RFC 3501 §§6.3.3–6.3.4: Upgrade an existing \Noselect intermediate hierarchy
+            // level (depth >= 3) to selectable while preserving its UID state.
+            return store.setSelectable(existing, true);
+        }
     }
 
     /**

@@ -338,55 +338,108 @@ public class ImapHostManagerImplTest {
 
     @Test
     public void concurrentCreateOfCaseVariantsAndSharedIntermediateParent() throws Exception {
+        int rounds = 25;
+
         // 1. Concurrent creation of case-variant sibling names creates only one folder
-        String[] variants = {"CaseBox", "casebox", "CASEBOX", "Casebox", "cAsEbOx", "CASEbox"};
-        List<MailFolder> created = Collections.synchronizedList(new ArrayList<>());
-        List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
-        CyclicBarrier barrier = new CyclicBarrier(variants.length);
-        Thread[] threads = new Thread[variants.length];
-        for (int i = 0; i < variants.length; i++) {
-            final String name = variants[i];
-            threads[i] = new Thread(() -> {
-                try {
-                    barrier.await();
-                    created.add(host.createMailbox(alice, name));
-                } catch (Exception e) {
-                    failures.add(e);
-                }
-            });
-            threads[i].start();
+        String[] variantPrefixes = {"CaseBox", "casebox", "CASEBOX", "Casebox", "cAsEbOx", "CASEbox"};
+        for (int round = 0; round < rounds; round++) {
+            List<MailFolder> created = Collections.synchronizedList(new ArrayList<>());
+            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
+            CyclicBarrier barrier = new CyclicBarrier(variantPrefixes.length);
+            Thread[] threads = new Thread[variantPrefixes.length];
+            for (int i = 0; i < variantPrefixes.length; i++) {
+                final String name = variantPrefixes[i] + round;
+                threads[i] = new Thread(() -> {
+                    try {
+                        barrier.await();
+                        created.add(host.createMailbox(alice, name));
+                    } catch (Exception e) {
+                        failures.add(e);
+                    }
+                });
+                threads[i].start();
+            }
+            for (Thread t : threads) {
+                t.join();
+            }
+            assertThat(created).hasSize(1);
+            assertThat(created.get(0).isSelectable()).isTrue();
+            assertThat(failures).hasSize(variantPrefixes.length - 1)
+                .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
         }
-        for (Thread t : threads) {
-            t.join();
-        }
-        assertThat(created).hasSize(1);
-        assertThat(failures).hasSize(variants.length - 1)
-            .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
 
         // 2. Concurrent creation of siblings under a not-yet-existing shared parent all succeed
         int siblingCount = 8;
-        List<MailFolder> siblings = Collections.synchronizedList(new ArrayList<>());
-        List<Exception> siblingFailures = Collections.synchronizedList(new ArrayList<>());
-        CyclicBarrier siblingBarrier = new CyclicBarrier(siblingCount);
-        Thread[] siblingThreads = new Thread[siblingCount];
-        for (int i = 0; i < siblingCount; i++) {
-            final String name = "SharedParent.Child" + i;
-            siblingThreads[i] = new Thread(() -> {
+        for (int round = 0; round < rounds; round++) {
+            final String parentName = "SharedParent" + round;
+            List<MailFolder> siblings = Collections.synchronizedList(new ArrayList<>());
+            List<Exception> siblingFailures = Collections.synchronizedList(new ArrayList<>());
+            CyclicBarrier siblingBarrier = new CyclicBarrier(siblingCount);
+            Thread[] siblingThreads = new Thread[siblingCount];
+            for (int i = 0; i < siblingCount; i++) {
+                final String name = parentName + ".Child" + i;
+                siblingThreads[i] = new Thread(() -> {
+                    try {
+                        siblingBarrier.await();
+                        siblings.add(host.createMailbox(alice, name));
+                    } catch (Exception e) {
+                        siblingFailures.add(e);
+                    }
+                });
+                siblingThreads[i].start();
+            }
+            for (Thread t : siblingThreads) {
+                t.join();
+            }
+            assertThat(siblingFailures).isEmpty();
+            assertThat(siblings).hasSize(siblingCount);
+            assertThat(host.getFolder(alice, parentName).isSelectable()).isFalse();
+        }
+
+        // 3. Concurrent creation of a parent (with case variants) racing against child creation:
+        // exactly one parent CREATE succeeds (selectable) and child CREATE always succeeds
+        String[] upgradePrefixes = {"RaceParent", "raceparent", "RACEPARENT"};
+        for (int round = 0; round < rounds; round++) {
+            final String childName = "RaceParent" + round + ".Child";
+            List<MailFolder> parentCreated = Collections.synchronizedList(new ArrayList<>());
+            List<Exception> parentFailures = Collections.synchronizedList(new ArrayList<>());
+            List<MailFolder> childCreated = Collections.synchronizedList(new ArrayList<>());
+            List<Exception> childFailures = Collections.synchronizedList(new ArrayList<>());
+            CyclicBarrier raceBarrier = new CyclicBarrier(upgradePrefixes.length + 1);
+            Thread[] raceThreads = new Thread[upgradePrefixes.length + 1];
+            for (int i = 0; i < upgradePrefixes.length; i++) {
+                final String name = upgradePrefixes[i] + round;
+                raceThreads[i] = new Thread(() -> {
+                    try {
+                        raceBarrier.await();
+                        parentCreated.add(host.createMailbox(alice, name));
+                    } catch (Exception e) {
+                        parentFailures.add(e);
+                    }
+                });
+                raceThreads[i].start();
+            }
+            raceThreads[upgradePrefixes.length] = new Thread(() -> {
                 try {
-                    siblingBarrier.await();
-                    siblings.add(host.createMailbox(alice, name));
+                    raceBarrier.await();
+                    childCreated.add(host.createMailbox(alice, childName));
                 } catch (Exception e) {
-                    siblingFailures.add(e);
+                    childFailures.add(e);
                 }
             });
-            siblingThreads[i].start();
+            raceThreads[upgradePrefixes.length].start();
+            for (Thread t : raceThreads) {
+                t.join();
+            }
+            assertThat(parentCreated).hasSize(1);
+            assertThat(parentCreated.get(0).isSelectable()).isTrue();
+            assertThat(parentFailures).hasSize(upgradePrefixes.length - 1)
+                .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
+            assertThat(childFailures).isEmpty();
+            assertThat(childCreated).hasSize(1);
+            assertThat(host.getFolder(alice, "RaceParent" + round).isSelectable()).isTrue();
+            assertThat(host.getFolder(alice, childName)).isNotNull();
         }
-        for (Thread t : siblingThreads) {
-            t.join();
-        }
-        assertThat(siblingFailures).isEmpty();
-        assertThat(siblings).hasSize(siblingCount);
-        assertThat(host.getFolder(alice, "SharedParent").isSelectable()).isFalse();
     }
 
     @Test
