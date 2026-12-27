@@ -15,7 +15,6 @@ import com.icegreen.greenmail.store.MailFolder;
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxDecoder; // NOSONAR
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxEncoder; // NOSONAR
 
-import java.util.ArrayList;
 import java.util.Collection;
 
 /**
@@ -49,58 +48,52 @@ class ListCommand extends AuthenticatedStateCommand {
         String mailboxPattern = listParser.listMailbox(request);
         listParser.endLine(request);
 
-        // Should the #user.userName section be removed from names returned?
-        boolean removeUserPrefix;
-
-        Collection<MailFolder> mailboxes;
         if (mailboxPattern.isEmpty()) {
-            // An empty mailboxPattern signifies a request for the hierarchy delimiter
-            // and root name of the referenceName argument
-
-            String referenceRoot;
+            // RFC 3501 §6.3.8: An empty mailbox name argument is a special request to
+            // return the hierarchy delimiter and the root name of the reference argument.
+            String rootName = "";
             if (referenceName.startsWith(NAMESPACE_PREFIX)) {
-                // A qualified reference name - get the first element,
-                // and don't remove the user prefix
-                removeUserPrefix = false;
                 int firstDelimiter = referenceName.indexOf(HIERARCHY_DELIMITER_CHAR);
-                if (firstDelimiter == -1) {
-                    referenceRoot = referenceName;
-                } else {
-                    referenceRoot = referenceName.substring(0, firstDelimiter);
+                String referenceRoot = firstDelimiter == -1
+                        ? referenceName
+                        : referenceName.substring(0, firstDelimiter);
+                if (USER_NAMESPACE.equalsIgnoreCase(referenceRoot)) {
+                    rootName = USER_NAMESPACE;
                 }
+            }
+
+            StringBuilder message = new StringBuilder("(\\Noselect) \"");
+            message.append(session.getHost().getHierarchyDelimiter());
+            message.append("\" ");
+            if (rootName.isEmpty()) {
+                message.append("\"\"");
             } else {
-                // A relative reference name - need to remove user prefix from results.
-                referenceRoot = "";
-                removeUserPrefix = true;
+                message.append('\"')
+                        .append(CommandParser.escapeQuotedSpecials(BASE64MailboxEncoder.encode(rootName)))
+                        .append('\"');
             }
+            response.commandResponse(this, message.toString());
 
-            // Get the mailbox for the reference name.
-            MailFolder referenceFolder = getMailbox(referenceRoot, session, false);
-
-            // If it doesn't exist, act as though "" was passed for reference name.
-            if (referenceFolder == null) {
-                referenceFolder = getMailbox("", session, true);
-                removeUserPrefix = true;
-            }
-
-            mailboxes = new ArrayList<>(1);
-            mailboxes.add(referenceFolder);
-        } else {
-            String searchPattern;
-
-            // If the mailboxPattern is fully qualified, ignore the
-            // reference name.
-            if (mailboxPattern.charAt(0) == NAMESPACE_PREFIX_CHAR) {
-                searchPattern = mailboxPattern;
-            } else {
-                searchPattern = combineSearchTerms(referenceName, mailboxPattern);
-            }
-
-            // If the search pattern is relative, need to remove user prefix from results.
-            removeUserPrefix = searchPattern.charAt(0) != NAMESPACE_PREFIX_CHAR;
-
-            mailboxes = doList(session, searchPattern);
+            session.unsolicitedResponses(response);
+            response.commandComplete(this);
+            return;
         }
+
+        // Should the #mail.userName section be removed from names returned?
+        String searchPattern;
+
+        // If the mailboxPattern is fully qualified, ignore the
+        // reference name.
+        if (mailboxPattern.charAt(0) == NAMESPACE_PREFIX_CHAR) {
+            searchPattern = mailboxPattern;
+        } else {
+            searchPattern = combineSearchTerms(referenceName, mailboxPattern);
+        }
+
+        // If the search pattern is relative, need to remove user prefix from results.
+        boolean removeUserPrefix = searchPattern.charAt(0) != NAMESPACE_PREFIX_CHAR;
+
+        Collection<MailFolder> mailboxes = doList(session, searchPattern);
 
         String personalNamespace = USER_NAMESPACE + HIERARCHY_DELIMITER_CHAR +
                 session.getUser().getQualifiedMailboxName();

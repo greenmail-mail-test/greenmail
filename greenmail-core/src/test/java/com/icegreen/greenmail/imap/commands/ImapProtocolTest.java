@@ -2414,6 +2414,158 @@ public class ImapProtocolTest {
         }
     }
 
+    @Test
+    public void testNamespaceRootAndAccountRootRejectedAcrossCommands() throws Exception {
+        final GreenMailUser other = greenMail.setUser("other@localhost", "pwd2");
+        final String fooNs = ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER
+            + user.getQualifiedMailboxName();
+        final String otherNs = ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER
+            + other.getQualifiedMailboxName();
+
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+            doOkCommand(folder, "CREATE \"MyBox\"");
+
+            // Namespace root (#mail) and account root ("" / #mail.<user>) must not be usable as mailboxes
+            for (String rootTarget : new String[]{"\"\"", "\"#mail\"", "\"" + fooNs + "\""}) {
+                for (String cmd : new String[]{
+                    "STATUS " + rootTarget + " (MESSAGES)",
+                    "COPY 1 " + rootTarget,
+                    "MOVE 1 " + rootTarget,
+                    "CREATE " + rootTarget,
+                    "DELETE " + rootTarget,
+                    "RENAME " + rootTarget + " \"Pwned\"",
+                    "RENAME \"MyBox\" " + rootTarget,
+                    "SUBSCRIBE " + rootTarget,
+                    "UNSUBSCRIBE " + rootTarget
+                }) {
+                    Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                    assertThat(ret[ret.length - 1].isNO()).as(cmd).isTrue();
+                }
+
+                // GETQUOTAROOT rejects #mail and #mail.<user> ("" is permitted for Jakarta Mail default quota root)
+                if (!"\"\"".equals(rootTarget)) {
+                    Response[] qrRet = (Response[]) folder.doCommand(
+                        protocol -> protocol.command("GETQUOTAROOT " + rootTarget, null));
+                    assertThat(qrRet[qrRet.length - 1].isNO()).as("GETQUOTAROOT " + rootTarget).isTrue();
+                }
+
+                // APPEND to root targets must be rejected with NO [TRYCREATE]
+                Argument appendArgs = new Argument();
+                appendArgs.writeString(rootTarget.substring(1, rootTarget.length() - 1));
+                appendArgs.writeBytes("Subject: x\r\n\r\nhi".getBytes(StandardCharsets.US_ASCII));
+                Response[] appendRet = (Response[]) folder.doCommand(
+                    protocol -> protocol.command("APPEND", appendArgs));
+                assertThat(appendRet[appendRet.length - 1].isNO()).as("APPEND " + rootTarget).isTrue();
+            }
+
+            // RENAME must not allow escaping into another user's or foreign namespace
+            for (String cmd : new String[]{
+                "RENAME \"MyBox\" \"" + otherNs + ".Stolen\"",
+                "RENAME \"MyBox\" \"#other\""
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isNO()).as(cmd).isTrue();
+            }
+
+            // LIST / LSUB on bare #mail or #mail.<user> must not leak namespace roots
+            for (String cmd : new String[]{
+                "LIST \"\" \"#mail\"",
+                "LIST \"\" \"" + fooNs + "\"",
+                "LSUB \"\" \"#mail\"",
+                "LSUB \"\" \"" + fooNs + "\""
+            }) {
+                Response[] ret = doOkCommand(folder, cmd);
+                assertThat(ret).as(cmd).hasSize(1);
+            }
+
+            // Global #mail root must still have zero messages and foo's INBOX must remain selectable
+            assertThat(greenMail.getManagers().getImapHostManager().getStore()
+                .getMailbox(ImapConstants.USER_NAMESPACE).getMessageCount()).isZero();
+            assertThat(greenMail.getManagers().getImapHostManager().getInbox(user).getMessageCount()).isEqualTo(10);
+            assertThat(greenMail.getManagers().getImapHostManager().getFolder(user, "MyBox")).isNotNull();
+            assertThat(greenMail.getManagers().getImapHostManager().listMailboxes(other, "*")).hasSize(1);
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testListAndLsubHierarchyDelimiterInquiries() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            for (String[] tc : new String[][]{
+                {"LIST \"\" \"\"", "* LIST (\\Noselect) \".\" \"\""},
+                {"LIST \"INBOX\" \"\"", "* LIST (\\Noselect) \".\" \"\""},
+                {"LIST \"#mail.foo.bar\" \"\"", "* LIST (\\Noselect) \".\" \"#mail\""},
+                {"LIST \"#MAIL\" \"\"", "* LIST (\\Noselect) \".\" \"#mail\""},
+                {"LIST \"#other.foo\" \"\"", "* LIST (\\Noselect) \".\" \"\""},
+                {"LSUB \"\" \"\"", "* LSUB (\\Noselect) \".\" \"\""},
+                {"LSUB \"#mail.foo\" \"\"", "* LSUB (\\Noselect) \".\" \"#mail\""}
+            }) {
+                Response[] ret = doOkCommand(folder, tc[0]);
+                assertThat(ret).as(tc[0]).hasSize(2);
+                assertThat(ret[0].toString().trim()).as(tc[0]).isEqualTo(tc[1]);
+            }
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void testHierarchyDelimiterEdgeCasesOnWire() throws Exception {
+        store.connect("foo@localhost", "pwd");
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_WRITE);
+
+            // RFC 3501 §6.3.3: CREATE ignores a single trailing delimiter
+            doOkCommand(folder, "CREATE \"Trail.\"");
+            doOkCommand(folder, "SUBSCRIBE \"Trail\"");
+            Response[] statusOk = doOkCommand(folder, "STATUS \"Trail\" (MESSAGES)");
+            assertThat(statusOk[0].toString()).contains("MESSAGES 0");
+
+            // Invalid delimiter positions must be rejected by CREATE and non-CREATE commands
+            for (String cmd : new String[]{
+                "CREATE \".Lead\"",
+                "CREATE \"A..B\"",
+                "CREATE \"Double..\"",
+                "CREATE \".\"",
+                "STATUS \"Trail.\" (MESSAGES)",
+                "STATUS \".Trail\" (MESSAGES)",
+                "DELETE \"Trail.\"",
+                "SUBSCRIBE \"Trail.\"",
+                "UNSUBSCRIBE \"Trail.\"",
+                "RENAME \"Trail.\" \"Other\"",
+                "RENAME \"Trail\" \"Other.\""
+            }) {
+                Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+                assertThat(ret[ret.length - 1].isNO()).as(cmd).isTrue();
+            }
+
+            // Empty-segment patterns must match nothing in LIST and LSUB
+            for (String cmd : new String[]{
+                "LIST \"\" \".\"",
+                "LIST \"\" \".*\"",
+                "LIST \"\" \"Trail.\"",
+                "LIST \"\" \"INBOX.\"",
+                "LSUB \"\" \".\"",
+                "LSUB \"\" \".*\"",
+                "LSUB \"\" \"Trail.\""
+            }) {
+                Response[] ret = doOkCommand(folder, cmd);
+                assertThat(ret).as(cmd).hasSize(1);
+            }
+        } finally {
+            store.close();
+        }
+    }
+
     private String msnListToUidString(Map<Integer, Long> uids, int... msnList) {
         StringBuilder buf = new StringBuilder();
         for (int msn : msnList) {

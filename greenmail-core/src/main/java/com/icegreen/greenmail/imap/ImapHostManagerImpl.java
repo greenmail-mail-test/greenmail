@@ -116,7 +116,12 @@ public class ImapHostManagerImpl
 
             // Delete account mailbox
             MailFolder root = store.getMailbox(USER_NAMESPACE);
-            store.deleteMailbox(store.getMailbox(root, user.getQualifiedMailboxName()));
+            if (root != null) {
+                MailFolder userRoot = store.getMailbox(root, user.getQualifiedMailboxName());
+                if (userRoot != null) {
+                    store.deleteMailbox(userRoot);
+                }
+            }
 
             // Delete quota
             getStore().deleteQuota(user.getQualifiedMailboxName());
@@ -147,7 +152,7 @@ public class ImapHostManagerImpl
     @Override
     public MailFolder createMailbox(GreenMailUser user, String mailboxName)
         throws FolderException {
-        String qualifiedName = getQualifiedMailboxName(user, mailboxName);
+        String qualifiedName = getQualifiedMailboxName(user, mailboxName, true);
         if (null == qualifiedName) {
             throw new FolderException("Cannot create mailbox " + mailboxName +
                 " outside of the namespace of user " + user.getEmail());
@@ -211,11 +216,11 @@ public class ImapHostManagerImpl
      */
     private static boolean isAccountInbox(MailFolder folder) {
         StringTokenizer tokens = new StringTokenizer(folder.getFullName(), HIERARCHY_DELIMITER);
-        if (tokens.countTokens() != 3 || !USER_NAMESPACE.equals(tokens.nextToken())) {
+        if (tokens.countTokens() != 3 || !USER_NAMESPACE.equalsIgnoreCase(tokens.nextToken())) {
             return false;
         }
         tokens.nextToken(); // The user namespace
-        return INBOX_NAME.equals(tokens.nextToken());
+        return INBOX_NAME.equalsIgnoreCase(tokens.nextToken());
     }
 
     private void deleteFolder(GreenMailUser user, MailFolder toDelete) throws FolderException {
@@ -245,7 +250,12 @@ public class ImapHostManagerImpl
 
         MailFolder existingFolder = getFolder(user, oldMailboxName, true);
 
-        if (getFolder(user, newMailboxName) != null) {
+        String qualifiedNewName = getQualifiedMailboxName(user, newMailboxName);
+        if (qualifiedNewName == null) {
+            throw new FolderException("Cannot rename mailbox " + oldMailboxName + " to " +
+                newMailboxName + " for user " + user.getEmail());
+        }
+        if (store.getMailbox(qualifiedNewName) != null) {
             throw new FolderException("Cannot rename mailbox " + oldMailboxName + " to " +
                 newMailboxName + ", the name already existed mailbox for user " + user.getEmail());
         }
@@ -255,8 +265,7 @@ public class ImapHostManagerImpl
         // Handle case where existing is INBOX
         //          - just create new folder, move all messages,
         //            and leave INBOX (with children) intact.
-        String userInboxName = getQualifiedMailboxName(user, INBOX_NAME);
-        if (userInboxName.equals(existingFolder.getFullName())) {
+        if (isAccountInbox(existingFolder)) {
             MailFolder newBox = createMailbox(user, newMailboxName);
             long[] uids = existingFolder.getMessageUids();
             for (long uid : uids) {
@@ -276,11 +285,10 @@ public class ImapHostManagerImpl
     public Collection<MailFolder> listSubscribedMailboxes(GreenMailUser user,
                                                           String mailboxPattern)
         throws FolderException {
-        String qualifiedPattern = getQualifiedMailboxName(user, mailboxPattern);
+        String qualifiedPattern = getQualifiedMailboxPattern(user, mailboxPattern);
         if (null == qualifiedPattern) {
             return Collections.emptyList(); // Not accessible for user
         }
-        String normalizedPattern = normalizeQualifiedName(qualifiedPattern);
         String personalNamespace = USER_NAMESPACE + HIERARCHY_DELIMITER + user.getQualifiedMailboxName();
         List<String> subscribedNames = subscriptions.getSubscriptions(user);
         if (subscribedNames.isEmpty()) {
@@ -292,7 +300,7 @@ public class ImapHostManagerImpl
         // subscribed selectable parent is not downgraded to \Noselect.
         Map<String, MailFolder> matches = new LinkedHashMap<>();
         for (String subFullName : subscribedNames) {
-            if (matchesMailboxPattern(subFullName, normalizedPattern)) {
+            if (matchesMailboxPattern(subFullName, qualifiedPattern)) {
                 MailFolder folder = store.getMailbox(subFullName);
                 if (folder == null) {
                     folder = new NonSelectableMailFolder(subFullName);
@@ -304,14 +312,17 @@ public class ImapHostManagerImpl
         // RFC 3501 §6.3.9: When using LSUB with the '%' wildcard, matching ancestor
         // hierarchy levels of subscribed descendants must be returned with \Noselect
         // if not themselves subscribed.
-        if (normalizedPattern.endsWith("%")) {
+        if (qualifiedPattern.endsWith("%")) {
             int searchStart = personalNamespace.length() + 1;
             for (String subFullName : subscribedNames) {
+                if (subFullName.length() <= searchStart) {
+                    continue;
+                }
                 int dotIdx = subFullName.indexOf(HIERARCHY_DELIMITER_CHAR, searchStart);
                 while (dotIdx > 0) {
                     String ancestor = subFullName.substring(0, dotIdx);
                     String ancestorKey = ancestor.toLowerCase(Locale.ROOT);
-                    if (!matches.containsKey(ancestorKey) && matchesMailboxPattern(ancestor, normalizedPattern)) {
+                    if (!matches.containsKey(ancestorKey) && matchesMailboxPattern(ancestor, qualifiedPattern)) {
                         matches.put(ancestorKey, new NonSelectableMailFolder(ancestor));
                     }
                     dotIdx = subFullName.indexOf(HIERARCHY_DELIMITER_CHAR, dotIdx + 1);
@@ -333,7 +344,7 @@ public class ImapHostManagerImpl
     public Collection<MailFolder> listMailboxes(GreenMailUser user,
                                                 String mailboxPattern)
         throws FolderException {
-        String qualifiedPattern = getQualifiedMailboxName(user, mailboxPattern);
+        String qualifiedPattern = getQualifiedMailboxPattern(user, mailboxPattern);
         if (null == qualifiedPattern) {
             return Collections.emptyList(); // Not accessible for user
         }
@@ -360,23 +371,10 @@ public class ImapHostManagerImpl
         if (null == qualifiedName) {
             throw new FolderException("No such folder : " + mailboxName);
         }
-        String normalizedName = normalizeQualifiedName(qualifiedName);
-        boolean removed = subscriptions.unsubscribe(user, normalizedName);
+        boolean removed = subscriptions.unsubscribe(user, qualifiedName);
         if (!removed && store.getMailbox(qualifiedName) == null) {
             throw new FolderException("No such folder : " + mailboxName);
         }
-    }
-
-    private static String normalizeQualifiedName(String qualifiedName) {
-        StringTokenizer tokens = new StringTokenizer(qualifiedName, HIERARCHY_DELIMITER);
-        StringBuilder normalized = new StringBuilder();
-        while (tokens.hasMoreTokens()) {
-            if (normalized.length() > 0) {
-                normalized.append(HIERARCHY_DELIMITER_CHAR);
-            }
-            normalized.append(tokens.nextToken());
-        }
-        return normalized.toString();
     }
 
     /**
@@ -426,53 +424,124 @@ public class ImapHostManagerImpl
     }
 
     /**
-     * Convert a user specified store name into a server absolute name.
-     * If the mailboxName begins with the namespace token,
-     * return as-is, provided it is within the namespace of this user.
-     * If not, need to resolve the Mailbox name for this user.
-     * Example:
-     * <br> Convert "INBOX" for user "Fred.Flinstone" into
-     * absolute name: "#user.Fred.Flintstone.INBOX"
-     *
-     * @return String of absoluteName, null if not valid selection
+     * Converts a user-specified concrete mailbox name into a server-absolute name strictly
+     * within the user's personal namespace ({@code #mail.<user>.<mailbox>}), or returns
+     * {@code null} if empty, outside the user's namespace, addressing a namespace/account
+     * root, or containing empty hierarchy segments.
      */
     private String getQualifiedMailboxName(GreenMailUser user, String mailboxName) {
-        String userNamespace = user.getQualifiedMailboxName();
-
-        if(ImapConstants.INBOX_NAME.equalsIgnoreCase(mailboxName)) {
-            return USER_NAMESPACE + HIERARCHY_DELIMITER + userNamespace +
-                HIERARCHY_DELIMITER + INBOX_NAME;
-        }
-
-        if (mailboxName.startsWith(NAMESPACE_PREFIX)) {
-            return isWithinUserNamespace(userNamespace, mailboxName) ? mailboxName : null;
-        } else {
-            if (mailboxName.isEmpty()) {
-                return USER_NAMESPACE + HIERARCHY_DELIMITER + userNamespace;
-            } else {
-                return USER_NAMESPACE + HIERARCHY_DELIMITER + userNamespace +
-                    HIERARCHY_DELIMITER + mailboxName;
-            }
-        }
+        return getQualifiedMailboxName(user, mailboxName, false);
     }
 
     /**
-     * Checks if an absolute mailbox name addresses the namespace root or the namespace of the user,
-     * ie <i>#mail</i> or <i>#mail.&lt;user&gt;...</i>.
-     * <p>
-     * Compares the path components the way the store resolves them, which ignores empty
-     * components and the case of a component.
+     * Converts a user-specified concrete mailbox name into a server-absolute name strictly
+     * within the user's personal namespace ({@code #mail.<user>.<mailbox>}).
      *
-     * @param userNamespace       the namespace of the user, see {@link GreenMailUser#getQualifiedMailboxName()}.
-     * @param absoluteMailboxName the absolute mailbox name or list pattern.
-     * @return true, if the name addresses the namespace root or the namespace of the user.
+     * @param user                   the user making the request.
+     * @param mailboxName            the user-supplied mailbox name.
+     * @param allowTrailingDelimiter if {@code true}, strips a single trailing hierarchy
+     *                               delimiter per RFC 3501 §6.3.3 ({@code CREATE}).
+     * @return canonical absolute mailbox name, or {@code null} if invalid or inaccessible.
      */
-    private static boolean isWithinUserNamespace(String userNamespace, String absoluteMailboxName) {
-        StringTokenizer tokens = new StringTokenizer(absoluteMailboxName, HIERARCHY_DELIMITER);
-        if (!tokens.hasMoreTokens() || !USER_NAMESPACE.equalsIgnoreCase(tokens.nextToken())) {
-            return false;
+    private String getQualifiedMailboxName(GreenMailUser user, String mailboxName,
+                                           boolean allowTrailingDelimiter) {
+        if (user == null || mailboxName == null || mailboxName.isEmpty()) {
+            return null;
         }
-        return !tokens.hasMoreTokens() || userNamespace.equalsIgnoreCase(tokens.nextToken());
+        String userNamespace = user.getQualifiedMailboxName();
+        if (userNamespace == null || userNamespace.isEmpty()) {
+            return null;
+        }
+
+        String candidate = mailboxName;
+        if (allowTrailingDelimiter && candidate.charAt(candidate.length() - 1) == HIERARCHY_DELIMITER_CHAR) {
+            candidate = candidate.substring(0, candidate.length() - 1);
+            if (candidate.isEmpty()) {
+                return null;
+            }
+        }
+
+        String relativePath = extractRelativePathInUserNamespace(userNamespace, candidate);
+        if (relativePath == null || hasEmptyPathSegment(relativePath)) {
+            return null;
+        }
+
+        return USER_NAMESPACE + HIERARCHY_DELIMITER + userNamespace +
+            HIERARCHY_DELIMITER + normalizeInboxPrefix(relativePath);
+    }
+
+    /**
+     * Converts a user-specified {@code LIST}/{@code LSUB} mailbox pattern into a server-absolute
+     * pattern strictly within the user's personal namespace ({@code #mail.<user>.<pattern>}).
+     *
+     * @return qualified pattern under {@code #mail.<user>.}, or {@code null} if empty, outside
+     *         the user's namespace, addressing a namespace/account root, or containing empty
+     *         hierarchy segments.
+     */
+    private String getQualifiedMailboxPattern(GreenMailUser user, String mailboxPattern) {
+        if (user == null || mailboxPattern == null || mailboxPattern.isEmpty()) {
+            return null;
+        }
+        String userNamespace = user.getQualifiedMailboxName();
+        if (userNamespace == null || userNamespace.isEmpty()) {
+            return null;
+        }
+
+        String relativePattern = extractRelativePathInUserNamespace(userNamespace, mailboxPattern);
+        if (relativePattern == null || hasEmptyPathSegment(relativePattern)) {
+            return null;
+        }
+
+        return USER_NAMESPACE + HIERARCHY_DELIMITER + userNamespace +
+            HIERARCHY_DELIMITER + normalizeInboxPrefix(relativePattern);
+    }
+
+    /**
+     * Extracts the relative mailbox path (or pattern) inside {@code #mail.<user>.}.
+     * For names starting with {@code #}, requires an exact {@code #mail.<user>.<rest>} prefix
+     * (case-insensitive on {@code #mail} and {@code <user>}) with a non-empty {@code <rest>}.
+     */
+    private static String extractRelativePathInUserNamespace(String userNamespace, String mailboxName) {
+        if (!mailboxName.startsWith(NAMESPACE_PREFIX)) {
+            return mailboxName;
+        }
+        int firstDot = mailboxName.indexOf(HIERARCHY_DELIMITER_CHAR);
+        if (firstDot < 0 || !USER_NAMESPACE.equalsIgnoreCase(mailboxName.substring(0, firstDot))) {
+            return null;
+        }
+        int secondDot = mailboxName.indexOf(HIERARCHY_DELIMITER_CHAR, firstDot + 1);
+        if (secondDot < 0 || !userNamespace.equalsIgnoreCase(mailboxName.substring(firstDot + 1, secondDot))) {
+            return null;
+        }
+        String relative = mailboxName.substring(secondDot + 1);
+        return relative.isEmpty() ? null : relative;
+    }
+
+    private static boolean hasEmptyPathSegment(String path) {
+        int len = path.length();
+        if (len == 0 || path.charAt(0) == HIERARCHY_DELIMITER_CHAR ||
+            path.charAt(len - 1) == HIERARCHY_DELIMITER_CHAR) {
+            return true;
+        }
+        for (int i = 1; i < len; i++) {
+            if (path.charAt(i) == HIERARCHY_DELIMITER_CHAR &&
+                path.charAt(i - 1) == HIERARCHY_DELIMITER_CHAR) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String normalizeInboxPrefix(String relativePath) {
+        int firstDot = relativePath.indexOf(HIERARCHY_DELIMITER_CHAR);
+        if (firstDot < 0) {
+            return INBOX_NAME.equalsIgnoreCase(relativePath) ? INBOX_NAME : relativePath;
+        }
+        String firstSegment = relativePath.substring(0, firstDot);
+        if (INBOX_NAME.equalsIgnoreCase(firstSegment)) {
+            return INBOX_NAME + relativePath.substring(firstDot);
+        }
+        return relativePath;
     }
 
     /**
