@@ -40,6 +40,19 @@ public class CommandParser {
      * Chunk size used when reading a literal payload
      */
     private static final int LITERAL_CHUNK_SIZE = 8192;
+    /**
+     * Maximum permitted octet count for general/message literals such as APPEND payloads (64 MiB).
+     */
+    static final int MAX_LITERAL_SIZE = 64 * 1024 * 1024;
+    /**
+     * Maximum permitted length for non-payload tokens and string literals such as mailbox names,
+     * credentials, and search arguments (64 KiB).
+     */
+    static final int MAX_TOKEN_LENGTH = 64 * 1024;
+    /**
+     * Maximum number of decimal digits in an RFC 3501 §9 unsigned 32-bit {@code number} (4294967295).
+     */
+    private static final int MAX_LITERAL_COUNT_DIGITS = 10;
 
     /**
      * Reads an argument of type "atom" from the request.
@@ -89,7 +102,7 @@ public class CommandParser {
             case '"':
                 return consumeQuoted(request);
             case '{':
-                return new String(consumeLiteralAsBytes(request), charset);
+                return new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), charset);
             default:
                 return consumeWord(request);
         }
@@ -250,17 +263,25 @@ public class CommandParser {
      */
     protected String consumeLiteral(ImapRequestLineReader request)
             throws ProtocolException {
-        return new String(consumeLiteralAsBytes(request), EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+        return new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
     }
 
     protected byte[] consumeLiteralAsBytes(ImapRequestLineReader request)
+            throws ProtocolException {
+        return consumeLiteralAsBytes(request, MAX_LITERAL_SIZE);
+    }
+
+    protected byte[] consumeLiteralAsBytes(ImapRequestLineReader request, int maxLiteralSize)
             throws ProtocolException {
         // The 1st character must be '{'
         consumeChar(request, '{');
 
         StringBuilder digits = new StringBuilder();
         char next = request.nextChar();
-        while (next != '}' && next != '+') {
+        while (next >= '0' && next <= '9') {
+            if (digits.length() >= MAX_LITERAL_COUNT_DIGITS) {
+                throw new ProtocolException("Literal octet count is out of range");
+            }
             digits.append(next);
             request.consume();
             next = request.nextChar();
@@ -272,14 +293,24 @@ public class CommandParser {
         // '+' indicates a non-synchronized literal (no command continuation request)
         if (next == '+') {
             synchronizedLiteral = false;
-            consumeChar(request, '+');
+            request.consume();
+            next = request.nextChar();
         }
+
+        if (next != '}') {
+            if (digits.length() == 0 && !isCrOrLf(next)) {
+                throw new ProtocolException("Can not parse literal octet count starting with '" + next + '\'');
+            }
+            throw new ProtocolException("Expected '}' at end of literal header, found: '" + next + '\'');
+        }
+
+        // Validate octet count BEFORE consuming '}' and CRLF so malformed headers
+        // never consume '\n' and desynchronize the following command.
+        int size = literalOctetCount(digits.toString(), synchronizedLiteral, maxLiteralSize);
 
         // Consume the '}' and the newline
         consumeChar(request, '}');
         consumeCRLF(request);
-
-        int size = literalOctetCount(digits.toString());
 
         if (synchronizedLiteral) {
             request.commandContinuationRequest();
@@ -289,26 +320,33 @@ public class CommandParser {
     }
 
     /**
-     * Parses the octet count of a literal, which RFC 3501 defines as <code>number = 1*DIGIT</code>.
-     * A missing, signed, non numeric or out of range count is a syntax error, so it is reported
-     * as such instead of letting the conversion raise an unchecked exception that drops the
-     * connection before the command can be answered.
+     * Parses and bounds-checks the octet count of a literal, which RFC 3501 defines as
+     * <code>number = 1*DIGIT</code>. A missing, non-numeric, out-of-range, or oversized count is
+     * reported as a {@link ProtocolException}. For an oversized non-synchronizing {@code LITERAL+}
+     * (RFC 2088 §4), the exception requests closing the connection because the client streams the
+     * payload immediately without waiting for a continuation response.
      */
-    private int literalOctetCount(String digits) throws ProtocolException {
+    private int literalOctetCount(String digits, boolean synchronizedLiteral, int maxLiteralSize)
+            throws ProtocolException {
         if (digits.isEmpty()) {
             throw new ProtocolException("Invalid literal, octet count is missing");
         }
-        for (int i = 0; i < digits.length(); i++) {
-            char chr = digits.charAt(i);
-            if (chr < '0' || chr > '9') {
-                throw new ProtocolException("Can not parse '" + digits + "' as literal octet count");
-            }
-        }
+        long parsed;
         try {
-            return Integer.parseInt(digits);
+            parsed = Long.parseLong(digits);
         } catch (NumberFormatException ex) {
             throw new ProtocolException("Literal octet count '" + digits + "' is out of range", ex);
         }
+        if (parsed > IdRange.MAX_NZ_NUMBER) {
+            throw new ProtocolException("Literal octet count '" + digits + "' is out of range",
+                    !synchronizedLiteral);
+        }
+        if (parsed > maxLiteralSize) {
+            throw new ProtocolException("Literal octet count " + parsed
+                    + " exceeds maximum allowed size of " + maxLiteralSize + " bytes",
+                    !synchronizedLiteral);
+        }
+        return (int) parsed;
     }
 
     /**

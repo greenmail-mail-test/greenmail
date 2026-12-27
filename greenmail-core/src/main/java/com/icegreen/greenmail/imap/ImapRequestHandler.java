@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLException;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -146,6 +147,9 @@ public final class ImapRequestHandler {
                 log.debug("Socket timeout on IMAP connection, closing");
                 closeWithBye(AUTOLOGOUT_MESSAGE, response, session);
             }
+            return;
+        }
+        if (cause instanceof EOFException) {
             return;
         }
         if (cause instanceof SSLException && !isClosing(session)) {

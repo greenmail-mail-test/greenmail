@@ -1,5 +1,7 @@
 package com.icegreen.greenmail.imap.commands;
 
+import java.io.IOException;
+
 import jakarta.mail.Quota;
 
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
@@ -21,7 +23,7 @@ public class SetQuotaCommand extends AuthenticatedStateCommand {
 
     @Override
     protected void doProcess(final ImapRequestLineReader request, final ImapResponse response,
-                             final ImapSession session) {
+                             final ImapSession session) throws ProtocolException {
         if(!session.getHost().getStore().isQuotaSupported()) {
             response.commandFailed(this,"Quota is not supported. Activate quota capability first");
             return;
@@ -41,6 +43,9 @@ public class SetQuotaCommand extends AuthenticatedStateCommand {
                     quota, session.getUser().getQualifiedMailboxName());
             response.commandComplete(this);
         } catch (ProtocolException e) {
+            if (e.isCloseConnection() || e.getCause() instanceof IOException) {
+                throw e;
+            }
             response.commandFailed(this,
                 "Can not parse command " + getName() +": " + e.getMessage());
         }

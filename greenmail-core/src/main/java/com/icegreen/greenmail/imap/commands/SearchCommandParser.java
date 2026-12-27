@@ -236,7 +236,7 @@ class SearchCommandParser extends CommandParser {
             case '"':
                 return consumeQuoted(request);
             case '{':
-                return new String(consumeLiteralAsBytes(request), charset);
+                return new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), charset);
             default:
                 // Unquoted astring in SEARCH stops before ')' so parenthesized criteria like
                 // (SUBJECT foo) or (HEADER Message-ID <id>) do not consume the closing ')'.

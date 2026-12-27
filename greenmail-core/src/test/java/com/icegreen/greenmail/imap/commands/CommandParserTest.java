@@ -5,6 +5,8 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.nio.charset.StandardCharsets;
 import java.util.Calendar;
 import java.util.Date;
@@ -49,6 +51,92 @@ public class CommandParserTest {
     public void consumeLiteralParsesRegularContent() throws ProtocolException {
         assertThat(consumeLiteral("{5+}\r\nhello")).isEqualTo("hello");
         assertThat(consumeLiteral("{0+}\r\n")).isEmpty();
+    }
+
+    @Test
+    public void consumeLiteralSendsContinuationRequestForSynchronizingLiterals() throws ProtocolException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImapRequestLineReader reader = new ImapRequestLineReader(
+            new ByteArrayInputStream("{5}\r\nhello".getBytes(StandardCharsets.ISO_8859_1)), out);
+        assertThat(new CommandParser().consumeLiteral(reader)).isEqualTo("hello");
+        assertThat(out.toString(StandardCharsets.US_ASCII)).isEqualTo("+ OK\r\n");
+
+        ByteArrayOutputStream emptyOut = new ByteArrayOutputStream();
+        ImapRequestLineReader emptyReader = new ImapRequestLineReader(
+            new ByteArrayInputStream("{0}\r\n".getBytes(StandardCharsets.ISO_8859_1)), emptyOut);
+        assertThat(new CommandParser().consumeLiteral(emptyReader)).isEmpty();
+        assertThat(emptyOut.toString(StandardCharsets.US_ASCII)).isEqualTo("+ OK\r\n");
+    }
+
+    @Test
+    public void consumeLiteralMalformedHeaderDoesNotConsumeFollowingLine() throws ProtocolException {
+        for (String malformed : new String[]{
+            "{5\r\n",
+            "{bad}\r\n",
+            "{+}\r\n",
+            "{}\r\n",
+            "{-1+}\r\n",
+            "{1a+}\r\n",
+            "{5+x}\r\n",
+            "{5}extra\r\n",
+            "{9999999999}\r\n",
+            "{99999999999}\r\n"
+        }) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ImapRequestLineReader reader = new ImapRequestLineReader(
+                new ByteArrayInputStream((malformed + "NEXT\r\n").getBytes(StandardCharsets.ISO_8859_1)), out);
+            assertThatThrownBy(() -> new CommandParser().consumeLiteral(reader))
+                .as("expected ProtocolException for %s", malformed.trim())
+                .isInstanceOf(ProtocolException.class);
+            assertThat(out.size()).as("no continuation request for malformed %s", malformed.trim()).isZero();
+            reader.consumeLine();
+            assertThat(reader.nextChar()).as("next line preserved after %s", malformed.trim()).isEqualTo('N');
+        }
+    }
+
+    @Test
+    public void consumeLiteralEnforcesSizeCapsForSynchronizingAndNonSynchronizingLiterals() {
+        int overTokenCap = CommandParser.MAX_TOKEN_LENGTH + 1;
+        ByteArrayOutputStream syncOut = new ByteArrayOutputStream();
+        ImapRequestLineReader syncReader = new ImapRequestLineReader(
+            new ByteArrayInputStream(("{" + overTokenCap + "}\r\n").getBytes(StandardCharsets.ISO_8859_1)), syncOut);
+        assertThatThrownBy(() -> new CommandParser().consumeLiteral(syncReader))
+            .isInstanceOf(ProtocolException.class)
+            .satisfies(ex -> assertThat(((ProtocolException) ex).isCloseConnection()).isFalse());
+        assertThat(syncOut.size()).isZero();
+
+        ImapRequestLineReader nonSyncReader = new ImapRequestLineReader(
+            new ByteArrayInputStream(("{" + overTokenCap + "+}\r\n").getBytes(StandardCharsets.ISO_8859_1)), null);
+        assertThatThrownBy(() -> new CommandParser().consumeLiteral(nonSyncReader))
+            .isInstanceOf(ProtocolException.class)
+            .satisfies(ex -> assertThat(((ProtocolException) ex).isCloseConnection()).isTrue());
+
+        int overLiteralCap = CommandParser.MAX_LITERAL_SIZE + 1;
+        ByteArrayOutputStream syncBytesOut = new ByteArrayOutputStream();
+        ImapRequestLineReader syncBytesReader = new ImapRequestLineReader(
+            new ByteArrayInputStream(("{" + overLiteralCap + "}\r\n").getBytes(StandardCharsets.ISO_8859_1)),
+            syncBytesOut);
+        assertThatThrownBy(() -> new CommandParser().consumeLiteralAsBytes(syncBytesReader))
+            .isInstanceOf(ProtocolException.class)
+            .satisfies(ex -> assertThat(((ProtocolException) ex).isCloseConnection()).isFalse());
+        assertThat(syncBytesOut.size()).isZero();
+
+        ImapRequestLineReader nonSyncBytesReader = new ImapRequestLineReader(
+            new ByteArrayInputStream(("{" + overLiteralCap + "+}\r\n").getBytes(StandardCharsets.ISO_8859_1)), null);
+        assertThatThrownBy(() -> new CommandParser().consumeLiteralAsBytes(nonSyncBytesReader))
+            .isInstanceOf(ProtocolException.class)
+            .satisfies(ex -> assertThat(((ProtocolException) ex).isCloseConnection()).isTrue());
+    }
+
+    @Test
+    public void consumeLiteralAsBytesTruncatedBelowCapDoesNotReserveUpfrontMemory() {
+        long usedBefore = usedMemory();
+        ImapRequestLineReader reader = new ImapRequestLineReader(
+            new ByteArrayInputStream("{5000000+}\r\n".getBytes(StandardCharsets.ISO_8859_1)), null);
+        assertThatThrownBy(() -> new CommandParser().consumeLiteralAsBytes(reader))
+            .isInstanceOf(ProtocolException.class)
+            .hasCauseInstanceOf(EOFException.class);
+        assertThat(usedMemory() - usedBefore).isLessThan(10L * 1024 * 1024);
     }
 
     @Test
