@@ -56,6 +56,10 @@ public final class ImapRequestHandler {
             return false;
         }
 
+        if (isHandlerQuitting(session)) {
+            return false;
+        }
+
         ImapResponse response = new ImapResponse(output);
 
         if (!doProcessRequest(request, response, session)) {
@@ -93,6 +97,9 @@ public final class ImapRequestHandler {
         try {
             char first = request.nextChar();
             if (first == ' ' || first == '\t' || first == '\r' || first == '\n') {
+                if (isHandlerQuitting(session)) {
+                    return false;
+                }
                 response.badResponse(REQUEST_SYNTAX);
                 return true;
             }
@@ -100,6 +107,9 @@ public final class ImapRequestHandler {
         } catch (ProtocolException e) {
             if (e.getCause() instanceof IOException) {
                 handleTransportReadFailure(e, response, session);
+                return false;
+            }
+            if (isHandlerQuitting(session)) {
                 return false;
             }
             response.badResponse(REQUEST_SYNTAX);
@@ -114,8 +124,15 @@ public final class ImapRequestHandler {
                 handleTransportReadFailure(e, response, session);
                 return false;
             }
+            if (isHandlerQuitting(session)) {
+                return false;
+            }
             response.commandError(REQUEST_SYNTAX);
             return true;
+        }
+
+        if (isHandlerQuitting(session)) {
+            return false;
         }
 
         ImapCommand command = imapCommands.getCommand(commandName);
@@ -126,6 +143,9 @@ public final class ImapRequestHandler {
         }
 
         if (!command.validForState(session.getState())) {
+            if (isHandlerQuitting(session)) {
+                return false;
+            }
             log.debug("Command '{}' not valid in this state {}", commandName, session.getState());
             response.commandError("Command " + command.getName() + " not valid in this state");
             return true;
@@ -135,9 +155,12 @@ public final class ImapRequestHandler {
         return true;
     }
 
+    private boolean isHandlerQuitting(ImapSession session) {
+        return session.getHandler() != null && session.getHandler().isQuitting();
+    }
+
     private boolean isClosing(ImapSession session) {
-        return session.getState() == ImapSessionState.LOGOUT
-                || (session.getHandler() != null && session.getHandler().isQuitting());
+        return session.getState() == ImapSessionState.LOGOUT || isHandlerQuitting(session);
     }
 
     private void handleTransportReadFailure(ProtocolException e, ImapResponse response, ImapSession session) {
