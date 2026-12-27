@@ -90,7 +90,7 @@ class MoveCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         // Send COPYUID when at least one message was moved (RFC 4315 §3, RFC 6851 §3.3).
         if (!uidsFilteredByIdSet.isEmpty()) {
-            response.okResponse(CopyCommand.generateCopyUidResponseCode(toFolder, uidsFilteredByIdSet, uidsAfterAction), "");
+            response.okResponse(CopyCommand.generateCopyUidResponseCode(toFolder, uidsFilteredByIdSet, uidsAfterAction), "Moved");
         }
 
         session.unsolicitedResponses(response);  // EXPUNGE responses

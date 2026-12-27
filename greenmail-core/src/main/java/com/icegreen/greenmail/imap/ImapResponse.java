@@ -19,6 +19,11 @@ import java.io.OutputStream;
  * to the client.
  */
 public class ImapResponse implements ImapConstants {
+    private static final String DEFAULT_OK_TEXT = "OK";
+    private static final String DEFAULT_BAD_TEXT = "Protocol error";
+    private static final String DEFAULT_BYE_TEXT = "Connection closing";
+    private static final String PERMANENT_FLAGS_TEXT = "Flags permitted.";
+
     private final OutputStream output;
     private final InternetPrintWriter writer;
     private String tag = UNTAGGED;
@@ -111,10 +116,14 @@ public class ImapResponse implements ImapConstants {
      * @param message The descriptive error message.
      */
     public void commandError(String message) {
+        String sanitized = stripLineBreaks(message);
+        if (sanitized == null || sanitized.isEmpty()) {
+            sanitized = DEFAULT_BAD_TEXT;
+        }
         synchronized (output) {
             tag();
             message(BAD);
-            message(stripLineBreaks(message));
+            message(sanitized);
             end();
         }
     }
@@ -123,27 +132,35 @@ public class ImapResponse implements ImapConstants {
      * Writes a standard untagged BAD response, together with a descriptive message.
      */
     public void badResponse(String message) {
+        String sanitized = stripLineBreaks(message);
+        if (sanitized == null || sanitized.isEmpty()) {
+            sanitized = DEFAULT_BAD_TEXT;
+        }
         synchronized (output) {
             untagged();
             message(BAD);
-            message(stripLineBreaks(message));
+            message(sanitized);
             end();
         }
     }
 
     /**
      * Writes an untagged OK response, with the supplied response code,
-     * and an optional message.
+     * and an optional message (falling back to non-empty text per RFC 3501 §9 {@code resp-text}).
      *
      * @param responseCode The response code, included in [].
      * @param message      The message to follow the []
      */
     public void okResponse(String responseCode, String message) {
+        String sanitized = stripLineBreaks(message);
+        if (sanitized == null || sanitized.isEmpty()) {
+            sanitized = DEFAULT_OK_TEXT;
+        }
         synchronized (output) {
             untagged();
             message(OK);
             responseCode(responseCode);
-            message(message);
+            message(sanitized);
             end();
         }
     }
@@ -234,7 +251,7 @@ public class ImapResponse implements ImapConstants {
     public void byeResponse(String message) {
         String sanitized = stripLineBreaks(message);
         if (sanitized == null || sanitized.isEmpty()) {
-            sanitized = "Connection closing";
+            sanitized = DEFAULT_BYE_TEXT;
         }
         untaggedResponse(BYE + SP + sanitized);
     }
@@ -257,9 +274,14 @@ public class ImapResponse implements ImapConstants {
      * @param message descriptive continuation text (e.g. {@code "idling"}).
      */
     public void continuationResponse(String message) {
+        String sanitized = stripLineBreaks(message);
+        if (sanitized == null || sanitized.isEmpty()) {
+            continuationResponse();
+            return;
+        }
         synchronized (output) {
             writer.print("+");
-            message(stripLineBreaks(message));
+            message(sanitized);
             end();
         }
     }
@@ -300,11 +322,30 @@ public class ImapResponse implements ImapConstants {
     }
 
     private void responseCode(String responseCode) {
-        if (responseCode != null) {
+        String sanitized = sanitizeResponseCode(responseCode);
+        if (sanitized != null && !sanitized.isEmpty()) {
             writer.print(" [");
-            writer.print(responseCode);
+            writer.print(sanitized);
             writer.print("]");
         }
+    }
+
+    private static String sanitizeResponseCode(String responseCode) {
+        if (responseCode == null || responseCode.isEmpty()) {
+            return responseCode;
+        }
+        if (responseCode.indexOf('\r') < 0 && responseCode.indexOf('\n') < 0
+                && responseCode.indexOf('\0') < 0 && responseCode.indexOf(']') < 0) {
+            return responseCode;
+        }
+        StringBuilder sb = new StringBuilder(responseCode.length());
+        for (int i = 0; i < responseCode.length(); i++) {
+            char c = responseCode.charAt(i);
+            if (c != '\r' && c != '\n' && c != '\0' && c != ']') {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     private void end() {
@@ -313,20 +354,20 @@ public class ImapResponse implements ImapConstants {
     }
 
     /**
-     * Removes CR and LF from a free-text response message. NO/BAD responses echo
-     * client-supplied values back (a mailbox name in "No such folder : &lt;name&gt;",
-     * the LOGIN user id, a SEARCH charset), and those values can carry CR/LF when sent
-     * as an IMAP literal. Dropping the line breaks keeps the reason on a single line so
-     * it cannot forge extra response lines in the stream the client parses.
+     * Removes CR, LF, and NUL from a free-text response message (RFC 3501 §9 {@code TEXT-CHAR}).
+     * NO/BAD/OK/BYE responses can echo client-supplied values back (a mailbox name in
+     * "No such folder : &lt;name&gt;", the LOGIN user id, a SEARCH charset), and those values can
+     * carry CR/LF when sent as an IMAP literal. Dropping line breaks and NUL keeps the reason on
+     * a single valid line so it cannot forge extra response lines in the stream the client parses.
      */
     static String stripLineBreaks(String message) {
-        if (message == null || (message.indexOf('\r') < 0 && message.indexOf('\n') < 0)) {
+        if (message == null || (message.indexOf('\r') < 0 && message.indexOf('\n') < 0 && message.indexOf('\0') < 0)) {
             return message;
         }
         StringBuilder sb = new StringBuilder(message.length());
         for (int i = 0; i < message.length(); i++) {
             char c = message.charAt(i);
-            if (c != '\r' && c != '\n') {
+            if (c != '\r' && c != '\n' && c != '\0') {
                 sb.append(c);
             }
         }
@@ -334,11 +375,6 @@ public class ImapResponse implements ImapConstants {
     }
 
     public void permanentFlagsResponse(Flags flags) {
-        synchronized (output) {
-            untagged();
-            message(OK);
-            responseCode("PERMANENTFLAGS " + MessageFlags.format(flags));
-            end();
-        }
+        okResponse("PERMANENTFLAGS " + MessageFlags.format(flags), PERMANENT_FLAGS_TEXT);
     }
 }
