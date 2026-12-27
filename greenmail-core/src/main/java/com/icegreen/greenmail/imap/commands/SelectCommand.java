@@ -50,8 +50,8 @@ class SelectCommand extends AuthenticatedStateCommand {
         response.existsResponse(mailbox.getMessageCount());
         final boolean resetRecent = !isExamine;
         response.recentResponse(mailbox.getRecentCount(resetRecent));
-        response.okResponse("UIDVALIDITY " + mailbox.getUidValidity(), null);
-        response.okResponse("UIDNEXT " + mailbox.getUIDNext(), null);
+        response.okResponse("UIDVALIDITY " + mailbox.getUidValidity(), "UIDs valid");
+        response.okResponse("UIDNEXT " + mailbox.getUIDNext(), "Predicted next UID");
 
         int firstUnseen = mailbox.getFirstUnseen();
         if (firstUnseen > 0) {

@@ -1642,7 +1642,7 @@ public class ImapProtocolTest {
             assertThat(response.isBAD()).isFalse();
             assertThat(response).hasToString("* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen)");
             assertThat(ret).satisfiesOnlyOnce(r -> assertThat(r).
-                hasToString("* OK [PERMANENTFLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen \\*)]")
+                hasToString("* OK [PERMANENTFLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen \\*)] Flags permitted.")
             );
         } finally {
             store.close();
