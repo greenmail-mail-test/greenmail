@@ -38,7 +38,7 @@ public abstract class AbstractServer extends Thread implements Service {
     protected final InetAddress bindTo;
     protected volatile ServerSocket serverSocket = null;
     protected static final int CLIENT_SOCKET_SO_TIMEOUT = 30 * 1000;
-    private int clientSocketTimeout = CLIENT_SOCKET_SO_TIMEOUT;
+    private volatile int clientSocketTimeout = CLIENT_SOCKET_SO_TIMEOUT;
     protected final Managers managers;
     protected ServerSetup setup;
     private final List<ProtocolHandler> handlers = Collections.synchronizedList(new ArrayList<>());
