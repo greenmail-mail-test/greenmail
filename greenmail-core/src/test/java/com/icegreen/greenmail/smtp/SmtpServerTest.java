@@ -50,7 +50,7 @@ public class SmtpServerTest {
     public void testSmtpServerTimeout() {
         assertThat(greenMail.getReceivedMessages()).isEmpty();
         long t0 = System.currentTimeMillis();
-        greenMail.waitForIncomingEmail(500, 1);
+        assertThat(greenMail.waitForIncomingEmail(500, 1)).isFalse();
         assertThat(System.currentTimeMillis() - t0 > 500).isTrue();
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).isEmpty();
@@ -63,7 +63,7 @@ public class SmtpServerTest {
         String subject = GreenMailUtil.random();
         String body = GreenMailUtil.random();
         GreenMailUtil.sendTextEmailTest("test@localhost", "from@localhost", subject, body);
-        greenMail.waitForIncomingEmail(1500, 1);
+        assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
         assertThat(emails[0].getSubject()).isEqualTo(subject);
@@ -84,7 +84,7 @@ public class SmtpServerTest {
             }
         });
         sendThread.start();
-        greenMail.waitForIncomingEmail(3000, 1);
+        assertThat(greenMail.waitForIncomingEmail(3000, 1)).isTrue();
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
         sendThread.join(10000);
@@ -98,7 +98,7 @@ public class SmtpServerTest {
         String body = GreenMailUtil.random();
         GreenMailUtil.sendAttachmentEmail("test@localhost", "from@localhost", subject, body,
             new byte[]{0, 1, 2}, "image/gif", "testimage_filename", "testimage_description", ServerSetupTest.SMTP);
-        greenMail.waitForIncomingEmail(1500, 1);
+        assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
         Message[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
         assertThat(emails[0].getSubject()).isEqualTo(subject);
@@ -160,24 +160,23 @@ public class SmtpServerTest {
         assertThat(greenMail.getReceivedMessages()).isEmpty();
 
         greenMail.getSmtp().setClientSocketTimeout(2000);
-        Transport transport = message.getSession().getTransport();
-        transport.connect();
-        transport.sendMessage(message, message.getAllRecipients());
-        Thread.sleep(4000);
-        try {
+        try (Transport transport = message.getSession().getTransport()) {
+            transport.connect();
             transport.sendMessage(message, message.getAllRecipients());
-            Assertions.fail("should have thrown");
-        } catch (org.eclipse.angus.mail.smtp.SMTPSendFailedException e) { // Graceful server-side-close with 421
-            assertThat(e).hasNoCause();
-        } catch (MessagingException e) {
-            assertThat(e).hasCauseExactlyInstanceOf(SocketException.class);
+            Thread.sleep(4000);
+            try {
+                transport.sendMessage(message, message.getAllRecipients());
+                Assertions.fail("should have thrown");
+            } catch (org.eclipse.angus.mail.smtp.SMTPSendFailedException e) { // Graceful server-side-close with 421
+                assertThat(e).hasNoCause();
+            } catch (MessagingException e) {
+                assertThat(e).hasCauseExactlyInstanceOf(SocketException.class);
+            }
+
+            // Re-send
+            transport.connect();
+            transport.sendMessage(message, message.getAllRecipients());
         }
-
-        // Re-send
-        transport.connect();
-        transport.sendMessage(message, message.getAllRecipients());
-
-        transport.close();
 
         assertThat(greenMail.waitForIncomingEmail(1000, 2)).isTrue();
 
@@ -200,7 +199,7 @@ public class SmtpServerTest {
         greenMail.setUser("foo", "bar");
         Transport.send(message, "foo", "bar");
 
-        greenMail.waitForIncomingEmail(1500, 2);
+        assertThat(greenMail.waitForIncomingEmail(1500, 2)).isTrue();
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(2);
         for (MimeMessage receivedMsg : emails) {
@@ -258,10 +257,8 @@ public class SmtpServerTest {
         message.setSubject(subject);
 
         GreenMailUtil.sendMimeMessage(message);
-        System.setProperty("mail.smtp.from", "<test@localhost> AUTH <somethingidontknow>");
 
-
-        greenMail.waitForIncomingEmail(1500, 1);
+        assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
         assertThat(emails[0].getSubject()).isEqualTo(subject);

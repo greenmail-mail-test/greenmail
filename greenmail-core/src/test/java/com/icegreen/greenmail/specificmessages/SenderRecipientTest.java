@@ -100,7 +100,8 @@ public class SenderRecipientTest {
         Properties properties = new Properties();
         properties.setProperty("mail.mime.address.strict", "false");
 
-        for (String to : toList) {
+        for (int i = 0; i < toList.length; i++) {
+            String to = toList[i];
             greenMail.setUser(to, "pwd");
             InternetAddress[] toAddress = InternetAddress.parse(to, false);
             String from = to; // Same from and to address for testing correct escaping of both
@@ -110,19 +111,20 @@ public class SenderRecipientTest {
             GreenMailUtil.sendTextEmailTest(to, from,
                 subject, content);
 
-            assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
+            assertThat(greenMail.waitForIncomingEmail(5000, i + 1)).isTrue();
 
             try (final IMAPStore store = (IMAPStore) greenMail.getImap().createSession(properties).getStore()) {
                 store.connect(to, "pwd");
-                IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-                folder.open(Folder.READ_ONLY);
-                Message[] msgs = folder.getMessages();
-                assertThat(msgs).isNotNull().hasSize(1);
-                final Message msg = msgs[0];
-                assertThat(addressEquals(((InternetAddress) msg.getRecipients(Message.RecipientType.TO)[0]), toAddress[0])).isTrue();
-                assertThat(addressEquals(((InternetAddress) msg.getFrom()[0]), toAddress[0])).isTrue();
-                assertThat(msg.getSubject()).isEqualTo(subject);
-                assertThat(msg.getContent()).hasToString(content);
+                try (IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX")) {
+                    folder.open(Folder.READ_ONLY);
+                    Message[] msgs = folder.getMessages();
+                    assertThat(msgs).isNotNull().hasSize(1);
+                    final Message msg = msgs[0];
+                    assertThat(addressEquals(((InternetAddress) msg.getRecipients(Message.RecipientType.TO)[0]), toAddress[0])).isTrue();
+                    assertThat(addressEquals(((InternetAddress) msg.getFrom()[0]), toAddress[0])).isTrue();
+                    assertThat(msg.getSubject()).isEqualTo(subject);
+                    assertThat(msg.getContent()).hasToString(content);
+                }
             } catch (MessagingException e) {
                 throw new IllegalStateException("Can not fetch message for recipient <" + to + ">", e);
             }

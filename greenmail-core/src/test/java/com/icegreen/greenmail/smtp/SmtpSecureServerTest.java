@@ -22,7 +22,7 @@ public class SmtpSecureServerTest {
         String subject = GreenMailUtil.random();
         String body = GreenMailUtil.random();
         GreenMailUtil.sendTextEmailSecureTest("test@localhost", "from@localhost", subject, body);
-        greenMail.waitForIncomingEmail(1500, 1);
+        assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
         assertThat(emails[0].getSubject()).isEqualTo(subject);

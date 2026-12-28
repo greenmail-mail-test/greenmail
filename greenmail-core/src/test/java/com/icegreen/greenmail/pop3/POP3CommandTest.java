@@ -175,7 +175,7 @@ public class POP3CommandTest {
         // multi-line response terminates early at the first "." line.
         GreenMailUtil.sendTextEmailTest(to, "from@localhost", "s",
             "first\r\n.\r\n.dot\r\nlast");
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         withConnection((printStream, reader) -> {
             assertThat(reader.readLine()).startsWith("+OK POP3 GreenMail Server v");

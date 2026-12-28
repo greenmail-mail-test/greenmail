@@ -91,32 +91,33 @@ public class EncodingTest {
 
         try (final IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");
-            Folder inboxFolder = store.getFolder("INBOX");
-            inboxFolder.open(Folder.READ_WRITE);
-            Message[] messages = inboxFolder.getMessages();
-            MimeMessage msg = (MimeMessage) messages[0];
-            assertThat(msg.getContentType()).startsWith("multipart/alternative");
-            Multipart multipartReceived = (Multipart) msg.getContent();
+            try (Folder inboxFolder = store.getFolder("INBOX")) {
+                inboxFolder.open(Folder.READ_WRITE);
+                Message[] messages = inboxFolder.getMessages();
+                MimeMessage msg = (MimeMessage) messages[0];
+                assertThat(msg.getContentType()).startsWith("multipart/alternative");
+                Multipart multipartReceived = (Multipart) msg.getContent();
 
-            assertThat(multipartReceived.getContentType()).startsWith("multipart/alternative");
+                assertThat(multipartReceived.getContentType()).startsWith("multipart/alternative");
 
-            // QP-encoded
-            final BodyPart bodyPart0 = multipartReceived.getBodyPart(0);
-            assertThat(bodyPart0.getContentType()).isEqualTo("text/javascript; charset=utf-8");
-            assertThat(textQP.getContent()).isEqualTo(EncodingUtil.toString((InputStream) bodyPart0.getContent(), StandardCharsets.UTF_8));
+                // QP-encoded
+                final BodyPart bodyPart0 = multipartReceived.getBodyPart(0);
+                assertThat(bodyPart0.getContentType()).isEqualTo("text/javascript; charset=utf-8");
+                assertThat(textQP.getContent()).isEqualTo(EncodingUtil.toString((InputStream) bodyPart0.getContent(), StandardCharsets.UTF_8));
 
-            // 8-BIT-encoded
-            final BodyPart bodyPart1 = multipartReceived.getBodyPart(1);
-            assertThat(bodyPart1.getContentType()).isEqualTo("text/html; charset=utf-8");
-            assertThat(bodyPart1.getContent()).isEqualTo(html.getContent()); // Fails
+                // 8-BIT-encoded
+                final BodyPart bodyPart1 = multipartReceived.getBodyPart(1);
+                assertThat(bodyPart1.getContentType()).isEqualTo("text/html; charset=utf-8");
+                assertThat(bodyPart1.getContent()).isEqualTo(html.getContent()); // Fails
 
-            final BodyPart bodyPart2 = multipartReceived.getBodyPart(2);
-            assertThat(bodyPart2.getContentType()).isEqualTo("text/plain; charset=utf-8");
-            assertThat(bodyPart2.getContent()).isEqualTo(text.getContent());
+                final BodyPart bodyPart2 = multipartReceived.getBodyPart(2);
+                assertThat(bodyPart2.getContentType()).isEqualTo("text/plain; charset=utf-8");
+                assertThat(bodyPart2.getContent()).isEqualTo(text.getContent());
 
-            final BodyPart bodyPart3 = multipartReceived.getBodyPart(3);
-            assertThat(bodyPart3.getContentType()).isEqualTo("text/plain; charset=utf-8");
-            assertThat(bodyPart3.getContent()).isEqualTo(text2QP.getContent());
+                final BodyPart bodyPart3 = multipartReceived.getBodyPart(3);
+                assertThat(bodyPart3.getContentType()).isEqualTo("text/plain; charset=utf-8");
+                assertThat(bodyPart3.getContent()).isEqualTo(text2QP.getContent());
+            }
         }
     }
 
@@ -156,39 +157,38 @@ public class EncodingTest {
 
         try (final IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("to@localhost", "pwd");
-            Folder inboxFolder = store.getFolder("INBOX");
-            inboxFolder.open(Folder.READ_ONLY);
-            Message[] messages = new Message[]{null};
-            MessageCountListener listener = new MessageCountListener() {
-                @Override
-                public void messagesRemoved(MessageCountEvent e) {
-                }
+            try (Folder inboxFolder = store.getFolder("INBOX")) {
+                inboxFolder.open(Folder.READ_ONLY);
+                Message[] messages = new Message[]{null};
+                MessageCountListener listener = new MessageCountListener() {
+                    @Override
+                    public void messagesRemoved(MessageCountEvent e) {
+                    }
 
-                @Override
-                public void messagesAdded(MessageCountEvent e) {
-                    messages[0] = e.getMessages()[0];
-                }
-            };
-            inboxFolder.addMessageCountListener(listener);
-            new Thread(() -> {
-                try {
-                    Thread.sleep(100);
-                } catch (InterruptedException e1) {
-                    // Ignore
-                }
-                try {
-                    sendMessage(fromAddress, toAddress);
-                } catch (MessagingException ex) {
-                    assertThat(false).isTrue();
-                }
-            }).start();
-            ((IMAPFolder) inboxFolder).idle(true);
+                    @Override
+                    public void messagesAdded(MessageCountEvent e) {
+                        messages[0] = e.getMessages()[0];
+                    }
+                };
+                inboxFolder.addMessageCountListener(listener);
+                new Thread(() -> {
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException e1) {
+                        // Ignore
+                    }
+                    try {
+                        sendMessage(fromAddress, toAddress);
+                    } catch (MessagingException ex) {
+                        assertThat(false).isTrue();
+                    }
+                }).start();
+                ((IMAPFolder) inboxFolder).idle(true);
 
-            assertThat(messages[0].getFrom()[0]).hasToString(fromAddress.toString());
-            assertThat(Arrays.stream(messages[0].getAllRecipients()).map(Object::toString).toArray())
-                .isEqualTo(new String[]{toAddress.toString()});
-
-            inboxFolder.close();
+                assertThat(messages[0].getFrom()[0]).hasToString(fromAddress.toString());
+                assertThat(Arrays.stream(messages[0].getAllRecipients()).map(Object::toString).toArray())
+                    .isEqualTo(new String[]{toAddress.toString()});
+            }
         }
     }
 
@@ -216,7 +216,7 @@ public class EncodingTest {
             fileNameEncoded,
             "testimage_description", greenMail.getSmtp().getServerSetup());
 
-        greenMail.waitForIncomingEmail(1);
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
 
         // Verify
         try (final IMAPStore store = greenMail.getImap().createStore()) {

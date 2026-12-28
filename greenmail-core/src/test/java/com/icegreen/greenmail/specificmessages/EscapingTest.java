@@ -29,7 +29,7 @@ public class EscapingTest {
         greenMail.setUser(to, to);
         final String from = "from@localhost";
         GreenMailUtil.sendTextEmail(to, from, subject, "msg", greenMail.getSmtp().getServerSetup());
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         retrieveAndCheck(greenMail.getPop3(), to, from, subject);
         retrieveAndCheck(greenMail.getImap(), to, from, subject);
@@ -52,7 +52,7 @@ public class EscapingTest {
         mimeMessage.setText(body);
 
         GreenMailUtil.sendMimeMessage(mimeMessage);
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         retrieveAndCheck(greenMail.getImap(), to, from, subject);
     }

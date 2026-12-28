@@ -72,7 +72,7 @@ public class GreenMailUtilTest {
             GreenMailUtil.sendAttachmentEmail(to, "from@localhost", subject, body, gifAttachment,
                     "image/gif", "testimage_filename", "testimage_description",
                     greenMail.getSmtp().getServerSetup());
-            greenMail.waitForIncomingEmail(5000, 1);
+            assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
             try (Retriever retriever = new Retriever(greenMail.getImap())) {
                 MimeMultipart mp = (MimeMultipart) retriever.getMessages(to)[0].getContent();
@@ -109,24 +109,25 @@ public class GreenMailUtilTest {
             greenMail.start();
             GreenMailUtil.sendTextEmail("\"Foo, Bar\" <foo@localhost>", "\"Bar, Foo\" <bar@localhost>",
                     "Test subject", "Test message", ServerSetupTest.SMTP);
-            greenMail.waitForIncomingEmail(1);
+            assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
 
             try (final Store store = greenMail.getImap().createStore()) {
                 store.connect("foo@localhost", "pwd");
-                Folder folder = store.getFolder("INBOX");
-                folder.open(Folder.READ_ONLY);
-                Message[] msgs = folder.getMessages();
-                assertThat(null != msgs && msgs.length == 1).isTrue();
-                Message m = msgs[0];
-                assertThat(m.getSubject()).isEqualTo("Test subject");
-                Address[] a = m.getRecipients(Message.RecipientType.TO);
-                assertThat(null != a && a.length == 1
-                    && a[0].toString().equals("\"Foo, Bar\" <foo@localhost>")).isTrue();
-                a = m.getFrom();
-                assertThat(null != a && a.length == 1
-                    && a[0].toString().equals("\"Bar, Foo\" <bar@localhost>")).isTrue();
-                assertThat(m.getContentType().toLowerCase()).startsWith("text/plain");
-                assertThat(m.getContent()).isEqualTo("Test message");
+                try (Folder folder = store.getFolder("INBOX")) {
+                    folder.open(Folder.READ_ONLY);
+                    Message[] msgs = folder.getMessages();
+                    assertThat(null != msgs && msgs.length == 1).isTrue();
+                    Message m = msgs[0];
+                    assertThat(m.getSubject()).isEqualTo("Test subject");
+                    Address[] a = m.getRecipients(Message.RecipientType.TO);
+                    assertThat(null != a && a.length == 1
+                        && a[0].toString().equals("\"Foo, Bar\" <foo@localhost>")).isTrue();
+                    a = m.getFrom();
+                    assertThat(null != a && a.length == 1
+                        && a[0].toString().equals("\"Bar, Foo\" <bar@localhost>")).isTrue();
+                    assertThat(m.getContentType().toLowerCase()).startsWith("text/plain");
+                    assertThat(m.getContent()).isEqualTo("Test message");
+                }
             }
         } finally {
             greenMail.stop();
@@ -141,21 +142,20 @@ public class GreenMailUtilTest {
 
             final GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
-            Store store = greenMail.getImap().createStore();
-            store.connect("foo@localhost", "pwd");
+            try (Store store = greenMail.getImap().createStore()) {
+                store.connect("foo@localhost", "pwd");
 
-            Quota testQuota = new Quota("INBOX");
-            testQuota.setResourceLimit("STORAGE", 1024L * 42L);
-            testQuota.setResourceLimit("MESSAGES", 5L);
+                Quota testQuota = new Quota("INBOX");
+                testQuota.setResourceLimit("STORAGE", 1024L * 42L);
+                testQuota.setResourceLimit("MESSAGES", 5L);
 
-            assertThat(GreenMailUtil.getQuota(user, testQuota.quotaRoot)).isEmpty();
-            GreenMailUtil.setQuota(user, testQuota);
+                assertThat(GreenMailUtil.getQuota(user, testQuota.quotaRoot)).isEmpty();
+                GreenMailUtil.setQuota(user, testQuota);
 
-            final Quota[] quota = GreenMailUtil.getQuota(user, testQuota.quotaRoot);
-            assertThat(quota).hasSize(1);
-            assertThat(quota[0].resources).hasSize(2);
-
-            store.close();
+                final Quota[] quota = GreenMailUtil.getQuota(user, testQuota.quotaRoot);
+                assertThat(quota).hasSize(1);
+                assertThat(quota[0].resources).hasSize(2);
+            }
         } finally {
             greenMail.stop();
         }

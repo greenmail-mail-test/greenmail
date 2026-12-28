@@ -29,6 +29,7 @@ public class StartTlsDoubleRejectionIT {
     @Before
     public void setup() {
         greenMail = new GreenMail(ServerSetupTest.SMTP_POP3_IMAP);
+        greenMail.getSmtp().getServerSetup().setStartTlsEnabled(true);
         greenMail.getImap().getServerSetup().setStartTlsEnabled(true);
         greenMail.getPop3().getServerSetup().setStartTlsEnabled(true);
         greenMail.start();
@@ -38,6 +39,35 @@ public class StartTlsDoubleRejectionIT {
     @After
     public void tearDown() {
         greenMail.stop();
+    }
+
+    @Test
+    public void smtpRejectsDoubleStartTls() throws Exception {
+        try (SslSession session = new SslSession(greenMail.getSmtp().getServerSetup())) {
+            // Read server greeting
+            assertThat(session.readLine()).startsWith("220");
+
+            // Send EHLO
+            session.send("EHLO localhost");
+            String line;
+            do {
+                line = session.readLine();
+                assertThat(line).startsWith("250");
+            } while (line.startsWith("250-"));
+
+            // Send STARTTLS
+            session.send("STARTTLS");
+            assertThat(session.readLine()).startsWith("220");
+
+            // Upgrade to SSL
+            session.upgradeToSsl();
+
+            // Send STARTTLS again — should be rejected since TLS is already active
+            session.send("STARTTLS");
+            String response = session.readLine();
+            assertThat(response).startsWith("554");
+            assertThat(response).contains("TLS already active");
+        }
     }
 
     @Test

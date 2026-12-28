@@ -21,9 +21,10 @@ public class Pop3StartTlsIT {
         greenMail.setUser("foo@localhost", "foo@localhost", "password");
 
         Properties props = new Properties();
-        props.setProperty("mail.pop3.host", "127.0.0.1");
+        props.setProperty("mail.pop3.host", greenMail.getPop3().getBindTo());
         props.setProperty("mail.pop3.port", String.valueOf(greenMail.getPop3().getPort()));
         props.setProperty("mail.pop3.starttls.enable", "true");
+        props.setProperty("mail.pop3.starttls.required", "true");
         props.setProperty("mail.pop3.ssl.trust", "*");
         props.setProperty("mail.pop3.ssl.checkserveridentity", "false");
 
@@ -31,10 +32,10 @@ public class Pop3StartTlsIT {
 
         try (final Store store = session.getStore("pop3")) {
             store.connect("foo@localhost", "password");
-            Folder folder = store.getFolder("INBOX");
-            folder.open(Folder.READ_ONLY);
-            assertThat(folder.exists()).isTrue();
-            folder.close(false);
+            try (Folder folder = store.getFolder("INBOX")) {
+                folder.open(Folder.READ_ONLY);
+                assertThat(folder.exists()).isTrue();
+            }
         }
     }
 }

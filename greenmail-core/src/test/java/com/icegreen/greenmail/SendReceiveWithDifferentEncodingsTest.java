@@ -38,7 +38,7 @@ public class SendReceiveWithDifferentEncodingsTest {
         GreenMailUtil.sendMimeMessage(mimeMessage);
         String sentMailText = new String(getBytes(mimeMessage), charset);
         assertThat(sentMailText).contains("Schön");
-        greenMail.waitForIncomingEmail(1000, 1);
+        assertThat(greenMail.waitForIncomingEmail(1000, 1)).isTrue();
         try (Retriever retriever = new Retriever(greenMail.getPop3())) {
             MimeMessage receivedMessage = (MimeMessage) retriever.getMessages("bar@example.com")[0];
 

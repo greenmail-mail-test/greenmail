@@ -27,13 +27,13 @@ public class PropertiesBasedServerSetupBuilderTest {
         ServerSetup[] setups = setupBuilder.build(properties);
         assertThat(setups)
             .hasSize(3)
-            .extracting(ServerSetup::isStartTlsEnabled).allMatch(s->Boolean.TRUE);
+            .allMatch(ServerSetup::isStartTlsEnabled);
 
         properties.setProperty(PropertiesBasedServerSetupBuilder.GREENMAIL_SETUP_STARTTLS_ENABLED, "");
         setups = setupBuilder.build(properties);
         assertThat(setups)
             .hasSize(3)
-            .extracting(ServerSetup::isStartTlsEnabled).allMatch(s->Boolean.TRUE);
+            .allMatch(ServerSetup::isStartTlsEnabled);
 
         properties.setProperty(PropertiesBasedServerSetupBuilder.GREENMAIL_SETUP_STARTTLS_ENABLED, "false");
         setups = setupBuilder.build(properties);

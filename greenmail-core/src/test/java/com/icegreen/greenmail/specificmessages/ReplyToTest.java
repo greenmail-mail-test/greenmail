@@ -70,7 +70,8 @@ public class ReplyToTest {
         msg.setText("text");
 
         GreenMailUtil.sendMimeMessage(msg);
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000,
+            TO_ADDRESSES.length + CC_ADDRESSES.length + BCC_ADDRESSES.length)).isTrue();
 
         for (InternetAddress address : TO_ADDRESSES) {
             retrieveAndCheckReplyTo(greenMail, address, FROM_ADDRESS);
@@ -99,7 +100,8 @@ public class ReplyToTest {
         msg.setText("text");
 
         GreenMailUtil.sendMimeMessage(msg);
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000,
+            TO_ADDRESSES.length + CC_ADDRESSES.length + BCC_ADDRESSES.length)).isTrue();
 
         for (InternetAddress address : TO_ADDRESSES) {
             retrieveAndCheckReplyTo(greenMail, address, REPLY_TO_ADDRESSES);

@@ -100,7 +100,7 @@ public class Pop3ServerTest {
             + GreenMailUtil.random() + "\r\n." + GreenMailUtil.random() + "\r\n" + GreenMailUtil.random();
         String to = "test@localhost";
         GreenMailUtil.sendTextEmailTest(to, "from@localhost", subject, body);
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         try (Retriever retriever = new Retriever(greenMail.getPop3())) {
             Message[] messages = retriever.getMessages(to);
@@ -122,7 +122,7 @@ public class Pop3ServerTest {
         final String body = GreenMailUtil.random();
         String to = "test@localhost";
         GreenMailUtil.sendTextEmailSecureTest(to, "from@localhost", subject, body);
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         try (Retriever retriever = new Retriever(greenMail.getPop3s())) {
             Message[] messages = retriever.getMessages(to);
@@ -141,7 +141,7 @@ public class Pop3ServerTest {
         final String subject = GreenMailUtil.random();
         final String body = GreenMailUtil.random();
         GreenMailUtil.sendTextEmailTest(to, "from@localhost", subject, body);
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         try (Retriever retriever = new Retriever(greenMail.getPop3())) {
             assertThatThrownBy(() -> retriever.getMessages(to, "wrongpassword"))
@@ -165,7 +165,7 @@ public class Pop3ServerTest {
         GreenMailUtil.sendAttachmentEmail(to, "from@localhost", subject, body, new byte[]{0, 1, 2},
             "image/gif", "testimage_filename", "testimage_description",
             ServerSetupTest.SMTP);
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         try (Retriever retriever = new Retriever(greenMail.getPop3())) {
             Message[] messages = retriever.getMessages(to);
