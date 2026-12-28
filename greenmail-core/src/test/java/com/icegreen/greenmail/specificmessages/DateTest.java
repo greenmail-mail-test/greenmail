@@ -2,13 +2,12 @@ package com.icegreen.greenmail.specificmessages;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.server.AbstractServer;
+import com.icegreen.greenmail.test.MailTestSupport;
 import com.icegreen.greenmail.util.GreenMailUtil;
-import com.icegreen.greenmail.util.Retriever;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 
-import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import java.util.Calendar;
@@ -51,15 +50,12 @@ public class DateTest {
      */
     private void retrieveAndCheck(AbstractServer server, String to, Date sentDate, boolean checkReceivedDate)
             throws MessagingException {
-        try (Retriever retriever = new Retriever(server)) {
-            Message[] messages = retriever.getMessages(to);
-            assertThat(messages).hasSize(1);
-            Message message = messages[0];
+        MailTestSupport.withSingleRetrievedMessage(server, to, message -> {
             assertThat(milliSecondDateDiff(message.getSentDate(), sentDate)).isLessThan(3000L);
             if (checkReceivedDate) {
                 assertThat(milliSecondDateDiff(message.getReceivedDate(), new Date())).isLessThan(3000L);
             }
-        }
+        });
     }
 
     /**

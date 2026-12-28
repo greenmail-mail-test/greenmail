@@ -2,15 +2,13 @@ package com.icegreen.greenmail.specificmessages;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.server.AbstractServer;
+import com.icegreen.greenmail.test.MailTestSupport;
 import com.icegreen.greenmail.util.GreenMailUtil;
-import com.icegreen.greenmail.util.Retriever;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 
 import jakarta.mail.BodyPart;
-import jakarta.mail.Message;
-import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMultipart;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -27,7 +25,7 @@ public class LargeMessageTest {
     public GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_POP3_IMAP);
 
     @Test
-    public void testLargeMessageTextAndAttachment() throws MessagingException, IOException {
+    public void testLargeMessageTextAndAttachment() throws Exception {
         String to = "to@localhost";
         GreenMailUtil.sendAttachmentEmail(to, "from@localhost", "Subject", createLargeString(),
             createLargeByteArray(), "application/blubb", "file", "descr",
@@ -39,7 +37,7 @@ public class LargeMessageTest {
     }
 
     @Test
-    public void testLargeMessageBody() throws MessagingException, IOException {
+    public void testLargeMessageBody() throws Exception {
         String to = "to@localhost";
         GreenMailUtil.sendMessageBody(to, "from@localhost", "Subject", createLargeByteArray(), "application/blubb",
             greenMail.getSmtp().getServerSetup());
@@ -55,11 +53,8 @@ public class LargeMessageTest {
      * @param server Server to read from
      * @param to     Account to retrieve
      */
-    private void retrieveAndCheck(AbstractServer server, String to) throws MessagingException, IOException {
-        try (Retriever retriever = new Retriever(server)) {
-            Message[] messages = retriever.getMessages(to);
-            assertThat(messages).hasSize(1);
-            Message message = messages[0];
+    private void retrieveAndCheck(AbstractServer server, String to) throws Exception {
+        MailTestSupport.withSingleRetrievedMessage(server, to, message -> {
             assertThat(message.getContentType()).startsWith("multipart/mixed");
             MimeMultipart body = (MimeMultipart) message.getContent();
             assertThat(body.getContentType()).startsWith("multipart/mixed");
@@ -75,7 +70,7 @@ public class LargeMessageTest {
             InputStream attachmentStream = (InputStream) attachment.getContent();
             byte[] bytes = toByteArray(attachmentStream);
             assertThat(bytes).isEqualTo(createLargeByteArray());
-        }
+        });
     }
 
     /**
@@ -84,11 +79,8 @@ public class LargeMessageTest {
      * @param server Server to read from
      * @param to     Account to retrieve
      */
-    private void retrieveAndCheckBody(AbstractServer server, String to) throws MessagingException, IOException {
-        try (Retriever retriever = new Retriever(server)) {
-            Message[] messages = retriever.getMessages(to);
-            assertThat(messages).hasSize(1);
-            Message message = messages[0];
+    private void retrieveAndCheckBody(AbstractServer server, String to) throws Exception {
+        MailTestSupport.withSingleRetrievedMessage(server, to, message -> {
             assertThat(message.getContentType()).isEqualToIgnoringCase("application/blubb");
 
             // Check content
@@ -98,7 +90,7 @@ public class LargeMessageTest {
 
             // Dump complete mail message. This leads to a FETCH command without section or "len" specified.
             message.writeTo(new ByteArrayOutputStream());
-        }
+        });
     }
 
     private byte[] toByteArray(InputStream contentStream) {

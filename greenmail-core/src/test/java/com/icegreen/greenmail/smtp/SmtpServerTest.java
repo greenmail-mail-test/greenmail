@@ -9,7 +9,6 @@ import com.icegreen.greenmail.smtp.commands.AuthCommand;
 import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
-import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.*;
 import jakarta.mail.internet.InternetAddress;
@@ -36,11 +35,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 public class SmtpServerTest {
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(new ServerSetup[]{ServerSetupTest.SMTP});
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP);
 
     @Test
     public void testSmtpServerBasic() throws MessagingException, IOException {
-        GreenMailUtil.sendTextEmailTest("to@localhost", "from@localhost", "subject", "body");
+        GreenMailUtil.sendTextEmail("to@localhost", "from@localhost", "subject", "body",
+            greenMail.getSmtp().getServerSetup());
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
         assertThat(emails[0].getSubject()).isEqualTo("subject");
@@ -63,7 +63,8 @@ public class SmtpServerTest {
 
         String subject = GreenMailUtil.random();
         String body = GreenMailUtil.random();
-        GreenMailUtil.sendTextEmailTest("test@localhost", "from@localhost", subject, body);
+        GreenMailUtil.sendTextEmail("test@localhost", "from@localhost", subject, body,
+            greenMail.getSmtp().getServerSetup());
         assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
@@ -79,7 +80,8 @@ public class SmtpServerTest {
         Thread sendThread = new Thread(() -> {
             try {
                 Thread.sleep(700);
-                GreenMailUtil.sendTextEmailTest("test@localhost", "from@localhost", "abc", "def");
+                GreenMailUtil.sendTextEmail("test@localhost", "from@localhost", "abc", "def",
+                    greenMail.getSmtp().getServerSetup());
             } catch (Throwable e) {
                 throw new RuntimeException(e);
             }
@@ -98,7 +100,8 @@ public class SmtpServerTest {
         String subject = GreenMailUtil.random();
         String body = GreenMailUtil.random();
         GreenMailUtil.sendAttachmentEmail("test@localhost", "from@localhost", subject, body,
-            new byte[]{0, 1, 2}, "image/gif", "testimage_filename", "testimage_description", ServerSetupTest.SMTP);
+            new byte[]{0, 1, 2}, "image/gif", "testimage_filename", "testimage_description",
+            greenMail.getSmtp().getServerSetup());
         assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
         Message[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
@@ -126,7 +129,8 @@ public class SmtpServerTest {
     @Test
     public void testSmtpServerLeadingPeriods() throws MessagingException, IOException {
         String body = ". body with leading period";
-        GreenMailUtil.sendTextEmailTest("to@localhost", "from@localhost", "subject", body);
+        GreenMailUtil.sendTextEmail("to@localhost", "from@localhost", "subject", body,
+            greenMail.getSmtp().getServerSetup());
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
         assertThat(emails[0].getSubject()).isEqualTo("subject");
@@ -249,7 +253,7 @@ public class SmtpServerTest {
 
         Properties mailProps = new Properties();
         mailProps.setProperty("mail.smtp.from", "<test@localhost> AUTH <somethingidontknow>");
-        Session session = GreenMailUtil.getSession(ServerSetupTest.SMTP, mailProps);
+        Session session = greenMail.getSmtp().createSession(mailProps);
 
         MimeMessage message = new MimeMessage(session);
         message.setContent("body1", "text/plain");
@@ -323,7 +327,8 @@ public class SmtpServerTest {
 
     @Test
     public void testSendToRecipientsDifferingOnlyInCase() {
-        GreenMailUtil.sendTextEmailTest("to@localhost, TO@LOCALHOST", "from@localhost", "subject", "body");
+        GreenMailUtil.sendTextEmail("to@localhost, TO@LOCALHOST", "from@localhost", "subject", "body",
+            greenMail.getSmtp().getServerSetup());
 
         assertThat(greenMail.getReceivedMessages()).hasSize(1);
     }

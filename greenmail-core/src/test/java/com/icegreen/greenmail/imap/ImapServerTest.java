@@ -79,7 +79,7 @@ public class ImapServerTest {
         final String subject = GreenMailUtil.random();
         final String body = GreenMailUtil.random();
         String to = "test@localhost";
-        GreenMailUtil.sendTextEmailSecureTest(to, "from@localhost", subject, body);
+        GreenMailUtil.sendTextEmail(to, "from@localhost", subject, body, greenMail.getSmtps().getServerSetup());
         greenMail.waitForIncomingEmail(5000, 1);
 
         try (Retriever retriever = new Retriever(greenMail.getImaps())) {
@@ -98,7 +98,7 @@ public class ImapServerTest {
         greenMail.setUser(to, password);
         final String subject = GreenMailUtil.random();
         final String body = GreenMailUtil.random();
-        GreenMailUtil.sendTextEmailTest(to, "from@localhost", subject, body);
+        GreenMailUtil.sendTextEmail(to, "from@localhost", subject, body, greenMail.getSmtp().getServerSetup());
         greenMail.waitForIncomingEmail(5000, 1);
 
         try (Retriever retriever = new Retriever(greenMail.getImap())) {
@@ -120,7 +120,7 @@ public class ImapServerTest {
         String subject = GreenMailUtil.random();
         String body = GreenMailUtil.random();
         String to = "test@localhost";
-        GreenMailUtil.sendAttachmentEmail(to, "from@localhost", subject, body, new byte[]{0, 1, 2}, "image/gif", "testimage_filename", "testimage_description", ServerSetupTest.SMTP);
+        GreenMailUtil.sendAttachmentEmail(to, "from@localhost", subject, body, new byte[]{0, 1, 2}, "image/gif", "testimage_filename", "testimage_description", greenMail.getSmtp().getServerSetup());
         greenMail.waitForIncomingEmail(5000, 1);
 
         try (Retriever retriever = new Retriever(greenMail.getImap())) {
@@ -150,7 +150,7 @@ public class ImapServerTest {
     public void testQuota() throws Exception {
         GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject",
-            "Test message", ServerSetupTest.SMTP);
+            "Test message", greenMail.getSmtp().getServerSetup());
         greenMail.waitForIncomingEmail(1);
 
         try (final IMAPStore store = greenMail.getImap().createStore()) {
@@ -234,7 +234,8 @@ public class ImapServerTest {
     @Test
     public void testSetGetFlags() throws MessagingException {
         greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject", "Test message", ServerSetupTest.SMTP);
+        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject", "Test message",
+            greenMail.getSmtp().getServerSetup());
         greenMail.waitForIncomingEmail(1);
 
         try (final IMAPStore store = greenMail.getImap().createStore()) {
@@ -456,7 +457,7 @@ public class ImapServerTest {
 
         for (int i = 0; i < n; i++) {
             GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject #" + i,
-                "Test message", ServerSetupTest.SMTP);
+                "Test message", greenMail.getSmtp().getServerSetup());
         }
         greenMail.waitForIncomingEmail(n);
 
@@ -469,7 +470,7 @@ public class ImapServerTest {
         int msgCount = 3;
         for (int i = 0; i < 3; i++) {
             GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject #" + i,
-                "Test message", ServerSetupTest.SMTP);
+                "Test message", greenMail.getSmtp().getServerSetup());
         }
         greenMail.waitForIncomingEmail(msgCount);
 
@@ -646,10 +647,10 @@ public class ImapServerTest {
         greenMail.setUser("foo@localhost", "pwd");
 
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test UIDFolder",
-            "Test message", ServerSetupTest.SMTP);
+            "Test message", greenMail.getSmtp().getServerSetup());
 
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test UIDFolder 2",
-            "Test message 2", ServerSetupTest.SMTP);
+            "Test message 2", greenMail.getSmtp().getServerSetup());
         try (final IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");
             Folder inboxFolder = store.getFolder("INBOX");
@@ -678,7 +679,7 @@ public class ImapServerTest {
 
         for (int i = 0; i < 6; i++) {
             GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject #" + i,
-                "Test message", ServerSetupTest.SMTP);
+                "Test message", greenMail.getSmtp().getServerSetup());
         }
         try (final IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");
@@ -735,7 +736,7 @@ public class ImapServerTest {
                     // Ignore
                 }
                 GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject", "Test message",
-                    ServerSetupTest.SMTP);
+                    greenMail.getSmtp().getServerSetup());
             }).start();
             ((IMAPFolder) inboxFolder).idle(true);
             assertThat(messages).hasSize(1);

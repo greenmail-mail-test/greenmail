@@ -1,11 +1,10 @@
 package com.icegreen.greenmail.smtp;
 
+import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.SmtpTestClient;
-import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.internet.MimeMessage;
-import org.junit.After;
-import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,18 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * lines into the stored message that a recipient later retrieves.
  */
 public class SmtpReceivedHeaderInjectionTest {
-    private GreenMail greenMail;
-
-    @Before
-    public void setup() {
-        greenMail = new GreenMail(ServerSetupTest.SMTP);
-        greenMail.start();
-    }
-
-    @After
-    public void tearDown() {
-        greenMail.stop();
-    }
+    @Rule
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP);
 
     @Test
     public void heloArgumentCanNotInjectHeaderViaBareLineFeed() throws Exception {

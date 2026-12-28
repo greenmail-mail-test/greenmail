@@ -8,6 +8,7 @@ import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserException;
+import com.icegreen.greenmail.user.UserImpl;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import jakarta.mail.Flags;
@@ -185,6 +186,33 @@ public class Pop3StateTest {
         sessionA2.authenticate("pwd");
         assertThat(sessionA2.isAuthenticated()).isTrue();
         sessionA2.releaseLock();
+    }
+
+    @Test
+    public void authenticateSucceedsWithWrongPasswordWhenAuthNotRequired() throws Exception {
+        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        Pop3State state = new Pop3State(userManager);
+        userManager.setAuthRequired(false);
+
+        state.setUser(userManager.createUser("email@example.com", "user", "pwd"));
+        state.authenticate("pass");
+        try {
+            assertThat(state.isAuthenticated()).isTrue();
+        } finally {
+            state.releaseLock();
+        }
+    }
+
+    @Test
+    public void authenticateFailsWithWrongPasswordWhenAuthRequired() {
+        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        Pop3State state = new Pop3State(userManager);
+        userManager.setAuthRequired(true);
+
+        UserImpl user = new UserImpl("email@example.com", "user", "pwd", null);
+        state.setUser(user);
+        assertThatThrownBy(() -> state.authenticate("pass"))
+            .isInstanceOf(UserException.class);
     }
 
     @FunctionalInterface

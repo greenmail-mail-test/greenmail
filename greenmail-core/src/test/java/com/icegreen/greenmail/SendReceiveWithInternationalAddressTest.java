@@ -31,11 +31,11 @@ public class SendReceiveWithInternationalAddressTest {
     }
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP);
 
     @Test
     public void testSend() throws MessagingException, IOException {
-        Session session = GreenMailUtil.getSession(ServerSetupTest.SMTP, properties);
+        Session session = greenMail.getSmtp().createSession(properties);
         MimeMessage mimeMessage = new MockInternationalizedMimeMessage(session);
         mimeMessage.setSubject("subject");
         mimeMessage.setSentDate(new Date());

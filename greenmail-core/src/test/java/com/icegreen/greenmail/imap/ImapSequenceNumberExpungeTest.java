@@ -8,7 +8,6 @@ import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.FetchProfile;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
-import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.UIDFolder;
 import org.eclipse.angus.mail.imap.IMAPFolder;
@@ -16,7 +15,6 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.List;
-import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -53,19 +51,15 @@ public class ImapSequenceNumberExpungeTest {
         }
         assertThat(greenMail.waitForIncomingEmail(1000, 10)).isTrue();
 
-        Properties props = new Properties();
-        Session session = Session.getInstance(props);
-        int port = greenMail.getImap().getPort();
-
         // Session A: open folder and fetch messages by UID range 6-10
-        try (Store storeA = session.getStore("imap")) {
-            storeA.connect("127.0.0.1", port, "a", "secret");
+        try (Store storeA = greenMail.getImap().createStore()) {
+            storeA.connect("a", "secret");
             try (IMAPFolder folderA = (IMAPFolder) storeA.getFolder("INBOX")) {
                 folderA.open(Folder.READ_WRITE);
 
                 // Session B: expunge message 1
-                try (Store storeB = session.getStore("imap")) {
-                    storeB.connect("127.0.0.1", port, "a", "secret");
+                try (Store storeB = greenMail.getImap().createStore()) {
+                    storeB.connect("a", "secret");
                     Folder folderB = storeB.getFolder("INBOX");
                     folderB.open(Folder.READ_WRITE);
                     try {
@@ -114,19 +108,15 @@ public class ImapSequenceNumberExpungeTest {
         }
         assertThat(greenMail.waitForIncomingEmail(1000, 10)).isTrue();
 
-        Properties props = new Properties();
-        Session session = Session.getInstance(props);
-        int port = greenMail.getImap().getPort();
-
         // Session A: open folder
-        try (Store storeA = session.getStore("imap")) {
-            storeA.connect("127.0.0.1", port, "a", "secret");
+        try (Store storeA = greenMail.getImap().createStore()) {
+            storeA.connect("a", "secret");
             try (IMAPFolder folderA = (IMAPFolder) storeA.getFolder("INBOX")) {
                 folderA.open(Folder.READ_WRITE);
 
                 // Session B: expunge message 1
-                try (Store storeB = session.getStore("imap")) {
-                    storeB.connect("127.0.0.1", port, "a", "secret");
+                try (Store storeB = greenMail.getImap().createStore()) {
+                    storeB.connect("a", "secret");
                     Folder folderB = storeB.getFolder("INBOX");
                     folderB.open(Folder.READ_WRITE);
                     try {

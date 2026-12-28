@@ -1,12 +1,12 @@
 package com.icegreen.greenmail;
 
+import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.test.Pop3TestClient;
 import com.icegreen.greenmail.test.SmtpTestClient;
-import com.icegreen.greenmail.util.GreenMail;
+import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
-import org.junit.After;
-import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.List;
@@ -18,22 +18,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * as the TLS layer should already be active after the first upgrade.
  */
 public class StartTlsDoubleRejectionIT {
-    private GreenMail greenMail;
-
-    @Before
-    public void setup() {
-        greenMail = new GreenMail(ServerSetupTest.SMTP_POP3_IMAP);
-        greenMail.getSmtp().getServerSetup().setStartTlsEnabled(true);
-        greenMail.getImap().getServerSetup().setStartTlsEnabled(true);
-        greenMail.getPop3().getServerSetup().setStartTlsEnabled(true);
-        greenMail.start();
-        greenMail.setUser("user@localhost", "user", "secret");
-    }
-
-    @After
-    public void tearDown() {
-        greenMail.stop();
-    }
+    @Rule
+    public final GreenMailRule greenMail = new GreenMailRule(
+        ServerSetup.createCopy(ServerSetupTest.SMTP_POP3_IMAP, setup -> setup.startTlsEnabled(true)));
 
     @Test
     public void smtpRejectsDoubleStartTls() throws Exception {

@@ -1,33 +1,23 @@
 package com.icegreen.greenmail;
 
+import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.test.Pop3TestClient;
 import com.icegreen.greenmail.test.SmtpTestClient;
-import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
-import org.junit.After;
-import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class StartTlsDisabledRejectionIT {
-    private GreenMail greenMail;
-
-    @Before
-    public void setup() {
-        ServerSetup smtp = ServerSetupTest.SMTP.startTlsEnabled(false).dynamicPort();
-        ServerSetup pop3 = ServerSetupTest.POP3.startTlsEnabled(false).dynamicPort();
-        ServerSetup imap = ServerSetupTest.IMAP.startTlsEnabled(false).dynamicPort();
-        greenMail = new GreenMail(new ServerSetup[]{smtp, pop3, imap});
-        greenMail.start();
-    }
-
-    @After
-    public void tearDown() {
-        greenMail.stop();
-    }
+    @Rule
+    public final GreenMailRule greenMail = new GreenMailRule(new ServerSetup[]{
+        ServerSetupTest.SMTP.startTlsEnabled(false).dynamicPort(),
+        ServerSetupTest.POP3.startTlsEnabled(false).dynamicPort(),
+        ServerSetupTest.IMAP.startTlsEnabled(false).dynamicPort()
+    });
 
     @Test
     public void smtpRejectsStartTlsWhenDisabled() throws Exception {

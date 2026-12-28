@@ -9,7 +9,6 @@ import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.ServerSetupTest;
-import jakarta.mail.Address;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
@@ -38,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 public class ImapSearchTest {
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.ALL);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void testSearch() throws Exception {
@@ -48,9 +47,8 @@ public class ImapSearchTest {
         MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
         Flags fooFlags = new Flags();
         fooFlags.add("foo");
-        storeSearchTestMessages(greenMail.getImap().createSession(), folder, fooFlags);
-
-        greenMail.waitForIncomingEmail(2);
+        ImapSearchTestSupport.storeSearchTestMessages(
+            greenMail.getImap().createSession(), folder, fooFlags, getSampleDate());
 
         try (final Store store = greenMail.getImap().createStore()) {
             store.connect("to1@localhost", "pwd");
@@ -232,8 +230,8 @@ public class ImapSearchTest {
         GreenMailUser user = greenMail.setUser("to1@localhost", "pwd");
         Session session = greenMail.getImap().createSession();
         MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        storeMessage(session, folder, "to1@localhost", "from@localhost", "small", "content");
-        storeMessage(session, folder, "to1@localhost", "from@localhost", "large", "content".repeat(100));
+        ImapSearchTestSupport.storeMessage(session, folder, "to1@localhost", "from@localhost", "small", "content");
+        ImapSearchTestSupport.storeMessage(session, folder, "to1@localhost", "from@localhost", "large", "content".repeat(100));
 
         try (final Store store = greenMail.getImap().createStore()) {
             store.connect("to1@localhost", "pwd");
@@ -263,10 +261,10 @@ public class ImapSearchTest {
         GreenMailUser user = greenMail.setUser(to, "pwd");
         Session session = greenMail.getImap().createSession();
         MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        storeMessage(session, folder, to, from, subject, content); // Match
-        storeMessage(session, folder, to, from, subject, content); // Match
-        storeMessage(session, folder, to, from, "No-match", content); // No match
-        storeMessage(session, folder, "otheraddress@localhost", "otheraddress@localhost", subject, content); // No match
+        ImapSearchTestSupport.storeMessage(session, folder, to, from, subject, content); // Match
+        ImapSearchTestSupport.storeMessage(session, folder, to, from, subject, content); // Match
+        ImapSearchTestSupport.storeMessage(session, folder, to, from, "No-match", content); // No match
+        ImapSearchTestSupport.storeMessage(session, folder, "otheraddress@localhost", "otheraddress@localhost", subject, content); // No match
         assertThat(folder.getMessageCount()).isEqualTo(4);
 
         // Run search test
@@ -344,16 +342,6 @@ public class ImapSearchTest {
         }
     }
 
-    private void storeMessage(Session session, MailFolder folder, String to, String from, String subject, String content)
-            throws Exception {
-        MimeMessage message = new MimeMessage(session);
-        message.setSubject(subject);
-        message.setText(content);
-        message.setFrom(new InternetAddress(from));
-        message.setRecipient(Message.RecipientType.TO, new InternetAddress(to));
-        folder.store(message);
-    }
-
     private void testSentDateTerms(Folder imapFolder, Message... m) throws Exception {
         // m0.sentDate : now()
         // m1.sentDate : now()
@@ -418,85 +406,4 @@ public class ImapSearchTest {
             assertThat(expectedResults[i]).isSameAs(imapMessages[i]);
         }
     }
-
-    /**
-     * Create messages in folder
-     *
-     * @param session Session to set on the messages
-     * @param folder  Folder to add to
-     * @param flags   Flags to set on both messages
-     */
-    private void storeSearchTestMessages(Session session, MailFolder folder, Flags flags) throws Exception {
-        MimeMessage message0 = new MimeMessage(session);
-        message0.setSubject("#0 test0Search");
-        message0.setText("content#0");
-        setRecipients(message0, Message.RecipientType.TO, "to", 1, 2);
-        setRecipients(message0, Message.RecipientType.CC, "cc", 1, 2);
-        setRecipients(message0, Message.RecipientType.BCC, "bcc", 1, 2);
-        message0.setFrom(new InternetAddress("from2@localhost"));
-        message0.setFlag(Flags.Flag.ANSWERED, true);
-        message0.setFlags(flags, true);
-        folder.store(message0);
-
-        MimeMessage message1 = new MimeMessage(session);
-        message1.setSubject("#1 test0Search test1Search \u00c4\u00e4\u03A0", "UTF-8");
-        message1.setText("content#1 \u00c4\u00e4\u03A0", "UTF-8");
-        setRecipients(message1, Message.RecipientType.TO, "to", 1, 3);
-        setRecipients(message1, Message.RecipientType.CC, "cc", 1, 3);
-        setRecipients(message1, Message.RecipientType.BCC, "bcc", 1, 3);
-        message1.setFrom(new InternetAddress("from3@localhost"));
-        message1.setFlag(Flags.Flag.ANSWERED, false);
-        folder.store(message1);
-
-        MimeMessage message2 = new MimeMessage(session);
-        message2.setSubject("#2 OR search : foo");
-        message2.setText("content#2 foo");
-        setRecipients(message2, Message.RecipientType.TO, "to", 3);
-        setRecipients(message2, Message.RecipientType.CC, "cc", 4);
-        setRecipients(message2, Message.RecipientType.BCC, "bcc", 5);
-        message2.setFrom(new InternetAddress("from4@localhost"));
-        message2.setFlag(Flags.Flag.ANSWERED, false);
-        message2.setFlags(flags, false);
-        folder.store(message2);
-
-        MimeMessage message3 = new MimeMessage(session);
-        message3.setSubject("#3 OR search : bar");
-        message3.setText("content#3 bar");
-        setRecipients(message3, Message.RecipientType.TO, "to", 3);
-        setRecipients(message3, Message.RecipientType.CC, "cc", 4);
-        setRecipients(message3, Message.RecipientType.BCC, "bcc", 5);
-        message3.setFrom(new InternetAddress("from5@localhost"));
-        message3.setFlag(Flags.Flag.ANSWERED, false);
-        message3.setFlags(flags, false);
-        folder.store(message3);
-
-        MimeMessage message4 = new MimeMessage(session);
-        message4.setSubject("#4 with received date");
-        message4.setText("content#4 received date");
-        folder.appendMessage(message4, new Flags(), getSampleDate());
-
-        MimeMessage message5 = new MimeMessage(session);
-        message5.setSubject("#5 with sent date");
-        message5.setText("content#5 sent date");
-        message5.setSentDate(getSampleDate());
-        folder.store(message5);
-    }
-
-    /**
-     * Set the recipient list of this message to a list containing two recipients of the specified type.
-     *
-     * @param message       Message to modify
-     * @param recipientType Type of recipient to set
-     * @param prefix        Prefix for recipient names. For prefix "to" and indexes {1,2} the actual names will be e.g. "to1@localhost", "to2@locahost"
-     * @param indexes       List of indexes for which the addresses are generated, see doc for prefix
-     */
-    private void setRecipients(MimeMessage message, Message.RecipientType recipientType, String prefix, int... indexes)
-            throws MessagingException {
-        Address[] arr = new InternetAddress[indexes.length];
-        for (int i = 0; i < arr.length; i++) {
-            arr[i] = new InternetAddress(prefix + indexes[i] + "@localhost");
-        }
-        message.setRecipients(recipientType, arr);
-    }
-
 }
