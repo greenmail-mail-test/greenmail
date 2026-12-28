@@ -14,7 +14,7 @@ public class MailboxNameLiteralTest {
     private static final String CRLF = "\r\n";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     /**
      * A mailbox name is an astring, so the quoted and the literal form of the same octets

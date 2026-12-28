@@ -15,14 +15,12 @@ import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
-import jakarta.mail.Session;
 import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.List;
-import java.util.Properties;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
@@ -476,12 +474,7 @@ public class SelectAndExamineCommandTest {
         GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "subject", "body",
             greenMail.getSmtp().getServerSetup());
 
-        Properties props = new Properties();
-        props.setProperty("mail.imap.host", greenMail.getImap().getBindTo());
-        props.setProperty("mail.imap.port", String.valueOf(greenMail.getImap().getPort()));
-        Session mailSession = Session.getInstance(props);
-
-        try (IMAPStore store = (IMAPStore) mailSession.getStore("imap")) {
+        try (IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");
             IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
 

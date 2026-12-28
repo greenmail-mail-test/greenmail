@@ -1,8 +1,8 @@
 package com.icegreen.greenmail;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
+import com.icegreen.greenmail.test.MailTestSupport;
 import com.icegreen.greenmail.util.GreenMailUtil;
-import com.icegreen.greenmail.util.Retriever;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
@@ -13,7 +13,6 @@ import org.junit.Test;
 import java.io.*;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,24 +22,24 @@ public class SendReceiveWithDifferentEncodingsTest {
     public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_POP3);
 
     @Test
-    public void testSendUtf8EncodedMessage() throws MessagingException, IOException {
+    public void testSendUtf8EncodedMessage() throws Exception {
         testSendingAndRetrievingMaintainsEncoding(StandardCharsets.UTF_8);
     }
 
     @Test
-    public void testSendIso8859EncodedMessage() throws MessagingException, IOException {
+    public void testSendIso8859EncodedMessage() throws Exception {
         testSendingAndRetrievingMaintainsEncoding(StandardCharsets.ISO_8859_1);
     }
 
-    private void testSendingAndRetrievingMaintainsEncoding(Charset charset) throws MessagingException, IOException {
-        Session session = GreenMailUtil.getSession(ServerSetupTest.SMTP, new Properties());
+    private void testSendingAndRetrievingMaintainsEncoding(Charset charset) throws Exception {
+        Session session = greenMail.getSmtp().createSession();
         MimeMessage mimeMessage = new MimeMessage(session, mailDataInputStream(charset));
         GreenMailUtil.sendMimeMessage(mimeMessage);
         String sentMailText = new String(getBytes(mimeMessage), charset);
         assertThat(sentMailText).contains("Schön");
         assertThat(greenMail.waitForIncomingEmail(1000, 1)).isTrue();
-        try (Retriever retriever = new Retriever(greenMail.getPop3())) {
-            MimeMessage receivedMessage = (MimeMessage) retriever.getMessages("bar@example.com")[0];
+        MailTestSupport.withSingleRetrievedMessage(greenMail.getPop3(), "bar@example.com", message -> {
+            MimeMessage receivedMessage = (MimeMessage) message;
 
             // Verify that the Message's raw data is in the correct encoding
             String receivedPureMessage = new String(getBytes(receivedMessage), charset);
@@ -50,7 +49,7 @@ public class SendReceiveWithDifferentEncodingsTest {
             // Note that here, we retrieve a String without explicitly providing the encoding.
             String content = (String) receivedMessage.getContent();
             assertThat(content).contains("Schön");
-        }
+        });
     }
 
     /**

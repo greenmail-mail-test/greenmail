@@ -10,7 +10,6 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import jakarta.mail.*;
-import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.*;
 
@@ -24,7 +23,7 @@ import static org.assertj.core.api.Assertions.*;
 public class ImapSortTest {
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.ALL);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void testSort() throws Exception {
@@ -34,9 +33,7 @@ public class ImapSortTest {
         MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
         Flags fooFlags = new Flags();
         fooFlags.add("foo");
-        storeSortTestMessages(greenMail.getImap().createSession(), folder, fooFlags);
-
-        greenMail.waitForIncomingEmail(2);
+        ImapSearchTestSupport.storeSortTestMessages(greenMail.getImap().createSession(), folder, fooFlags);
 
         try (final Store store = greenMail.getImap().createStore()) {
             store.connect("to1@localhost", "pwd");
@@ -97,8 +94,6 @@ public class ImapSortTest {
         msgE.setText("content");
         folder.store(msgE);
 
-        greenMail.waitForIncomingEmail(5);
-
         try (final Store store = greenMail.getImap().createStore()) {
             store.connect("to2@localhost", "pwd");
             IMAPFolder imapFolder = (IMAPFolder) store.getFolder("INBOX");
@@ -142,55 +137,5 @@ public class ImapSortTest {
             assertThat(sortedMessages[0].getSubject()).isEqualTo("larger body");
             assertThat(sortedMessages[1].getSubject()).isEqualTo("larger headers");
         }
-    }
-
-    /**
-     * Create the two messages with different recipients, etc. for testing and add them to the folder.
-     *
-     * @param session Session to set on the messages
-     * @param folder Folder to add to
-     * @param flags Flags to set on both messages
-     */
-    private void storeSortTestMessages(Session session, MailFolder folder, Flags flags) throws Exception {
-        MimeMessage message1 = new MimeMessage(session);
-        message1.setSubject("Re: testB");
-        message1.setText("content");
-
-        int[] message1RecipientsSuffixes = new int[]{1, 2};
-        setRecipients(message1, Message.RecipientType.TO, "to", message1RecipientsSuffixes);
-        setRecipients(message1, Message.RecipientType.CC, "cc", message1RecipientsSuffixes);
-        setRecipients(message1, Message.RecipientType.BCC, "bcc", message1RecipientsSuffixes);
-        message1.setFrom(new InternetAddress("from2@localhost"));
-        message1.setFlag(Flags.Flag.ANSWERED, true);
-        message1.setFlags(flags, true);
-        folder.store(message1);
-
-        MimeMessage message2 = new MimeMessage(session);
-        message2.setSubject("testA");
-        message2.setText("content");
-        int[] message2RecipientsSuffixes = new int[]{2, 3};
-        setRecipients(message2, Message.RecipientType.TO, "to", message2RecipientsSuffixes);
-        setRecipients(message2, Message.RecipientType.CC, "cc", message2RecipientsSuffixes);
-        setRecipients(message2, Message.RecipientType.BCC, "bcc", message2RecipientsSuffixes);
-        message2.setFrom(new InternetAddress("from3@localhost"));
-        message2.setFlag(Flags.Flag.ANSWERED, false);
-        folder.store(message2);
-    }
-
-    /**
-     * Set the recipient list of this message to a list containing two recipients of the specified type.
-     *
-     * @param message       Message to modify
-     * @param recipientType Type of recipient to set
-     * @param prefix        Prefix for recipient names. For prefix "to" and indexes {1,2} the actual names will be e.g. "to1@localhost", "to2@locahost"
-     * @param indexes       List of indexes for which the addresses are generated, see doc for prefix
-     */
-    private void setRecipients(MimeMessage message, Message.RecipientType recipientType, String prefix, int... indexes)
-            throws MessagingException {
-        Address[] arr = new InternetAddress[indexes.length];
-        for (int i = 0; i < arr.length; i++) {
-            arr[i] = new InternetAddress(prefix + indexes[i] + "@localhost");
-        }
-        message.setRecipients(recipientType, arr);
     }
 }

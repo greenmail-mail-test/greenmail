@@ -45,9 +45,9 @@ public class FetchCommandTest {
             mixed.addBodyPart(textPart);
         }
         GreenMailUtil.sendMessageBody("foo@localhost", "from@localhost",
-            "Muxed multiparts", alternative, null, ServerSetupTest.SMTP);
+            "Muxed multiparts", alternative, null, greenMail.getSmtp().getServerSetup());
 
-        greenMail.waitForIncomingEmail(1);
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
     }
 
     @Test

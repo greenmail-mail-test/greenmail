@@ -2,8 +2,8 @@ package com.icegreen.greenmail.specificmessages;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.server.AbstractServer;
+import com.icegreen.greenmail.test.MailTestSupport;
 import com.icegreen.greenmail.util.GreenMailUtil;
-import com.icegreen.greenmail.util.Retriever;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.Rule;
@@ -66,16 +66,12 @@ public class EscapingTest {
      */
     private void retrieveAndCheck(AbstractServer server, String to, String from, String subject)
             throws MessagingException {
-        try (Retriever retriever = new Retriever(server)) {
-            Message[] messages = retriever.getMessages(to);
-            assertThat(messages).hasSize(1);
-            Message message = messages[0];
-
+        MailTestSupport.withSingleRetrievedMessage(server, to, message -> {
             // Message subject
             assertThat(message.getSubject()).isEqualTo(subject);
             assertThat(message.getAllRecipients()[0]).hasToString(to);
             assertThat(message.getFrom()[0]).hasToString(from);
-        }
+        });
     }
 
     /* Utility class that extends MimeMessage forcing every message-id to contain characters that need to be properly escaped

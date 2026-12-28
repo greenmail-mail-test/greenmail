@@ -15,8 +15,8 @@ public class GreenMailConfigurationTest {
         GreenMail greenMail = new GreenMail(ServerSetupTest.IMAP).withConfiguration(
                 testUsersAccessibleConfig()
         );
-        greenMail.start();
         try {
+            greenMail.start();
             GreenMailConfigurationTestBase.testUsersAccessible(greenMail);
         } finally {
             greenMail.stop();

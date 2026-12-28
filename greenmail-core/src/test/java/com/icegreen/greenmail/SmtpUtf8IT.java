@@ -1,7 +1,7 @@
 package com.icegreen.greenmail;
 
+import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.SmtpTestClient;
-import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
@@ -9,8 +9,7 @@ import jakarta.mail.Session;
 import jakarta.mail.Transport;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
-import org.junit.After;
-import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -19,18 +18,8 @@ import java.util.Properties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class SmtpUtf8IT {
-    private GreenMail greenMail;
-
-    @Before
-    public void setup() {
-        greenMail = new GreenMail(ServerSetupTest.SMTP);
-        greenMail.start();
-    }
-
-    @After
-    public void tearDown() {
-        greenMail.stop();
-    }
+    @Rule
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP);
 
     @Test
     public void testSmtpUtf8() throws Exception {
@@ -65,12 +54,10 @@ public class SmtpUtf8IT {
     @Test
     public void testSmtpUtf8ViaJavaMail() throws MessagingException {
         Properties props = new Properties();
-        props.setProperty("mail.smtp.host", ServerSetupTest.SMTP.getBindAddress());
-        props.setProperty("mail.smtp.port", String.valueOf(ServerSetupTest.SMTP.getPort()));
         props.setProperty("mail.mime.allowutf8", "true");
         props.setProperty("mail.smtp.smtputf8", "true");
 
-        Session session = Session.getInstance(props);
+        Session session = greenMail.getSmtp().createSession(props);
         MimeMessage message = new MimeMessage(session);
         message.setFrom(new InternetAddress("fóó@localhost"));
         message.addRecipient(Message.RecipientType.TO, new InternetAddress("bár@localhost"));
