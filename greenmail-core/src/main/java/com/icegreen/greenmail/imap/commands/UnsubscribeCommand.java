@@ -13,15 +13,16 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 
 /**
- * Handles processing for the UNSUBSCRIBE imap command.
+ * Handles processing for the UNSUBSCRIBE imap command (RFC 3501 §6.3.7).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
 class UnsubscribeCommand extends AuthenticatedStateCommand {
     public static final String NAME = "UNSUBSCRIBE";
+    public static final String ARGS = "<mailbox>";
 
     UnsubscribeCommand() {
-        super(NAME, "<mailbox>");
+        super(NAME, ARGS);
     }
 
     @Override
@@ -32,7 +33,7 @@ class UnsubscribeCommand extends AuthenticatedStateCommand {
         String mailboxName = parser.mailbox(request);
         parser.endLine(request);
 
-        session.getHost().unsubscribe(session.getUser(), mailboxName);
+        getHost(session).unsubscribe(session.getUser(), mailboxName);
         session.unsolicitedResponses(response);
         response.commandComplete(this);
     }

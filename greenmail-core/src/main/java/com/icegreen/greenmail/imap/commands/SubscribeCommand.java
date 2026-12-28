@@ -13,15 +13,16 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 
 /**
- * Handles processing for the SUBSCRIBE imap command.
+ * Handles processing for the SUBSCRIBE imap command (RFC 3501 §6.3.6).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
 class SubscribeCommand extends AuthenticatedStateCommand {
     public static final String NAME = "SUBSCRIBE";
+    public static final String ARGS = "<mailbox>";
 
     SubscribeCommand() {
-        super(NAME, "<mailbox>");
+        super(NAME, ARGS);
     }
 
     @Override
@@ -32,7 +33,7 @@ class SubscribeCommand extends AuthenticatedStateCommand {
         String mailboxName = parser.mailbox(request);
         parser.endLine(request);
 
-        session.getHost().subscribe(session.getUser(), mailboxName);
+        getHost(session).subscribe(session.getUser(), mailboxName);
         session.unsolicitedResponses(response);
         response.commandComplete(this);
     }
