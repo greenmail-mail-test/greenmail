@@ -38,20 +38,20 @@ public class ExampleSendReceiveMessageWithInlineAttachmentTest {
     }
 
     private void fetchEmailWithInlineAttachment() throws MessagingException, IOException {
-        Store store = connectToIMAPServer();
-        Folder folder = openFolder(store, "INBOX");
+        try (Store store = connectToIMAPServer();
+             Folder folder = openFolder(store, "INBOX")) {
+            Message[] messages = folder.getMessages();
+            assertThat(messages).hasSize(1);
+            assertThat(messages[0].getContentType()).startsWith("multipart/mixed;");
 
-        Message[] messages = folder.getMessages();
-        assertThat(messages).hasSize(1);
-        assertThat(messages[0].getContentType()).startsWith("multipart/mixed;");
+            final Multipart part = (Multipart) messages[0].getContent();
+            assertThat(part.getCount()).isEqualTo(1);
 
-        final Multipart part = (Multipart) messages[0].getContent();
-        assertThat(part.getCount()).isEqualTo(1);
-
-        final BodyPart bodyPart = part.getBodyPart(0);
-        assertThat(bodyPart.getContentType()).isEqualTo("text/plain; charset=us-ascii");
-        assertThat(bodyPart.getDisposition()).isEqualTo("inline");
-        assertThat(bodyPart.getContent()).isEqualTo("This is some text to be displayed inline");
+            final BodyPart bodyPart = part.getBodyPart(0);
+            assertThat(bodyPart.getContentType()).isEqualTo("text/plain; charset=us-ascii");
+            assertThat(bodyPart.getDisposition()).isEqualTo("inline");
+            assertThat(bodyPart.getContent()).isEqualTo("This is some text to be displayed inline");
+        }
     }
 
     private Folder openFolder(Store store, String folderName) throws MessagingException {

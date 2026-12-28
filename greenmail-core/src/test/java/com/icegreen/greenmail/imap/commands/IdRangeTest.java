@@ -32,7 +32,7 @@ public class IdRangeTest {
         assertThat(IdRange.SEQUENCE.matcher(sequenceSetText).matches()).isTrue();
         sequenceSet = IdRange.parseRangeSequence(sequenceSetText);
         assertThat(sequenceSet).hasSize(1);
-        assertThat(new IdRange(2,5)).isEqualTo(sequenceSet.get(0));
+        assertThat(sequenceSet.get(0)).isEqualTo(new IdRange(2, 5));
 
         sequenceSetText = "1,3";
         assertThat(IdRange.SEQUENCE.matcher(sequenceSetText).matches()).isTrue();
@@ -45,7 +45,7 @@ public class IdRangeTest {
         assertThat(IdRange.SEQUENCE.matcher(sequenceSetText).matches()).isTrue();
         sequenceSet = IdRange.parseRangeSequence(sequenceSetText);
         assertThat(sequenceSet).hasSize(2);
-        assertThat(new IdRange(4, VALUE_WILDCARD)).isEqualTo(sequenceSet.get(0));
+        assertThat(sequenceSet.get(0)).isEqualTo(new IdRange(4, VALUE_WILDCARD));
         assertThat(sequenceSet.get(1)).isEqualTo(new IdRange(8));
 
         sequenceSetText ="1,4:*";
@@ -53,14 +53,14 @@ public class IdRangeTest {
         sequenceSet = IdRange.parseRangeSequence(sequenceSetText);
         assertThat(sequenceSet).hasSize(2);
         assertThat(sequenceSet.get(0)).isEqualTo(new IdRange(1));
-        assertThat(new IdRange(4, VALUE_WILDCARD)).isEqualTo(sequenceSet.get(1));
+        assertThat(sequenceSet.get(1)).isEqualTo(new IdRange(4, VALUE_WILDCARD));
 
         sequenceSetText ="1,2:4,8";
         assertThat(IdRange.SEQUENCE.matcher(sequenceSetText).matches()).isTrue();
         sequenceSet = IdRange.parseRangeSequence(sequenceSetText);
         assertThat(sequenceSet).hasSize(3);
         assertThat(sequenceSet.get(0)).isEqualTo(new IdRange(1));
-        assertThat(new IdRange(2, 4)).isEqualTo(sequenceSet.get(1));
+        assertThat(sequenceSet.get(1)).isEqualTo(new IdRange(2, 4));
         assertThat(sequenceSet.get(2)).isEqualTo(new IdRange(8));
 
         // Max unsigned 32-bit nz-number (RFC 3501 §9)

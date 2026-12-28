@@ -51,23 +51,10 @@ public class DateTest {
     private void retrieveAndCheck(AbstractServer server, String to, Date sentDate, boolean checkReceivedDate)
             throws MessagingException {
         MailTestSupport.withSingleRetrievedMessage(server, to, message -> {
-            assertThat(milliSecondDateDiff(message.getSentDate(), sentDate)).isLessThan(3000L);
+            assertThat(message.getSentDate()).isCloseTo(sentDate, 3000L);
             if (checkReceivedDate) {
-                assertThat(milliSecondDateDiff(message.getReceivedDate(), new Date())).isLessThan(3000L);
+                assertThat(message.getReceivedDate()).isCloseTo(new Date(), 3000L);
             }
         });
-    }
-
-    /**
-     * Difference in milliseconds between the two given dates
-     *
-     * @param date1 First date
-     * @param date2 Second date
-     * @return Difference, always positive
-     */
-
-    private long milliSecondDateDiff(Date date1, Date date2) {
-        long diff = date1.getTime() - date2.getTime();
-        return Math.abs(diff);
     }
 }

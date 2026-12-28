@@ -25,6 +25,11 @@ import org.junit.Test;
 import java.io.ByteArrayOutputStream;
 import java.util.Date;
 import java.util.Properties;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.icegreen.greenmail.util.GreenMailUtil.createTextEmail;
 import static jakarta.mail.Flags.Flag.DELETED;
@@ -74,7 +79,7 @@ public class ImapServerTest {
     }
 
     @Test
-    public void testImapsReceive() throws Throwable {
+    public void testImapsReceive() throws Exception {
         assertThat(greenMail.getImaps()).isNotNull();
         final String subject = GreenMailUtil.random();
         final String body = GreenMailUtil.random();
@@ -158,7 +163,7 @@ public class ImapServerTest {
              try(final IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX")) {
                  folder.open(Folder.READ_ONLY);
                  Message[] msgs = folder.getMessages();
-                 assertThat(null != msgs && msgs.length == 1).isTrue();
+                 assertThat(msgs).hasSize(1);
 
                  Quota[] initialQuota = store.getQuota("INBOX");
                  assertThat(initialQuota).isEmpty();
@@ -246,7 +251,7 @@ public class ImapServerTest {
             folder.open(Folder.READ_WRITE);
             try {
                 Message[] msgs = folder.getMessages();
-                assertThat(null != msgs && msgs.length == 1).isTrue();
+                assertThat(msgs).hasSize(1);
 
                 Message m = msgs[0];
 
@@ -268,7 +273,7 @@ public class ImapServerTest {
             folder.open(Folder.READ_ONLY);
             try {
                 Message[] msgs = folder.getMessages();
-                assertThat(null != msgs && msgs.length == 1).isTrue();
+                assertThat(msgs).hasSize(1);
                 Message m = msgs[0];
                 Flags f = m.getFlags();
                 assertThat(f.contains(Flags.Flag.DRAFT)).isTrue();
@@ -710,45 +715,46 @@ public class ImapServerTest {
     }
 
     @Test(timeout = 10000)
-    public void testIdle() throws MessagingException {
+    public void testIdle() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         try (final IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");
-            Folder inboxFolder = store.getFolder("INBOX");
-            inboxFolder.open(Folder.READ_ONLY);
-            int[] messages = new int[]{0};
-            MessageCountListener listener = new MessageCountListener() {
-                @Override
-                public void messagesRemoved(MessageCountEvent e) {
-                }
+            try (Folder inboxFolder = store.getFolder("INBOX")) {
+                inboxFolder.open(Folder.READ_ONLY);
+                AtomicInteger addedMessageNumber = new AtomicInteger(0);
+                MessageCountListener listener = new MessageCountListener() {
+                    @Override
+                    public void messagesRemoved(MessageCountEvent e) {
+                    }
 
-                @Override
-                public void messagesAdded(MessageCountEvent e) {
-                    messages[0] = e.getMessages()[0].getMessageNumber();
-                }
-            };
-            inboxFolder.addMessageCountListener(listener);
-            new Thread(() -> {
-                try {
+                    @Override
+                    public void messagesAdded(MessageCountEvent e) {
+                        addedMessageNumber.set(e.getMessages()[0].getMessageNumber());
+                    }
+                };
+                inboxFolder.addMessageCountListener(listener);
+                Future<?> sendFuture = executor.submit(() -> {
                     Thread.sleep(100);
-                } catch (InterruptedException e1) {
-                    // Ignore
-                }
-                GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject", "Test message",
-                    greenMail.getSmtp().getServerSetup());
-            }).start();
-            ((IMAPFolder) inboxFolder).idle(true);
-            assertThat(messages).hasSize(1);
-            assertThat(messages[0]).isPositive();
-            inboxFolder.close();
+                    GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject", "Test message",
+                        greenMail.getSmtp().getServerSetup());
+                    return null;
+                });
+                ((IMAPFolder) inboxFolder).idle(true);
+                sendFuture.get(5, TimeUnit.SECONDS);
+                assertThat(addedMessageNumber.get()).isPositive();
+            }
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
     @Test
     public void testSendWithCC() throws MessagingException {
         GreenMailUser userTo = greenMail.setUser("to-user@localhost", "pwd");
-        GreenMailUser userCC = greenMail.setUser("cc-userTo@locahost", "other-pwd");
+        GreenMailUser userCC = greenMail.setUser("cc-userTo@localhost", "other-pwd");
 
         // Create and send test mail
         final MimeMessage email = createTextEmail(userTo.getEmail(), userTo.getEmail(), "testSendWithCC",
@@ -783,7 +789,7 @@ public class ImapServerTest {
     }
 
     @Test
-    public void testXoauth2() throws Throwable {
+    public void testXoauth2() throws Exception {
         Properties props = new Properties();
         props.put("mail.imap.auth.mechanisms", "XOAUTH2");
         final GreenMailUser user = greenMail.setUser("someuser@example.com",

@@ -135,13 +135,13 @@ public class ImapSearchTest {
             // Search Subject
             imapMessages = imapFolder.search(new SubjectTerm("test0Search"));
             assertThat(imapMessages).hasSize(2);
-            assertThat(m0).isSameAs(imapMessages[0]);
+            assertThat(imapMessages[0]).isSameAs(m0);
             imapMessages = imapFolder.search(new SubjectTerm("TeSt0Search")); // Case insensitive
             assertThat(imapMessages).hasSize(2);
-            assertThat(m0).isSameAs(imapMessages[0]);
+            assertThat(imapMessages[0]).isSameAs(m0);
             imapMessages = imapFolder.search(new SubjectTerm("0S"));
             assertThat(imapMessages).hasSize(2);
-            assertThat(m0).isSameAs(imapMessages[0]);
+            assertThat(imapMessages[0]).isSameAs(m0);
             imapMessages = imapFolder.search(new SubjectTerm("not found"));
             assertThat(imapMessages).isEmpty();
             imapMessages = imapFolder.search(new SubjectTerm("test"));
@@ -150,13 +150,13 @@ public class ImapSearchTest {
             //Search OrTerm - Search Subject which contains test0Search OR nonexistent
             imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("test0Search"), new SubjectTerm("nonexistent")));
             assertThat(imapMessages).hasSize(2);
-            assertThat(m0).isSameAs(imapMessages[0]);
+            assertThat(imapMessages[0]).isSameAs(m0);
 
             // OrTerm : two matching sub terms
             imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("foo"), new SubjectTerm("bar")));
             assertThat(imapMessages).hasSize(2);
-            assertThat(m2).isSameAs(imapMessages[0]);
-            assertThat(m3).isSameAs(imapMessages[1]);
+            assertThat(imapMessages[0]).isSameAs(m2);
+            assertThat(imapMessages[1]).isSameAs(m3);
 
             // OrTerm : no matching
             imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("nothing"), new SubjectTerm("nil")));
@@ -165,7 +165,7 @@ public class ImapSearchTest {
             //Search AndTerm - Search Subject which contains test0Search AND test1Search
             imapMessages = imapFolder.search(new AndTerm(new SubjectTerm("test0Search"), new SubjectTerm("test1Search")));
             assertThat(imapMessages).hasSize(1);
-            assertThat(m1).isSameAs(imapMessages[0]);
+            assertThat(imapMessages[0]).isSameAs(m1);
 
             testReceivedDateTerms(imapFolder, m0, m1, m2, m3, m4, m5);
 
@@ -403,7 +403,7 @@ public class ImapSearchTest {
         Message[] imapMessages = imapFolder.search(term);
         assertThat(imapMessages).hasSameSizeAs(expectedResults);
         for (int i = 0; i < expectedResults.length; i++) {
-            assertThat(expectedResults[i]).isSameAs(imapMessages[i]);
+            assertThat(imapMessages[i]).isSameAs(expectedResults[i]);
         }
     }
 }

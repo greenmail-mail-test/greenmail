@@ -4,7 +4,7 @@ import org.junit.Test;
 
 import java.util.Properties;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 public class PropertiesBasedGreenMailConfigurationBuilderTest {
     @Test

@@ -15,7 +15,7 @@ import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMessage.RecipientType;
 import jakarta.mail.internet.MimeMultipart;
-import org.assertj.core.api.Assertions;
+import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 import org.eclipse.angus.mail.smtp.SMTPTransport;
 import org.junit.Rule;
 import org.junit.Test;
@@ -24,10 +24,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.SocketException;
 import java.util.Properties;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.icegreen.greenmail.util.GreenMailUtil.createTextEmail;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
 
 /**
  * @author Wael Chatila
@@ -50,15 +53,16 @@ public class SmtpServerTest {
     @Test
     public void testSmtpServerTimeout() {
         assertThat(greenMail.getReceivedMessages()).isEmpty();
-        long t0 = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         assertThat(greenMail.waitForIncomingEmail(500, 1)).isFalse();
-        assertThat(System.currentTimeMillis() - t0 > 500).isTrue();
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        assertThat(elapsedMs).isGreaterThanOrEqualTo(500L);
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).isEmpty();
     }
 
     @Test
-    public void testSmtpServerReceiveWithSetup() throws Throwable {
+    public void testSmtpServerReceiveWithSetup() throws Exception {
         assertThat(greenMail.getReceivedMessages()).isEmpty();
 
         String subject = GreenMailUtil.random();
@@ -74,16 +78,17 @@ public class SmtpServerTest {
 
 
     @Test
-    public void testSmtpServerReceiveInThread() throws Throwable {
+    public void testSmtpServerReceiveInThread() throws Exception {
         assertThat(greenMail.getReceivedMessages()).isEmpty();
 
+        AtomicReference<Throwable> sendError = new AtomicReference<>();
         Thread sendThread = new Thread(() -> {
             try {
                 Thread.sleep(700);
                 GreenMailUtil.sendTextEmail("test@localhost", "from@localhost", "abc", "def",
                     greenMail.getSmtp().getServerSetup());
             } catch (Throwable e) {
-                throw new RuntimeException(e);
+                sendError.set(e);
             }
         });
         sendThread.start();
@@ -91,6 +96,8 @@ public class SmtpServerTest {
         MimeMessage[] emails = greenMail.getReceivedMessages();
         assertThat(emails).hasSize(1);
         sendThread.join(10000);
+        assertThat(sendThread.isAlive()).isFalse();
+        assertThat(sendError.get()).isNull();
     }
 
     @Test
@@ -138,7 +145,7 @@ public class SmtpServerTest {
     }
 
     @Test
-    public void testSendAndWaitForIncomingMailsInBcc() throws Throwable {
+    public void testSendAndWaitForIncomingMailsInBcc() throws Exception {
         String subject = GreenMailUtil.random();
         String body = GreenMailUtil.random();
         final MimeMessage message = createTextEmail("test@localhost", "from@localhost", subject, body,
@@ -156,7 +163,7 @@ public class SmtpServerTest {
     }
 
     @Test
-    public void testSendWithReusedConnection() throws Throwable {
+    public void testSendWithReusedConnection() throws Exception {
         String subject = GreenMailUtil.random();
         String body = GreenMailUtil.random();
         final MimeMessage message = createTextEmail("test@localhost", "from@localhost", subject, body,
@@ -164,15 +171,15 @@ public class SmtpServerTest {
 
         assertThat(greenMail.getReceivedMessages()).isEmpty();
 
-        greenMail.getSmtp().setClientSocketTimeout(2000);
+        greenMail.getSmtp().setClientSocketTimeout(300);
         try (Transport transport = message.getSession().getTransport()) {
             transport.connect();
             transport.sendMessage(message, message.getAllRecipients());
-            Thread.sleep(4000);
+            Thread.sleep(600);
             try {
                 transport.sendMessage(message, message.getAllRecipients());
-                Assertions.fail("should have thrown");
-            } catch (org.eclipse.angus.mail.smtp.SMTPSendFailedException e) { // Graceful server-side-close with 421
+                fail("should have thrown");
+            } catch (SMTPSendFailedException e) { // Graceful server-side-close with 421
                 assertThat(e).hasNoCause();
             } catch (MessagingException e) {
                 assertThat(e).hasCauseExactlyInstanceOf(SocketException.class);
@@ -190,7 +197,7 @@ public class SmtpServerTest {
     }
 
     @Test
-    public void testAuth() throws Throwable {
+    public void testAuth() throws Exception {
         assertThat(greenMail.getReceivedMessages()).isEmpty();
 
         String subject = GreenMailUtil.random();
@@ -214,7 +221,7 @@ public class SmtpServerTest {
     }
 
     @Test
-    public void testXauth2() throws Throwable {
+    public void testXauth2() throws Exception {
         // Example based on https://developers.google.com/gmail/imap/xoauth2-protocol#initial_client_response_4
         Session session = greenMail.getSmtp().createSession();
         try (final SMTPTransport smtpTransport = (SMTPTransport) session.getTransport()) {
@@ -246,7 +253,7 @@ public class SmtpServerTest {
     }
 
     @Test
-    public void testSmtpServerReceiveWithAUTHSuffix() throws Throwable {
+    public void testSmtpServerReceiveWithAUTHSuffix() throws Exception {
         assertThat(greenMail.getReceivedMessages()).isEmpty();
 
         String subject = GreenMailUtil.random();

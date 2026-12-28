@@ -78,19 +78,18 @@ public class GreenMailUtilTest {
                 MimeMultipart mp = (MimeMultipart) retriever.getMessages(to)[0].getContent();
                 BodyPart bp;
                 bp = mp.getBodyPart(0);
-                assertThat(body).isEqualTo(GreenMailUtil.getBody(bp));
-                assertThat(
+                assertThat(GreenMailUtil.getBody(bp)).isEqualTo(body);
+                assertThat(GreenMailUtil.getHeaders(bp).trim()).isEqualTo(
                         "Content-Type: text/plain; charset=us-ascii\r\n" +
-                        "Content-Transfer-Encoding: 7bit").isEqualTo(
-                        GreenMailUtil.getHeaders(bp).trim());
+                        "Content-Transfer-Encoding: 7bit");
 
                 bp = mp.getBodyPart(1);
                 assertThat(GreenMailUtil.getBody(bp)).isEqualTo("AAEC");
-                assertThat(
+                assertThat(GreenMailUtil.getHeaders(bp)).isEqualTo(
                         "Content-Type: image/gif; name=testimage_filename\r\n" +
                         "Content-Transfer-Encoding: base64\r\n" +
                         "Content-Disposition: attachment; filename=testimage_filename\r\n" +
-                        "Content-Description: testimage_description").isEqualTo(GreenMailUtil.getHeaders(bp));
+                        "Content-Description: testimage_description");
 
                 ByteArrayOutputStream bout = new ByteArrayOutputStream();
                 GreenMailUtil.copyStream(bp.getInputStream(), bout);
@@ -108,7 +107,7 @@ public class GreenMailUtilTest {
             greenMail.setUser("foo@localhost", "pwd");
             greenMail.start();
             GreenMailUtil.sendTextEmail("\"Foo, Bar\" <foo@localhost>", "\"Bar, Foo\" <bar@localhost>",
-                    "Test subject", "Test message", ServerSetupTest.SMTP);
+                    "Test subject", "Test message", greenMail.getSmtp().getServerSetup());
             assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
 
             try (final Store store = greenMail.getImap().createStore()) {
@@ -116,15 +115,15 @@ public class GreenMailUtilTest {
                 try (Folder folder = store.getFolder("INBOX")) {
                     folder.open(Folder.READ_ONLY);
                     Message[] msgs = folder.getMessages();
-                    assertThat(null != msgs && msgs.length == 1).isTrue();
+                    assertThat(msgs).hasSize(1);
                     Message m = msgs[0];
                     assertThat(m.getSubject()).isEqualTo("Test subject");
                     Address[] a = m.getRecipients(Message.RecipientType.TO);
-                    assertThat(null != a && a.length == 1
-                        && a[0].toString().equals("\"Foo, Bar\" <foo@localhost>")).isTrue();
+                    assertThat(a).hasSize(1);
+                    assertThat(a[0]).hasToString("\"Foo, Bar\" <foo@localhost>");
                     a = m.getFrom();
-                    assertThat(null != a && a.length == 1
-                        && a[0].toString().equals("\"Bar, Foo\" <bar@localhost>")).isTrue();
+                    assertThat(a).hasSize(1);
+                    assertThat(a[0]).hasToString("\"Bar, Foo\" <bar@localhost>");
                     assertThat(m.getContentType().toLowerCase()).startsWith("text/plain");
                     assertThat(m.getContent()).isEqualTo("Test message");
                 }

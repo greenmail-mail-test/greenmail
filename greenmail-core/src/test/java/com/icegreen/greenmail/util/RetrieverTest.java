@@ -2,7 +2,7 @@ package com.icegreen.greenmail.util;
 
 import org.junit.Test;
 
-import static org.assertj.core.api.Assertions.fail;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class RetrieverTest {
     @Test
@@ -14,22 +14,24 @@ public class RetrieverTest {
             Retriever pop3 = new Retriever(greenMail.getPop3());
             Retriever pop3s = new Retriever(greenMail.getPop3s())
         ) { /* Auto-close retrievers */ }
-        try (Retriever r = new Retriever(greenMail.getSmtp())) {
-            fail("Expected IAE");
-        } catch (IllegalArgumentException e) {
-            // expected
-        }
-        try (Retriever r = new Retriever(greenMail.getSmtps())) {
-            fail("Expected IAE");
-        } catch (IllegalArgumentException e) {
-            // expected
-        }
+        assertThatThrownBy(() -> {
+            try (Retriever ignored = new Retriever(greenMail.getSmtp())) {
+                // Expected to fail in constructor
+            }
+        }).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> {
+            try (Retriever ignored = new Retriever(greenMail.getSmtps())) {
+                // Expected to fail in constructor
+            }
+        }).isInstanceOf(IllegalArgumentException.class);
     }
 
-    @Test(expected = IllegalArgumentException.class)
+    @Test
     public void testConstructorWithNullArg() {
-        try (Retriever retriever = new Retriever(null)) {
-            // Nothing
-        }
+        assertThatThrownBy(() -> {
+            try (Retriever ignored = new Retriever(null)) {
+                // Expected to fail in constructor
+            }
+        }).isInstanceOf(IllegalArgumentException.class);
     }
 }

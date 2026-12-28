@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.Assert.assertThrows;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class SaslOAuthBearerMessageTest {
 
@@ -63,45 +63,68 @@ public class SaslOAuthBearerMessageTest {
 
     @Test
     public void testRejectsInvalidInputs() {
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(null));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parseBase64Encoded(null));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parseBase64Encoded("!!!not-base64!!!"));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parseBase64Encoded(null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parseBase64Encoded("!!!not-base64!!!"))
+            .isInstanceOf(IllegalArgumentException.class);
         // Invalid UTF-8 byte sequence inside valid Base64
         String invalidUtf8 = Base64.getEncoder().encodeToString(new byte[]{(byte) 0xFF, (byte) 0xFE});
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parseBase64Encoded(invalidUtf8));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parseBase64Encoded(invalidUtf8))
+            .isInstanceOf(IllegalArgumentException.class);
         // Dummy/discovery response (single %x01) has no auth token
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("\u0001"));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
         // Missing auth attribute or empty Bearer token
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001host=h\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Bearer \u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Bearer   \u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Basic abc\u0001\u0001"));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("n,a=u,\u0001host=h\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Bearer \u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Bearer   \u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("n,a=u,\u0001auth=Basic abc\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
         // Invalid GS2 headers
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("y,,\u0001auth=Bearer tok\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("p=tls-unique,,\u0001auth=Bearer tok\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=,\u0001auth=Bearer tok\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=bad=20esc,\u0001auth=Bearer tok\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse("n,a=bad,comma,\u0001auth=Bearer tok\u0001\u0001"));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("y,,\u0001auth=Bearer tok\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("p=tls-unique,,\u0001auth=Bearer tok\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("n,a=,\u0001auth=Bearer tok\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("n,a=bad=20esc,\u0001auth=Bearer tok\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse("n,a=bad,comma,\u0001auth=Bearer tok\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
         // Duplicate key or non-alpha key
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
-            "n,a=u,\u0001auth=Bearer t1\u0001auth=Bearer t2\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
-            "n,a=u,\u0001key1=val\u0001auth=Bearer t1\u0001\u0001"));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001auth=Bearer t1\u0001auth=Bearer t2\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001key1=val\u0001auth=Bearer t1\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
         // Invalid ports
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
-            "n,a=u,\u0001port=0\u0001auth=Bearer t1\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
-            "n,a=u,\u0001port=0587\u0001auth=Bearer t1\u0001\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
-            "n,a=u,\u0001port=70000\u0001auth=Bearer t1\u0001\u0001"));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001port=0\u0001auth=Bearer t1\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001port=0587\u0001auth=Bearer t1\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001port=70000\u0001auth=Bearer t1\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
         // CR/LF injection
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
-            "n,a=u\r\n235 ok,\u0001auth=Bearer t1\u0001\u0001"));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(
+            "n,a=u\r\n235 ok,\u0001auth=Bearer t1\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
         // Missing or extra trailing ^A
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
-            "n,a=u,\u0001auth=Bearer t1\u0001"));
-        assertThrows(IllegalArgumentException.class, () -> SaslOAuthBearerMessage.parse(
-            "n,a=u,\u0001auth=Bearer t1\u0001\u0001\u0001"));
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001auth=Bearer t1\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SaslOAuthBearerMessage.parse(
+            "n,a=u,\u0001auth=Bearer t1\u0001\u0001\u0001"))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }

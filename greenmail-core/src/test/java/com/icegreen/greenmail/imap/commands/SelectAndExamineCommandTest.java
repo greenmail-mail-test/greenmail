@@ -20,6 +20,8 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.lang.reflect.Proxy;
+import java.util.Date;
 import java.util.List;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
@@ -432,13 +434,13 @@ public class SelectAndExamineCommandTest {
 
         // Append two unseen messages, marking message 1 \Deleted so another session can expunge it
         long uid1 = inbox.appendMessage(GreenMailUtil.createTextEmail("foo@localhost", "from@localhost",
-            "m1", "b1", greenMail.getSmtp().getServerSetup()), new Flags(Flags.Flag.DELETED), new java.util.Date());
+            "m1", "b1", greenMail.getSmtp().getServerSetup()), new Flags(Flags.Flag.DELETED), new Date());
         inbox.appendMessage(GreenMailUtil.createTextEmail("foo@localhost", "from@localhost",
-            "m2", "b2", greenMail.getSmtp().getServerSetup()), new Flags(), new java.util.Date());
+            "m2", "b2", greenMail.getSmtp().getServerSetup()), new Flags(), new Date());
         assertThat(uid1).isEqualTo(1L);
 
         // Wrap MailFolder via dynamic proxy so expunge runs immediately after addListener
-        MailFolder racingInbox = (MailFolder) java.lang.reflect.Proxy.newProxyInstance(
+        MailFolder racingInbox = (MailFolder) Proxy.newProxyInstance(
             MailFolder.class.getClassLoader(),
             new Class<?>[]{MailFolder.class},
             (proxy, method, args) -> {
