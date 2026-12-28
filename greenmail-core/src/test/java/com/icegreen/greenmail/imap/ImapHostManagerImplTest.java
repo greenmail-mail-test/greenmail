@@ -105,6 +105,219 @@ public class ImapHostManagerImplTest {
         assertThat(host.getFolder(null, "INBOX")).isNull();
         assertThat(host.listMailboxes(null, "*")).isEmpty();
         assertThat(host.listSubscribedMailboxes(null, "*")).isEmpty();
+        assertThatThrownBy(() -> host.createMailbox(null, "Work")).isInstanceOf(FolderException.class);
+        assertThatThrownBy(() -> host.deleteMailbox(null, "Work")).isInstanceOf(FolderException.class);
+        assertThatThrownBy(() -> host.renameMailbox(null, "Work", "Other")).isInstanceOf(FolderException.class);
+    }
+
+    @Test
+    public void nulCharacterInMailboxNamesIsRejected() throws Exception {
+        MailFolder work = host.createMailbox(alice, "Work");
+        for (String bad : new String[]{"foo\0bar", "\0", "Work.\0"}) {
+            assertThat(host.getFolder(alice, bad)).isNull();
+            assertThat(host.listMailboxes(alice, bad)).isEmpty();
+            assertThatThrownBy(() -> host.createMailbox(alice, bad))
+                .as("createMailbox(%s)", bad)
+                .isInstanceOf(FolderException.class)
+                .hasMessageContaining("Invalid mailbox name");
+            assertThatThrownBy(() -> host.renameMailbox(alice, "Work", bad))
+                .as("renameMailbox(Work -> %s)", bad)
+                .isInstanceOf(FolderException.class)
+                .hasMessageContaining("Invalid target mailbox name");
+        }
+        // Direct Store API callers are also protected against null, empty, and NUL names
+        for (String badDirect : new String[]{null, "", "foo\0bar", "\0"}) {
+            assertThatThrownBy(() -> host.getStore().createMailbox(work, badDirect, true))
+                .as("store.createMailbox(%s)", badDirect)
+                .isInstanceOf(FolderException.class)
+                .hasMessageContaining("Invalid mailbox name");
+            assertThatThrownBy(() -> host.getStore().renameMailbox(work, badDirect))
+                .as("store.renameMailbox(%s)", badDirect)
+                .isInstanceOf(FolderException.class)
+                .hasMessageContaining("Invalid target mailbox name");
+        }
+        // Foreign namespace rejection still reports namespace error rather than invalid name
+        assertThatThrownBy(() -> host.createMailbox(alice, "#other.Box"))
+            .isInstanceOf(FolderException.class)
+            .hasMessageContaining("outside of the namespace");
+        assertThat(host.getFolder(alice, "Work")).isNotNull();
+    }
+
+    @Test
+    public void createMailboxDoesNotResurrectDeletedAccount() {
+        host.deletePrivateMailAccount(alice);
+        assertThatThrownBy(() -> host.createMailbox(alice, "Work"))
+            .isInstanceOf(FolderException.class);
+        assertThat(host.getFolder(alice, "Work")).isNull();
+        assertThat(host.getInbox(alice)).isNull();
+    }
+
+    @Test
+    public void uidValidityStrictlyIncreasesAcrossDeleteCreateAndRename() throws Exception {
+        // 1. DELETE + CREATE in same second yields strictly greater UIDVALIDITY (RFC 3501 §§6.3.3-6.3.4)
+        MailFolder first = host.createMailbox(alice, "Cycle");
+        long uv1 = first.getUidValidity();
+        host.deleteMailbox(alice, "Cycle");
+
+        MailFolder second = host.createMailbox(alice, "Cycle");
+        long uv2 = second.getUidValidity();
+        assertThat(uv2).isGreaterThan(uv1);
+
+        // 2. RENAME + CREATE of old name yields strictly greater UIDVALIDITY (RFC 3501 §6.3.5)
+        host.renameMailbox(alice, "Cycle", "CycleMoved");
+        MailFolder third = host.createMailbox(alice, "Cycle");
+        assertThat(third.getUidValidity()).isGreaterThan(uv2);
+
+        // 3. RENAME of an older folder (and descendant) onto a retired name advances UIDVALIDITY
+        MailFolder older = host.createMailbox(alice, "Older");
+        MailFolder olderChild = host.createMailbox(alice, "Older.Sub");
+        long olderUv = older.getUidValidity();
+        long olderChildUv = olderChild.getUidValidity();
+
+        MailFolder newer = host.createMailbox(alice, "Newer");
+        MailFolder newerChild = host.createMailbox(alice, "Newer.Sub");
+        long newerUv = newer.getUidValidity();
+        long newerChildUv = newerChild.getUidValidity();
+        assertThat(newerUv).isGreaterThan(olderUv);
+        assertThat(newerChildUv).isGreaterThan(olderChildUv);
+
+        host.deleteMailbox(alice, "Newer.Sub");
+        host.deleteMailbox(alice, "Newer");
+
+        host.renameMailbox(alice, "Older", "Newer");
+        assertThat(host.getFolder(alice, "Newer").getUidValidity()).isGreaterThan(newerUv);
+        assertThat(host.getFolder(alice, "Newer.Sub").getUidValidity()).isGreaterThan(newerChildUv);
+    }
+
+    @Test
+    public void concurrentDeleteAndRenameMaintainHierarchyIntegrity() throws Exception {
+        int rounds = 20;
+
+        // 1. Concurrent DELETE of the same leaf mailbox: exactly one succeeds
+        for (int r = 0; r < rounds; r++) {
+            String name = "LeafDel" + r;
+            host.createMailbox(alice, name);
+            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
+            CyclicBarrier barrier = new CyclicBarrier(4);
+            Thread[] threads = new Thread[4];
+            for (int i = 0; i < threads.length; i++) {
+                threads[i] = new Thread(() -> {
+                    try {
+                        barrier.await();
+                        host.deleteMailbox(alice, name);
+                    } catch (Exception e) {
+                        failures.add(e);
+                    }
+                });
+                threads[i].start();
+            }
+            for (Thread t : threads) {
+                t.join();
+            }
+            assertThat(failures).hasSize(3)
+                .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
+            assertThat(host.getFolder(alice, name)).isNull();
+        }
+
+        // 2. Concurrent DELETE of a selectable parent with children: exactly one transitions to \Noselect
+        for (int r = 0; r < rounds; r++) {
+            String parent = "ParentDel" + r;
+            host.createMailbox(alice, parent);
+            host.createMailbox(alice, parent + ".Child");
+            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
+            CyclicBarrier barrier = new CyclicBarrier(4);
+            Thread[] threads = new Thread[4];
+            for (int i = 0; i < threads.length; i++) {
+                threads[i] = new Thread(() -> {
+                    try {
+                        barrier.await();
+                        host.deleteMailbox(alice, parent);
+                    } catch (Exception e) {
+                        failures.add(e);
+                    }
+                });
+                threads[i].start();
+            }
+            for (Thread t : threads) {
+                t.join();
+            }
+            assertThat(failures).hasSize(3)
+                .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
+            assertThat(host.getFolder(alice, parent).isSelectable()).isFalse();
+            assertThat(host.getFolder(alice, parent + ".Child")).isNotNull();
+        }
+
+        // 3. Concurrent opposing RENAME (a -> b.x vs b -> a.y): never creates cycles
+        for (int r = 0; r < rounds; r++) {
+            String a = "CycleA" + r;
+            String b = "CycleB" + r;
+            host.createMailbox(alice, a);
+            host.createMailbox(alice, b);
+            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            Thread t1 = new Thread(() -> {
+                try {
+                    barrier.await();
+                    host.renameMailbox(alice, a, b + ".x");
+                } catch (Exception e) {
+                    failures.add(e);
+                }
+            });
+            Thread t2 = new Thread(() -> {
+                try {
+                    barrier.await();
+                    host.renameMailbox(alice, b, a + ".y");
+                } catch (Exception e) {
+                    failures.add(e);
+                }
+            });
+            t1.start();
+            t2.start();
+            t1.join();
+            t2.join();
+
+            // Exactly one succeeds and the other fails; listing must not stack-overflow
+            assertThat(failures).hasSize(1);
+            assertThat(failures.get(0)).isInstanceOf(FolderException.class);
+            Collection<MailFolder> listed = host.listMailboxes(alice, "*");
+            assertThat(listed).isNotEmpty();
+        }
+
+        // 4. Concurrent RENAME to the same target name: exactly one wins, no duplicate siblings
+        for (int r = 0; r < rounds; r++) {
+            String src1 = "DupSrcA" + r;
+            String src2 = "DupSrcB" + r;
+            String target = "DupTarget" + r;
+            host.createMailbox(alice, src1);
+            host.createMailbox(alice, src2);
+            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            Thread t1 = new Thread(() -> {
+                try {
+                    barrier.await();
+                    host.renameMailbox(alice, src1, target);
+                } catch (Exception e) {
+                    failures.add(e);
+                }
+            });
+            Thread t2 = new Thread(() -> {
+                try {
+                    barrier.await();
+                    host.renameMailbox(alice, src2, target);
+                } catch (Exception e) {
+                    failures.add(e);
+                }
+            });
+            t1.start();
+            t2.start();
+            t1.join();
+            t2.join();
+
+            assertThat(failures).hasSize(1);
+            assertThat(failures.get(0)).isInstanceOf(FolderException.class);
+            assertThat(host.getFolder(alice, target)).isNotNull();
+            assertThat(host.listMailboxes(alice, target)).hasSize(1);
+        }
     }
 
     @Test

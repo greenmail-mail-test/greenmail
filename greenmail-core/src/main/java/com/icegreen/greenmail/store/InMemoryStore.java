@@ -7,6 +7,7 @@
 package com.icegreen.greenmail.store;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.Quota;
@@ -23,7 +24,9 @@ import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 public class InMemoryStore
     implements Store, ImapConstants {
     volatile boolean quotaSupported = true;
+    private final Object hierarchyLock = new Object();
     private final RootFolder rootMailbox = new RootFolder();
+    private final Map<String, Long> retiredUidValidity = new ConcurrentHashMap<>();
     private final Map<String, Set<Quota>> quotaMap = new HashMap<>();
 
 
@@ -56,43 +59,59 @@ public class InMemoryStore
                                     String mailboxName,
                                     boolean selectable)
         throws FolderException {
-        if (mailboxName.indexOf(HIERARCHY_DELIMITER_CHAR) != -1) {
+        if (mailboxName == null || mailboxName.isEmpty()
+            || mailboxName.indexOf(HIERARCHY_DELIMITER_CHAR) != -1
+            || mailboxName.indexOf('\0') != -1) {
             throw new FolderException("Invalid mailbox name " + mailboxName);
         }
         HierarchicalFolder castParent = (HierarchicalFolder) parent;
-        return castParent.createChild(mailboxName, selectable);
+        synchronized (hierarchyLock) {
+            if (!isAttachedToRoot(castParent)) {
+                throw new FolderException("Parent mailbox " + castParent.getName() + " does not exist.");
+            }
+            return castParent.createChild(mailboxName, selectable);
+        }
     }
 
     @Override
     public void deleteMailbox(MailFolder folder) throws FolderException {
         HierarchicalFolder toDelete = (HierarchicalFolder) folder;
+        synchronized (hierarchyLock) {
+            if (toDelete.hasChildren()) {
+                throw new FolderException("Cannot delete mailbox " + folder.getName() + " with children.");
+            }
 
-        if (toDelete.hasChildren()) {
-            throw new FolderException("Cannot delete mailbox " + folder.getName() + " with children.");
+            if (toDelete.getMessageCount() != 0) {
+                throw new FolderException("Cannot delete non-empty mailbox " + folder.getName());
+            }
+
+            HierarchicalFolder parent = toDelete.getParent();
+            if (parent == null) {
+                throw new FolderException("Cannot delete root mailbox " + folder.getName());
+            }
+            if (!parent.removeChild(toDelete)) {
+                throw new FolderException("Mailbox " + folder.getName() + " does not exist.");
+            }
+            if (parent == rootMailbox) {
+                // Deleting a user's account root: prune its retired UIDVALIDITY tracking entries.
+                String prefix = toDelete.getFullName().toLowerCase(Locale.ROOT) + HIERARCHY_DELIMITER;
+                retiredUidValidity.keySet().removeIf(k -> k.startsWith(prefix));
+            } else {
+                recordRetiredUidValidity(toDelete);
+            }
         }
-
-        if (toDelete.getMessageCount() != 0) {
-            throw new FolderException("Cannot delete non-empty mailbox " + folder.getName());
-        }
-
-        HierarchicalFolder parent = toDelete.getParent();
-        parent.removeChild(toDelete);
     }
 
     @Override
     public void renameMailbox(MailFolder existingFolder, String newName) throws FolderException {
         HierarchicalFolder toRename = (HierarchicalFolder) existingFolder;
-        HierarchicalFolder parent = toRename.getParent();
-        if (parent == null || parent == rootMailbox) {
-            throw new FolderException("Cannot rename root or account mailbox " + toRename.getName());
-        }
         if (newName == null || newName.isEmpty() ||
+            newName.indexOf('\0') != -1 ||
             newName.charAt(0) == HIERARCHY_DELIMITER_CHAR ||
             newName.charAt(newName.length() - 1) == HIERARCHY_DELIMITER_CHAR) {
             throw new FolderException("Invalid target mailbox name " + newName);
         }
 
-        HierarchicalFolder userRoot = getUserRootFolder(toRename);
         String[] path = newName.split('\\' + ImapConstants.HIERARCHY_DELIMITER, -1);
         for (String segment : path) {
             if (segment.isEmpty()) {
@@ -101,21 +120,36 @@ public class InMemoryStore
         }
         String newFolderName = path[path.length - 1];
 
-        // Resolve the target parent from userRoot before mutating the hierarchy, so any
-        // error (missing parent, self-descendant, duplicate sibling) leaves the hierarchy untouched.
-        HierarchicalFolder newParent = resolveNewParent(userRoot, toRename, newName, path);
-        if (newParent.getChild(newFolderName) != null) {
-            throw new FolderException("Cannot rename mailbox " + toRename.getName() + " to " + newName
-                + ", mailbox already exists");
-        }
+        synchronized (hierarchyLock) {
+            HierarchicalFolder parent = toRename.getParent();
+            if (parent == null || parent == rootMailbox || !parent.getChildren().contains(toRename)) {
+                throw new FolderException("Cannot rename root or account mailbox " + toRename.getName());
+            }
 
-        if (parent == newParent) {
-            // Simple rename within the same parent
-            toRename.setName(newFolderName);
-        } else {
-            parent.removeChild(toRename);
-            toRename.moveToNewParent(newParent);
-            toRename.setName(newFolderName);
+            HierarchicalFolder userRoot = getUserRootFolder(toRename);
+
+            // Resolve and validate the target parent before mutating the hierarchy, so any
+            // error (missing parent, self-descendant, duplicate sibling) leaves the store untouched.
+            HierarchicalFolder newParent = resolveNewParent(userRoot, toRename, newName, path);
+            if (newParent.getChild(newFolderName) != null) {
+                throw new FolderException("Cannot rename mailbox " + toRename.getName() + " to " + newName
+                    + ", mailbox already exists");
+            }
+
+            // Record retired UIDVALIDITY values for the old names before moving/renaming.
+            recordRetiredUidValiditySubtree(toRename);
+
+            if (parent == newParent) {
+                // Simple rename within the same parent
+                toRename.setName(newFolderName);
+            } else {
+                parent.removeChild(toRename);
+                toRename.moveToNewParent(newParent, newFolderName);
+            }
+
+            // RFC 3501 §§2.3.1.1, 6.3.5: Ensure UIDVALIDITY at the target path (and any renamed
+            // descendants) is strictly greater than any previously retired incarnation at that name.
+            ensureUidValidityAboveRetiredSubtree(toRename);
         }
     }
 
@@ -149,6 +183,40 @@ public class InMemoryStore
             }
         }
         return newParent;
+    }
+
+    private boolean isAttachedToRoot(HierarchicalFolder folder) {
+        HierarchicalFolder current = folder;
+        while (current != null && current != rootMailbox) {
+            HierarchicalFolder parent = current.getParent();
+            if (parent == null || !parent.getChildren().contains(current)) {
+                return false;
+            }
+            current = parent;
+        }
+        return current == rootMailbox;
+    }
+
+    private void recordRetiredUidValidity(HierarchicalFolder folder) {
+        retiredUidValidity.merge(folder.getFullName().toLowerCase(Locale.ROOT),
+            folder.getUidValidity(), Math::max);
+    }
+
+    private void recordRetiredUidValiditySubtree(HierarchicalFolder folder) {
+        recordRetiredUidValidity(folder);
+        for (HierarchicalFolder child : folder.getChildren()) {
+            recordRetiredUidValiditySubtree(child);
+        }
+    }
+
+    private void ensureUidValidityAboveRetiredSubtree(HierarchicalFolder folder) {
+        Long retired = retiredUidValidity.get(folder.getFullName().toLowerCase(Locale.ROOT));
+        if (retired != null && folder.getUidValidity() <= retired) {
+            folder.setUidValidity(HierarchicalFolder.nextUidValidity());
+        }
+        for (HierarchicalFolder child : folder.getChildren()) {
+            ensureUidValidityAboveRetiredSubtree(child);
+        }
     }
 
     private HierarchicalFolder getUserRootFolder(HierarchicalFolder folder) throws FolderException {

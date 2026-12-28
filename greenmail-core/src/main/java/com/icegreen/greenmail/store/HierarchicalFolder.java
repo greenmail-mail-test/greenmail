@@ -40,14 +40,17 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     private final Flags permanentFlags = new Flags();
 
 
+    private static final long MAX_UID_VALIDITY = 0xFFFFFFFFL;
+    private static final AtomicLong LAST_UID_VALIDITY = new AtomicLong(0);
+
     private final StoredMessageCollection mailMessages = new ListBasedStoredMessageCollection();
     private final List<FolderListener> _mailboxListeners = Collections.synchronizedList(new ArrayList<>());
-    protected String name;
+    protected volatile String name;
     private final Collection<HierarchicalFolder> children = new CopyOnWriteArrayList<>();
-    private HierarchicalFolder parent;
+    private volatile HierarchicalFolder parent;
     private volatile boolean isSelectable;
     private final AtomicLong nextUid = new AtomicLong(1);
-    private final long uidValidity;
+    private volatile long uidValidity;
 
     protected HierarchicalFolder(HierarchicalFolder parent, String name) {
         this(parent, name, false);
@@ -57,20 +60,27 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         this.name = name;
         this.parent = parent;
         this.isSelectable = selectable;
-        // From https://www.rfc-editor.org/rfc/rfc3501#section-2.3.1.1 :
-        // "A good UIDVALIDITY value to use in this case
-        //  is a 32-bit representation of the creation date/time of
-        //  the mailbox."
-        uidValidity = System.currentTimeMillis() / 1000L; // Must fit in unsigned 32bit, which works till > 2100
-        if (uidValidity >= 2L * Integer.MAX_VALUE) { // Enforce max
-            throw new IllegalStateException(
-                    "UIDVALIDITY value " + uidValidity + " does not fit as unsigned 32 bit int " +
-                            2L * Integer.MAX_VALUE);
-        }
+        this.uidValidity = nextUidValidity();
 
         // Initialize permanent flags with defaults and indicate support for user flags
         permanentFlags.add(DEFAULT_FLAGS);
         permanentFlags.add(Flags.Flag.USER);
+    }
+
+    /**
+     * Generates a strictly ascending unsigned 32-bit {@code UIDVALIDITY} value seeded from
+     * wall-clock epoch seconds (RFC 3501 §§2.3.1.1, 6.3.3–6.3.5), ensuring deleted/renamed
+     * and recreated mailboxes within the same second always receive a strictly greater
+     * {@code UIDVALIDITY}.
+     */
+    static long nextUidValidity() {
+        long nowSeconds = Math.max(1L, System.currentTimeMillis() / 1000L);
+        long next = LAST_UID_VALIDITY.updateAndGet(prev -> Math.max(nowSeconds, prev + 1));
+        if (next > MAX_UID_VALIDITY) {
+            throw new IllegalStateException(
+                    "UIDVALIDITY value " + next + " does not fit as unsigned 32 bit int " + MAX_UID_VALIDITY);
+        }
+        return next;
     }
 
     /**
@@ -86,11 +96,16 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         return parent;
     }
 
-    void moveToNewParent(HierarchicalFolder newParent) {
+    void moveToNewParent(HierarchicalFolder newParent, String newName) {
+        this.parent = newParent;
+        this.name = newName;
         if (!newParent.children.contains(this)) {
-            parent = newParent;
-            parent.children.add(this);
+            newParent.children.add(this);
         }
+    }
+
+    void moveToNewParent(HierarchicalFolder newParent) {
+        moveToNewParent(newParent, this.name);
     }
 
     HierarchicalFolder getChild(String name) {
@@ -112,8 +127,8 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         return child;
     }
 
-    void removeChild(HierarchicalFolder toDelete) {
-        children.remove(toDelete);
+    boolean removeChild(HierarchicalFolder toDelete) {
+        return children.remove(toDelete);
     }
 
     boolean hasChildren() {
@@ -162,6 +177,10 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     @Override
     public long getUidValidity() {
         return uidValidity;
+    }
+
+    void setUidValidity(long uidValidity) {
+        this.uidValidity = uidValidity;
     }
 
     @Override
@@ -439,8 +458,12 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public long moveMessage(long uid, MailFolder toFolder) throws FolderException {
-        int msn = mailMessages.getMsn(uid);
-        StoredMessage msg = mailMessages.remove(uid);
+        final int msn;
+        final StoredMessage msg;
+        synchronized (mailMessages) {
+            msn = mailMessages.getMsn(uid);
+            msg = mailMessages.remove(uid);
+        }
         synchronized (_mailboxListeners) { // Notify listeners of message deleted
             for (FolderListener _mailboxListener : _mailboxListeners) {
                 _mailboxListener.expunged(msn);

@@ -247,7 +247,8 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public String getFullName() {
-        return folder.getFullName();
+        MailFolder currentFolder = folder;
+        return currentFolder != null ? currentFolder.getFullName() : null;
     }
 
     @Override

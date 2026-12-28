@@ -148,15 +148,19 @@ abstract class CommandTemplate
         return argSyntax;
     }
 
-    protected MailFolder getMailbox(String mailboxName,
-                                    ImapSession session,
-                                    boolean mustExist)
-            throws FolderException {
+    protected ImapHostManager getHost(ImapSession session) throws FolderException {
         ImapHostManager host = session.getHost();
         if (host == null) {
             throw new FolderException("Mail store unavailable");
         }
-        return host.getFolder(session.getUser(), mailboxName, mustExist);
+        return host;
+    }
+
+    protected MailFolder getMailbox(String mailboxName,
+                                    ImapSession session,
+                                    boolean mustExist)
+            throws FolderException {
+        return getHost(session).getFolder(session.getUser(), mailboxName, mustExist);
     }
 
     public CommandParser getParser() {

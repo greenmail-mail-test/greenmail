@@ -21,7 +21,6 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * An initial implementation of an ImapHost. By default, uses,
  * the {@link com.icegreen.greenmail.store.InMemoryStore} implementation of {@link com.icegreen.greenmail.store.Store}.
- * TODO: Make the underlying store configurable with Phoenix.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -154,8 +153,12 @@ public class ImapHostManagerImpl
         throws FolderException {
         String qualifiedName = getQualifiedMailboxName(user, mailboxName, true);
         if (null == qualifiedName) {
-            throw new FolderException("Cannot create mailbox " + mailboxName +
-                " outside of the namespace of user " + user.getEmail());
+            if (user != null && mailboxName != null && mailboxName.startsWith(NAMESPACE_PREFIX)
+                && mailboxName.indexOf('\0') < 0) {
+                throw new FolderException("Cannot create mailbox " + mailboxName +
+                    " outside of the namespace of user " + user.getEmail());
+            }
+            throw new FolderException("Invalid mailbox name " + mailboxName);
         }
         MailFolder existing = store.getMailbox(qualifiedName);
         if (existing != null) {
@@ -170,9 +173,14 @@ public class ImapHostManagerImpl
         }
 
         String namespaceRoot = tokens.nextToken();
-        MailFolder folder = store.getMailbox(namespaceRoot);
-        if (folder == null) {
+        MailFolder root = store.getMailbox(namespaceRoot);
+        if (root == null) {
             throw new FolderException("Invalid namespace " + namespaceRoot);
+        }
+        String userSegment = tokens.nextToken();
+        MailFolder folder = store.getMailbox(root, userSegment);
+        if (folder == null) {
+            throw new FolderException("No mail account for user " + user.getEmail());
         }
 
         while (tokens.hasMoreTokens()) {
@@ -255,10 +263,16 @@ public class ImapHostManagerImpl
             toDelete.signalDeletion();
             store.deleteMailbox(toDelete);
         } else {
-            if (toDelete.isSelectable()) {
-                toDelete.deleteAllMessages();
+            boolean becameNonSelectable = false;
+            synchronized (toDelete) {
+                if (toDelete.isSelectable()) {
+                    toDelete.deleteAllMessages();
+                    store.setSelectable(toDelete, false);
+                    becameNonSelectable = true;
+                }
+            }
+            if (becameNonSelectable) {
                 toDelete.signalDeletion();
-                store.setSelectable(toDelete, false);
             } else {
                 throw new FolderException("Can't delete a non-selectable store " +
                     toDelete.getName() + " with children for user " + user.getEmail());
@@ -279,6 +293,9 @@ public class ImapHostManagerImpl
 
         String qualifiedNewName = getQualifiedMailboxName(user, newMailboxName);
         if (qualifiedNewName == null) {
+            if (newMailboxName == null || newMailboxName.isEmpty() || newMailboxName.indexOf('\0') >= 0) {
+                throw new FolderException("Invalid target mailbox name " + newMailboxName);
+            }
             throw new FolderException("Cannot rename mailbox " + oldMailboxName + " to " +
                 newMailboxName + " for user " + user.getEmail());
         }
@@ -290,15 +307,22 @@ public class ImapHostManagerImpl
         // TODO: check permissions.
 
         // Handle case where existing is INBOX
-        //          - just create new folder, move all messages,
-        //            and leave INBOX (with children) intact.
+        //          - just create new folder, move all messages (preserving flags,
+        //            notifying selected INBOX listeners via EXPUNGE, and not losing
+        //            concurrently arriving messages), and leave INBOX (with children) intact.
         if (isAccountInbox(existingFolder)) {
             MailFolder newBox = createMailbox(user, newMailboxName);
             long[] uids = existingFolder.getMessageUids();
             for (long uid : uids) {
-                existingFolder.copyMessage(uid, newBox);
+                try {
+                    existingFolder.moveMessage(uid, newBox);
+                } catch (FolderException e) {
+                    // Message may have been concurrently expunged between getMessageUids() and moveMessage().
+                    if (existingFolder.getMessage(uid) != null) {
+                        throw e;
+                    }
+                }
             }
-            existingFolder.deleteAllMessages();
             return;
         }
 
@@ -315,7 +339,7 @@ public class ImapHostManagerImpl
     public Collection<MailFolder> listSubscribedMailboxes(GreenMailUser user,
                                                           String mailboxPattern)
         throws FolderException {
-        String qualifiedPattern = getQualifiedMailboxPattern(user, mailboxPattern);
+        String qualifiedPattern = getQualifiedMailboxName(user, mailboxPattern, false);
         if (null == qualifiedPattern) {
             return Collections.emptyList(); // Not accessible for user
         }
@@ -370,7 +394,7 @@ public class ImapHostManagerImpl
     public Collection<MailFolder> listMailboxes(GreenMailUser user,
                                                 String mailboxPattern)
         throws FolderException {
-        String qualifiedPattern = getQualifiedMailboxPattern(user, mailboxPattern);
+        String qualifiedPattern = getQualifiedMailboxName(user, mailboxPattern, false);
         if (null == qualifiedPattern) {
             return Collections.emptyList(); // Not accessible for user
         }
@@ -474,7 +498,8 @@ public class ImapHostManagerImpl
      */
     private String getQualifiedMailboxName(GreenMailUser user, String mailboxName,
                                            boolean allowTrailingDelimiter) {
-        if (user == null || mailboxName == null || mailboxName.isEmpty()) {
+        if (user == null || mailboxName == null || mailboxName.isEmpty()
+            || mailboxName.indexOf('\0') >= 0) {
             return null;
         }
         String userNamespace = user.getQualifiedMailboxName();
@@ -497,32 +522,6 @@ public class ImapHostManagerImpl
 
         return USER_NAMESPACE + HIERARCHY_DELIMITER + userNamespace +
             HIERARCHY_DELIMITER + normalizeInboxPrefix(relativePath);
-    }
-
-    /**
-     * Converts a user-specified {@code LIST}/{@code LSUB} mailbox pattern into a server-absolute
-     * pattern strictly within the user's personal namespace ({@code #mail.<user>.<pattern>}).
-     *
-     * @return qualified pattern under {@code #mail.<user>.}, or {@code null} if empty, outside
-     *         the user's namespace, addressing a namespace/account root, or containing empty
-     *         hierarchy segments.
-     */
-    private String getQualifiedMailboxPattern(GreenMailUser user, String mailboxPattern) {
-        if (user == null || mailboxPattern == null || mailboxPattern.isEmpty()) {
-            return null;
-        }
-        String userNamespace = user.getQualifiedMailboxName();
-        if (userNamespace == null || userNamespace.isEmpty()) {
-            return null;
-        }
-
-        String relativePattern = extractRelativePathInUserNamespace(userNamespace, mailboxPattern);
-        if (relativePattern == null || hasEmptyPathSegment(relativePattern)) {
-            return null;
-        }
-
-        return USER_NAMESPACE + HIERARCHY_DELIMITER + userNamespace +
-            HIERARCHY_DELIMITER + normalizeInboxPrefix(relativePattern);
     }
 
     /**

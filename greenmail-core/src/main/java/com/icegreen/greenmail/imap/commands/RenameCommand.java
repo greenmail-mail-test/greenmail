@@ -31,7 +31,7 @@ class RenameCommand extends AuthenticatedStateCommand {
         String newName = parser.mailbox(request);
         parser.endLine(request);
 
-        session.getHost().renameMailbox(session.getUser(), existingName, newName);
+        getHost(session).renameMailbox(session.getUser(), existingName, newName);
 
         session.unsolicitedResponses(response);
         response.commandComplete(this);

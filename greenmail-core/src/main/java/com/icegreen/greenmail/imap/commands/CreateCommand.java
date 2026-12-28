@@ -33,7 +33,7 @@ class CreateCommand extends AuthenticatedStateCommand {
         String mailboxName = parser.mailbox(request);
         parser.endLine(request);
 
-        session.getHost().createMailbox(session.getUser(), mailboxName);
+        getHost(session).createMailbox(session.getUser(), mailboxName);
         session.unsolicitedResponses(response);
         response.commandComplete(this);
     }
