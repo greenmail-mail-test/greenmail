@@ -3,6 +3,8 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.store.StoredMessage;
 import jakarta.mail.Flags;
 import jakarta.mail.Message;
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeUtility;
 import jakarta.mail.search.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,9 +12,13 @@ import org.slf4j.LoggerFactory;
 import java.text.DateFormat;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
+import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.*;
-import java.util.function.BiFunction;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Builder for search terms.
@@ -120,19 +126,15 @@ public abstract class SearchTermBuilder {
                 builder = createReceivedDateTermBuilder(ComparisonTerm.GE);
                 break;
             case ON:
-                builder = createDayTermBuilder(ReceivedDateTerm::new);
+                builder = createDayTermBuilder();
                 break;
             case BEFORE:
                 builder = createReceivedDateTermBuilder(ComparisonTerm.LT);
                 break;
             case SENTSINCE:
-                builder = createSentDateTermBuilder(ComparisonTerm.GE);
-                break;
             case SENTON:
-                builder = createDayTermBuilder(SentDateTerm::new);
-                break;
             case SENTBEFORE:
-                builder = createSentDateTermBuilder(ComparisonTerm.LT);
+                builder = createSentDateTermBuilder(key);
                 break;
             case LARGER:
                 builder = createMessageSizeTermBuilder(ComparisonTerm.GT);
@@ -147,11 +149,12 @@ public abstract class SearchTermBuilder {
         return builder;
     }
 
-    private static SearchTermBuilder createSentDateTermBuilder(final int searchTerm) {
+    private static SearchTermBuilder createSentDateTermBuilder(final SearchKey key) {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                return new SentDateTerm(searchTerm, parseDate(getParameters()));
+                LocalDate day = parseDate(getParameters()).toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+                return new SentDayTerm(key, day);
             }
         };
     }
@@ -168,7 +171,7 @@ public abstract class SearchTermBuilder {
     /**
      * Matches the whole day, whereas {@link ComparisonTerm#EQ} only matches its first millisecond.
      */
-    private static SearchTermBuilder createDayTermBuilder(final BiFunction<Integer, Date, SearchTerm> dateTerm) {
+    private static SearchTermBuilder createDayTermBuilder() {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
@@ -177,7 +180,8 @@ public abstract class SearchTermBuilder {
                 Date nextDay = Date.from(
                     day.toInstant().atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
                 );
-                return new AndTerm(dateTerm.apply(ComparisonTerm.GE, day), dateTerm.apply(ComparisonTerm.LT, nextDay));
+                return new AndTerm(new ReceivedDateTerm(ComparisonTerm.GE, day),
+                    new ReceivedDateTerm(ComparisonTerm.LT, nextDay));
             }
         };
     }
@@ -401,6 +405,59 @@ public abstract class SearchTermBuilder {
                 "key=" + key +
                 ", parameters=" + parameters +
                 '}';
+    }
+
+    // RFC 3501 section 6.4.4 compares the calendar date written by the sender, ignoring time and zone.
+    private static class SentDayTerm extends SearchTerm {
+        private static final long serialVersionUID = 1L;
+        private static final Pattern DATE_ZONE = Pattern.compile(
+            "\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\s+(?:([+-]\\d{4})|GMT|UT|Z)(?=\\s|\\(|$)", Pattern.CASE_INSENSITIVE);
+        private final SearchKey key;
+        private final LocalDate day;
+
+        SentDayTerm(SearchKey key, LocalDate day) {
+            this.key = key;
+            this.day = day;
+        }
+
+        @Override
+        public boolean match(Message message) {
+            try {
+                Date sent = message.getSentDate();
+                if (sent == null) {
+                    return false;
+                }
+                LocalDate date = sent.toInstant().atZone(senderZone(message)).toLocalDate();
+                switch (key) {
+                    case SENTON:
+                        return date.equals(day);
+                    case SENTSINCE:
+                        return !date.isBefore(day);
+                    case SENTBEFORE:
+                        return date.isBefore(day);
+                    default:
+                        throw new IllegalStateException("Unsupported sent date key " + key);
+                }
+            } catch (MessagingException e) {
+                return false;
+            }
+        }
+
+        private static ZoneId senderZone(Message message) throws MessagingException {
+            String[] headers = message.getHeader("Date");
+            if (headers != null && headers.length > 0) {
+                Matcher matcher = DATE_ZONE.matcher(MimeUtility.unfold(headers[0]));
+                if (matcher.find()) {
+                    String offset = matcher.group(1);
+                    try {
+                        return offset == null ? ZoneOffset.UTC : ZoneOffset.of(offset);
+                    } catch (DateTimeException e) {
+                        // Keep the server's time zone for invalid offsets.
+                    }
+                }
+            }
+            return ZoneId.systemDefault();
+        }
     }
 
     /**

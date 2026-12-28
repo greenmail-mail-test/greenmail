@@ -287,6 +287,40 @@ public class ImapSearchTest {
     }
 
     @Test
+    public void testSearchUsesSenderCalendarDate() throws Exception {
+        GreenMailUser user = greenMail.setUser("to1@localhost", "pwd");
+        Session session = greenMail.getImap().createSession();
+        MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        String[] dates = {
+            "Tue, 5 Jan 2010 00:30:00 +0700",
+            "Mon, 4 Jan 2010 23:30:00 -0800",
+            "Tue, 5 Jan 2010 12:00:00 +0000"
+        };
+        for (String date : dates) {
+            MimeMessage message = new MimeMessage(session);
+            message.setHeader("Date", date);
+            message.setText("content");
+            folder.store(message);
+        }
+
+        try (Store store = greenMail.getImap().createStore()) {
+            store.connect("to1@localhost", "pwd");
+            Folder inbox = store.getFolder("INBOX");
+            inbox.open(Folder.READ_ONLY);
+            Message[] m = inbox.getMessages();
+            Date day = getSampleDate(5);
+            SoftAssertions softly = new SoftAssertions();
+            softly.assertThat(inbox.search(new SentDateTerm(ComparisonTerm.EQ, day)))
+                .as("SENTON").containsExactlyInAnyOrder(m[0], m[2]);
+            softly.assertThat(inbox.search(new SentDateTerm(ComparisonTerm.GE, day)))
+                .as("SENTSINCE").containsExactlyInAnyOrder(m[0], m[2]);
+            softly.assertThat(inbox.search(new SentDateTerm(ComparisonTerm.LT, day)))
+                .as("SENTBEFORE").containsExactly(m[1]);
+            softly.assertAll();
+        }
+    }
+
+    @Test
     public void testSearchOnMatchesWholeDay() throws Exception {
         GreenMailUser user = greenMail.setUser("to1@localhost", "pwd");
         Session session = greenMail.getImap().createSession();

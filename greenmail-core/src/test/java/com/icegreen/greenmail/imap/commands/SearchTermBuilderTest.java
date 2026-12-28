@@ -1,5 +1,6 @@
 package com.icegreen.greenmail.imap.commands;
 
+import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.SearchTerm;
@@ -43,6 +44,42 @@ public class SearchTermBuilderTest {
             for (long uidNoMatch : d.uidNotMatching) {
                 assertThat(term.match(uidNoMatch)).as("Expected no match for uidseq=" + d.uidSeq + " and uid=" + uidNoMatch).isFalse();
             }
+        }
+    }
+
+    @Test
+    public void testSentDateUsesHeaderTimeZone() throws MessagingException {
+        assertSentDate("Tue, 5 Jan 2010 00:30:00 +0700", true, true, false);
+        assertSentDate("Mon, 4 Jan 2010 23:30:00 -0800", false, false, true);
+        assertSentDate("Tue, 5 Jan 2010 00:30:00 GMT", true, true, false);
+        assertSentDate("Tue, 5 Jan 2010 00:30:00 +0700 (ICT)", true, true, false);
+        assertSentDate("Tue, 5 Jan 2010 00:30:00\r\n +0700", true, true, false);
+        assertSentDate("Wed, 6 Jan 2010 00:30:00 +0700", false, true, false);
+        assertSentDate(null, false, false, false);
+    }
+
+    private static void assertSentDate(String header, boolean on, boolean since, boolean before)
+            throws MessagingException {
+        MimeMessage message = new MimeMessage((Session) null);
+        if (header != null) {
+            message.setHeader("Date", header);
+        }
+        assertThat(SearchTermBuilder.create(SearchKey.SENTON).addParameter("5-Jan-2010").build().match(message))
+            .as("SENTON for %s", header).isEqualTo(on);
+        assertThat(SearchTermBuilder.create(SearchKey.SENTSINCE).addParameter("5-Jan-2010").build().match(message))
+            .as("SENTSINCE for %s", header).isEqualTo(since);
+        assertThat(SearchTermBuilder.create(SearchKey.SENTBEFORE).addParameter("5-Jan-2010").build().match(message))
+            .as("SENTBEFORE for %s", header).isEqualTo(before);
+    }
+
+    @Test
+    public void testSentDateFallsBackToServerZone() throws MessagingException {
+        Date sent = Date.from(LocalDateTime.of(2010, 1, 5, 0, 30).atZone(ZoneId.systemDefault()).toInstant());
+        MimeMessage message = messageWithDates(null, sent);
+        SearchTerm term = SearchTermBuilder.create(SearchKey.SENTON).addParameter("5-Jan-2010").build();
+        for (String zone : List.of("EST", "+9999")) {
+            message.setHeader("Date", "Tue, 5 Jan 2010 00:30:00 " + zone);
+            assertThat(term.match(message)).as("Fallback for %s", zone).isTrue();
         }
     }
 
