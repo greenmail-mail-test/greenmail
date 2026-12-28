@@ -11,9 +11,11 @@ import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.user.GreenMailUser;
+import com.icegreen.greenmail.user.UserManager;
 
 /**
  * Handles processing for the LOGIN imap command.
+ * <a href="https://datatracker.ietf.org/doc/html/rfc3501#section-6.2.3">RFC 3501 / Section 6.2.3</a>
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -37,19 +39,47 @@ class LoginCommand extends NonAuthenticatedStateCommand {
         String password = parser.astring(request);
         parser.endLine(request);
 
-        if (session.getUserManager().test(userid, password)) {
-            GreenMailUser user = session.getUserManager().getUser(userid);
+        UserManager userManager = session.getUserManager();
+        if (userManager == null) {
+            response.commandFailed(this, "Authentication service unavailable");
+            return;
+        }
+
+        if (userid.trim().isEmpty() || containsControlBreakOrNul(userid)) {
+            response.commandFailed(this, invalidCredentialsMessage(userid));
+            return;
+        }
+
+        if (userManager.test(userid, password)) {
+            GreenMailUser user = userManager.getUser(userid);
+            if (user == null && !userManager.isAuthRequired()) {
+                user = userManager.getUserByEmail(userid);
+            }
+            if (user == null) {
+                response.commandFailed(this, invalidCredentialsMessage(userid));
+                return;
+            }
             session.setAuthenticated(user);
             response.commandComplete(this);
-
         } else {
-            response.commandFailed(this, "Invalid login/password for user id "+userid);
+            response.commandFailed(this, invalidCredentialsMessage(userid));
         }
+    }
+
+    private static boolean containsControlBreakOrNul(String value) {
+        return value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0;
+    }
+
+    private static String invalidCredentialsMessage(String userid) {
+        if (userid.trim().isEmpty()) {
+            return "Invalid login/password";
+        }
+        return "Invalid login/password for user id " + userid;
     }
 }
 
 /*
-6.2.2.  LOGIN Command
+6.2.3.  LOGIN Command
 
    Arguments:  user name
                password
