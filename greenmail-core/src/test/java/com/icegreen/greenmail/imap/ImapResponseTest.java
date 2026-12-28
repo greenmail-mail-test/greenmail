@@ -44,9 +44,12 @@ public class ImapResponseTest {
         Flags flags = new Flags();
         flags.add(Flags.Flag.SEEN);
         response.permanentFlagsResponse(flags);
+        response.permanentFlagsResponse(new Flags());
 
-        assertThat(out.toString(StandardCharsets.ISO_8859_1))
-            .isEqualTo("* OK [PERMANENTFLAGS (\\Seen)] Flags permitted." + CRLF);
+        assertThat(out.toString(StandardCharsets.ISO_8859_1)).isEqualTo(
+            "* OK [PERMANENTFLAGS (\\Seen)] Flags permitted." + CRLF +
+            "* OK [PERMANENTFLAGS ()] No permanent flags permitted." + CRLF
+        );
     }
 
     @Test

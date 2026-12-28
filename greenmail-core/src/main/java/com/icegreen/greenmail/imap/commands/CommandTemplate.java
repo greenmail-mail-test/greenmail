@@ -152,7 +152,11 @@ abstract class CommandTemplate
                                     ImapSession session,
                                     boolean mustExist)
             throws FolderException {
-        return session.getHost().getFolder(session.getUser(), mailboxName, mustExist);
+        ImapHostManager host = session.getHost();
+        if (host == null) {
+            throw new FolderException("Mail store unavailable");
+        }
+        return host.getFolder(session.getUser(), mailboxName, mustExist);
     }
 
     public CommandParser getParser() {

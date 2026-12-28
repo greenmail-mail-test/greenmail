@@ -257,7 +257,12 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public Flags getPermanentFlags() {
-        return folder.getPermanentFlags();
+        // RFC 3501 §§6.3.2, 7.1: No permanent flag changes are permitted on a read-only (EXAMINE) selection.
+        if (readonly) {
+            return new Flags();
+        }
+        MailFolder currentFolder = folder;
+        return currentFolder != null ? currentFolder.getPermanentFlags() : new Flags();
     }
 
     @Override

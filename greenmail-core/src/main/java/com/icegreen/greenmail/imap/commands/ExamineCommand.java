@@ -7,6 +7,8 @@
 package com.icegreen.greenmail.imap.commands;
 
 /**
+ * Handles processing for the EXAMINE IMAP command (RFC 3501 §6.3.2).
+ *
  * @author Darrell DeBoer <darrell@apache.org>
  */
 class ExamineCommand extends SelectCommand {
@@ -14,5 +16,10 @@ class ExamineCommand extends SelectCommand {
 
     ExamineCommand() {
         super(NAME);
+    }
+
+    @Override
+    protected boolean isReadOnly() {
+        return true;
     }
 }
