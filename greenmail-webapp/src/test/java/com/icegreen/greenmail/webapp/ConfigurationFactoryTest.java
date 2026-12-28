@@ -6,6 +6,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+
 /**
  * Test for ConfigurationFactory.
  */
@@ -45,5 +48,20 @@ public class ConfigurationFactoryTest {
         List<Configuration.User> users = conf.getUsers();
         assert null != users;
         assert users.size() == 3;
+    }
+
+    @Test
+    public void testCreateUsersSeparators() {
+        for (String separator : new String[]{",", ", ", " ", "\n", ",\n  "}) {
+            Map<String, String> paramValues = new HashMap<>();
+            paramValues.put("greenmail.users", "user1:pwd1@localhost" + separator + "user2:pwd2@localhost");
+
+            assertThat(ConfigurationFactory.create(paramValues).getUsers())
+                .extracting(user -> user.login, user -> user.password, user -> user.email)
+                .as("separator '%s'", separator)
+                .containsExactly(
+                    tuple("user1", "pwd1", "user1@localhost"),
+                    tuple("user2", "pwd2", "user2@localhost"));
+        }
     }
 }
