@@ -1,6 +1,7 @@
 package com.icegreen.greenmail.imap;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
+import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
@@ -14,13 +15,6 @@ import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.Socket;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
@@ -182,78 +176,37 @@ public class ImapSequenceNumberExpungeTest {
         }
         assertThat(greenMail.waitForIncomingEmail(1000, 4)).isTrue();
 
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
-        String crlf = "\r\n";
+        try (ImapTestClient clientA = ImapTestClient.connect(greenMail.getImap());
+             ImapTestClient clientB = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(clientA.readGreeting()).startsWith("* OK ");
+            assertThat(clientB.readGreeting()).startsWith("* OK ");
 
-        try (Socket sockA = new Socket(host, port);
-             OutputStream outA = sockA.getOutputStream();
-             BufferedReader inA = new BufferedReader(new InputStreamReader(sockA.getInputStream(), StandardCharsets.US_ASCII));
-             Socket sockB = new Socket(host, port);
-             OutputStream outB = sockB.getOutputStream();
-             BufferedReader inB = new BufferedReader(new InputStreamReader(sockB.getInputStream(), StandardCharsets.US_ASCII))) {
-            sockA.setSoTimeout(5000);
-            sockB.setSoTimeout(5000);
-            assertThat(inA.readLine()).startsWith("* OK ");
-            assertThat(inB.readLine()).startsWith("* OK ");
-
-            send(outA, "a1 LOGIN a secret" + crlf);
-            assertThat(lastLine(readUntilTag(inA, "a1"))).startsWith("a1 OK ");
-            send(outA, "a2 SELECT INBOX" + crlf);
-            assertThat(readUntilTag(inA, "a2")).contains("* 4 EXISTS");
+            assertThat(clientA.lastLine("a1", "LOGIN a secret")).startsWith("a1 OK ");
+            assertThat(clientA.command("a2", "SELECT INBOX")).contains("* 4 EXISTS");
 
             // Session B expunges messages 1 and 3
-            send(outB, "b1 LOGIN a secret" + crlf);
-            assertThat(lastLine(readUntilTag(inB, "b1"))).startsWith("b1 OK ");
-            send(outB, "b2 SELECT INBOX" + crlf);
-            assertThat(lastLine(readUntilTag(inB, "b2"))).startsWith("b2 OK ");
-            send(outB, "b3 STORE 1,3 +FLAGS (\\Deleted)" + crlf);
-            assertThat(lastLine(readUntilTag(inB, "b3"))).startsWith("b3 OK ");
-            send(outB, "b4 EXPUNGE" + crlf);
-            assertThat(lastLine(readUntilTag(inB, "b4"))).startsWith("b4 OK ");
+            assertThat(clientB.lastLine("b1", "LOGIN a secret")).startsWith("b1 OK ");
+            assertThat(clientB.lastLine("b2", "SELECT INBOX")).startsWith("b2 OK ");
+            assertThat(clientB.lastLine("b3", "STORE 1,3 +FLAGS (\\Deleted)")).startsWith("b3 OK ");
+            assertThat(clientB.lastLine("b4", "EXPUNGE")).startsWith("b4 OK ");
 
             // Session A runs STORE 4 +FLAGS (\Flagged): must report MSN 4 and suppress EXPUNGE
-            send(outA, "a3 STORE 4 +FLAGS (\\Flagged)" + crlf);
-            List<String> storeLines = readUntilTag(inA, "a3");
+            List<String> storeLines = clientA.command("a3", "STORE 4 +FLAGS (\\Flagged)");
             assertThat(storeLines).contains("* 4 FETCH (FLAGS (\\Flagged))");
             assertThat(storeLines).noneMatch(l -> l.endsWith(" EXPUNGE"));
 
             // Session A runs FETCH 1:4 (UID FLAGS): surviving messages stay at client MSNs 2 and 4
-            send(outA, "a4 FETCH 1:4 (UID FLAGS)" + crlf);
-            List<String> fetchLines = readUntilTag(inA, "a4");
+            List<String> fetchLines = clientA.command("a4", "FETCH 1:4 (UID FLAGS)");
             assertThat(fetchLines).anyMatch(l -> l.startsWith("* 2 FETCH (") && l.contains("UID 2"));
             assertThat(fetchLines).anyMatch(l -> l.startsWith("* 4 FETCH (") && l.contains("UID 4") && l.contains("\\Flagged"));
             assertThat(fetchLines).noneMatch(l -> l.endsWith(" EXPUNGE"));
 
             // NOOP delivers pending EXPUNGEs; afterwards UID 4 is at MSN 2
-            send(outA, "a5 NOOP" + crlf);
-            List<String> noopLines = readUntilTag(inA, "a5");
+            List<String> noopLines = clientA.command("a5", "NOOP");
             assertThat(noopLines).filteredOn(l -> l.endsWith(" EXPUNGE")).hasSize(2);
 
-            send(outA, "a6 FETCH 2 (UID FLAGS)" + crlf);
-            List<String> postExpungeFetch = readUntilTag(inA, "a6");
+            List<String> postExpungeFetch = clientA.command("a6", "FETCH 2 (UID FLAGS)");
             assertThat(postExpungeFetch).anyMatch(l -> l.startsWith("* 2 FETCH (") && l.contains("UID 4") && l.contains("\\Flagged"));
         }
-    }
-
-    private static void send(OutputStream out, String command) throws IOException {
-        out.write(command.getBytes(StandardCharsets.US_ASCII));
-        out.flush();
-    }
-
-    private static String lastLine(List<String> lines) {
-        return lines.get(lines.size() - 1);
-    }
-
-    private static List<String> readUntilTag(BufferedReader in, String tag) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-            if (line.startsWith(tag + " ")) {
-                break;
-            }
-        }
-        return lines;
     }
 }

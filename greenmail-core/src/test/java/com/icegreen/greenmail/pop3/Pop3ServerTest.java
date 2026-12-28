@@ -5,9 +5,9 @@
 package com.icegreen.greenmail.pop3;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
+import com.icegreen.greenmail.test.Pop3TestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserException;
-import com.icegreen.greenmail.util.DummySSLSocketFactory;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.Retriever;
 import com.icegreen.greenmail.util.ServerSetup;
@@ -19,13 +19,7 @@ import org.eclipse.angus.mail.pop3.POP3Store;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
-import java.io.InputStreamReader;
-import java.io.PrintStream;
-import java.net.Socket;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -63,32 +57,15 @@ public class Pop3ServerTest {
 
     @Test
     public void testPop3sCapabilitiesOmitStlsAndRejectStlsCommand() throws Exception {
-        try (Socket socket = DummySSLSocketFactory.getDefault()
-                .createSocket(greenMail.getPop3s().getBindTo(), greenMail.getPop3s().getPort());
-             PrintStream out = new PrintStream(socket.getOutputStream(), false, StandardCharsets.ISO_8859_1);
-             BufferedReader in = new BufferedReader(
-                 new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1))) {
-            assertThat(in.readLine()).startsWith("+OK POP3 GreenMail Server v");
+        try (Pop3TestClient client = Pop3TestClient.connectSsl(greenMail.getPop3s())) {
+            assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
 
-            out.print("CAPA\r\n");
-            out.flush();
-            assertThat(in.readLine()).startsWith("+OK");
-            List<String> caps = new ArrayList<>();
-            String line;
-            while ((line = in.readLine()) != null && !".".equals(line)) {
-                caps.add(line);
-            }
-            assertThat(line).isEqualTo(".");
+            List<String> caps = client.capa();
             assertThat(caps).doesNotContain("STLS");
             assertThat(caps).contains("UIDL", "TOP", "USER");
 
-            out.print("STLS\r\n");
-            out.flush();
-            assertThat(in.readLine()).isEqualTo("-ERR TLS already active");
-
-            out.print("QUIT\r\n");
-            out.flush();
-            assertThat(in.readLine()).startsWith("+OK");
+            assertThat(client.command("STLS")).isEqualTo("-ERR TLS already active");
+            assertThat(client.quit()).startsWith("+OK");
         }
     }
 

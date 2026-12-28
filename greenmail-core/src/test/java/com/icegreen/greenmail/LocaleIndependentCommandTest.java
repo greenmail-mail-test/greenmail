@@ -1,18 +1,14 @@
 package com.icegreen.greenmail;
 
+import com.icegreen.greenmail.test.ImapTestClient;
+import com.icegreen.greenmail.test.Pop3TestClient;
+import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.util.GreenMail;
-import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,26 +45,15 @@ public class LocaleIndependentCommandTest {
 
     @Test
     public void smtpLowerCaseCommands() throws Exception {
-        try (Session session = new Session(ServerSetupTest.SMTP)) {
-            assertThat(session.readLine()).startsWith("220");
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220");
 
-            session.send("helo localhost");
-            assertThat(session.readLine()).startsWith("250");
-
-            session.send("mail FROM:<from@localhost>");
-            assertThat(session.readLine()).startsWith("250");
-
-            session.send("rcpt TO:<to@localhost>");
-            assertThat(session.readLine()).startsWith("250");
-
-            session.send("data");
-            assertThat(session.readLine()).startsWith("354");
-
-            session.send("Subject: test\r\n\r\nbody\r\n.");
-            assertThat(session.readLine()).startsWith("250");
-
-            session.send("quit");
-            assertThat(session.readLine()).startsWith("221");
+            assertThat(client.command("helo localhost")).startsWith("250");
+            assertThat(client.command("mail FROM:<from@localhost>")).startsWith("250");
+            assertThat(client.command("rcpt TO:<to@localhost>")).startsWith("250");
+            assertThat(client.command("data")).startsWith("354");
+            assertThat(client.sendData("Subject: test\r\n\r\nbody")).startsWith("250");
+            assertThat(client.command("quit")).startsWith("221");
         }
 
         assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
@@ -76,74 +61,27 @@ public class LocaleIndependentCommandTest {
 
     @Test
     public void pop3LowerCaseCommands() throws Exception {
-        try (Session session = new Session(ServerSetupTest.POP3)) {
-            assertThat(session.readLine()).startsWith("+OK");
+        try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
+            assertThat(client.readGreeting()).startsWith("+OK");
 
-            session.send("user to");
-            assertThat(session.readLine()).startsWith("+OK");
+            assertThat(client.command("user to")).startsWith("+OK");
+            assertThat(client.command("pass secret")).startsWith("+OK");
 
-            session.send("pass secret");
-            assertThat(session.readLine()).startsWith("+OK");
+            assertThat(client.command("list")).startsWith("+OK");
+            assertThat(client.readMultiLineResponse()).isEmpty();
 
-            session.send("list");
-            assertThat(session.readLine()).startsWith("+OK");
-            assertThat(session.readLine()).isEqualTo(".");
-
-            session.send("quit");
-            assertThat(session.readLine()).startsWith("+OK");
+            assertThat(client.command("quit")).startsWith("+OK");
         }
     }
 
     @Test
     public void imapLowerCaseCommands() throws Exception {
-        try (Session session = new Session(ServerSetupTest.IMAP)) {
-            assertThat(session.readLine()).startsWith("* OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
 
-            session.send("a1 login to secret");
-            assertThat(session.readTaggedResponse("a1")).startsWith("a1 OK");
-
-            session.send("a2 list \"\" \"*\"");
-            assertThat(session.readTaggedResponse("a2")).startsWith("a2 OK");
-
-            session.send("a3 logout");
-            assertThat(session.readTaggedResponse("a3")).startsWith("a3 OK");
-        }
-    }
-
-    /**
-     * Minimal line-based client for talking to a protocol server over a plain socket.
-     */
-    private static class Session implements AutoCloseable {
-        private final Socket socket;
-        private final OutputStream out;
-        private final BufferedReader in;
-
-        Session(ServerSetup setup) throws IOException {
-            socket = new Socket(setup.getBindAddress(), setup.getPort());
-            out = socket.getOutputStream();
-            in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-        }
-
-        void send(String line) throws IOException {
-            out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
-            out.flush();
-        }
-
-        String readLine() throws IOException {
-            return in.readLine();
-        }
-
-        String readTaggedResponse(String tag) throws IOException {
-            String line;
-            do {
-                line = in.readLine();
-            } while (line != null && !line.startsWith(tag + " "));
-            return line;
-        }
-
-        @Override
-        public void close() throws IOException {
-            socket.close();
+            assertThat(client.lastLine("a1", "login to secret")).startsWith("a1 OK");
+            assertThat(client.lastLine("a2", "list \"\" \"*\"")).startsWith("a2 OK");
+            assertThat(client.lastLine("a3", "logout")).startsWith("a3 OK");
         }
     }
 }

@@ -11,6 +11,7 @@ import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
@@ -22,16 +23,10 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.Socket;
-import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -57,58 +52,43 @@ public class LogoutCommandTest {
         greenMail.setUser("foo@localhost", "pwd");
 
         // 1) NON_AUTHENTICATED state (uppercase LOGOUT)
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGOUT" + CRLF);
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "a1 OK LOGOUT completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            client.sendLine("a1 LOGOUT");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "a1 OK LOGOUT completed.");
         }
 
         // 2) AUTHENTICATED state (lowercase logout)
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK ");
-            send(out, "a2 logout" + CRLF);
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "a2 OK LOGOUT completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
+            client.sendLine("a2 logout");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "a2 OK LOGOUT completed.");
         }
 
         // 3) SELECTED read-write state (mixed-case LoGoUt)
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK ");
-            send(out, "a2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 OK [READ-WRITE]");
-            send(out, "a3 LoGoUt" + CRLF);
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "a3 OK LOGOUT completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
+            assertThat(client.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK [READ-WRITE]");
+            client.sendLine("a3 LoGoUt");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "a3 OK LOGOUT completed.");
         }
 
         // 4) SELECTED read-only (EXAMINE) state
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK ");
-            send(out, "a2 EXAMINE INBOX" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 OK [READ-ONLY]");
-            send(out, "a3 LOGOUT" + CRLF);
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "a3 OK LOGOUT completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
+            assertThat(client.lastLine("a2", "EXAMINE INBOX")).startsWith("a2 OK [READ-ONLY]");
+            client.sendLine("a3 LOGOUT");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "a3 OK LOGOUT completed.");
         }
 
         // 5) Bare LF line terminator tolerance
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGOUT\n");
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "a1 OK LOGOUT completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            client.sendRaw("a1 LOGOUT\n");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "a1 OK LOGOUT completed.");
         }
     }
 
@@ -116,10 +96,8 @@ public class LogoutCommandTest {
     public void logoutRejectsArgumentsMalformedLineEndingsAndUidLogoutWithoutClosingOrChangingState() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
 
             // NON_AUTHENTICATED: invalid LOGOUT requests return tagged BAD without * BYE or closing
             String[][] badRequests = {
@@ -132,36 +110,30 @@ public class LogoutCommandTest {
                 {"b6", "b6 LOGOUT {5}" + CRLF}
             };
             for (String[] tc : badRequests) {
-                send(out, tc[1]);
-                List<String> lines = readUntilTag(in, tc[0]);
+                client.sendRaw(tc[1]);
+                List<String> lines = client.readUntilTag(tc[0]);
                 assertThat(lines).as("single tagged BAD without BYE or continuation for %s", tc[0]).hasSize(1);
                 assertThat(lines.get(0)).startsWith(tc[0] + " BAD ");
             }
 
             // Still in NON_AUTHENTICATED state and synchronized
-            send(out, "c1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "c1")).startsWith("c1 OK ");
+            assertThat(client.lastLine("c1", "LOGIN foo@localhost pwd")).startsWith("c1 OK ");
 
             // AUTHENTICATED: malformed LOGOUT preserves AUTHENTICATED state
-            send(out, "c2 LOGOUT unexpected" + CRLF);
-            assertThat(readUntilTag(in, "c2")).hasSize(1).first().asString().startsWith("c2 BAD ");
+            assertThat(client.command("c2", "LOGOUT unexpected")).hasSize(1).first().asString().startsWith("c2 BAD ");
 
-            send(out, "c3 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "c3")).startsWith("c3 OK [READ-WRITE]");
+            assertThat(client.lastLine("c3", "SELECT INBOX")).startsWith("c3 OK [READ-WRITE]");
 
             // SELECTED: malformed LOGOUT and UID LOGOUT preserve SELECTED state (RFC 3501 §6.4.8)
-            send(out, "c4 LOGOUT unexpected" + CRLF);
-            assertThat(readUntilTag(in, "c4")).hasSize(1).first().asString().startsWith("c4 BAD ");
-            send(out, "c5 UID LOGOUT" + CRLF);
-            assertThat(readUntilTag(in, "c5")).hasSize(1).first().asString().startsWith("c5 BAD ");
+            assertThat(client.command("c4", "LOGOUT unexpected")).hasSize(1).first().asString().startsWith("c4 BAD ");
+            assertThat(client.command("c5", "UID LOGOUT")).hasSize(1).first().asString().startsWith("c5 BAD ");
 
             // Selected mailbox is still active (CLOSE succeeds)
-            send(out, "c6 CLOSE" + CRLF);
-            assertThat(lastLine(in, "c6")).startsWith("c6 OK ");
+            assertThat(client.lastLine("c6", "CLOSE")).startsWith("c6 OK ");
 
             // Valid LOGOUT now closes cleanly
-            send(out, "c7 LOGOUT" + CRLF);
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "c7 OK LOGOUT completed.");
+            client.sendLine("c7 LOGOUT");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "c7 OK LOGOUT completed.");
         }
     }
 
@@ -173,16 +145,11 @@ public class LogoutCommandTest {
         assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         // Session 1 selects INBOX, marks msg1 \Deleted, and logs out after msg2 arrives
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK ");
-            send(out, "a2 SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "a2")).contains("* 1 EXISTS", "* 1 RECENT");
-            send(out, "a3 STORE 1 +FLAGS (\\Deleted)" + CRLF);
-            assertThat(lastLine(in, "a3")).startsWith("a3 OK ");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
+            assertThat(client.command("a2", "SELECT INBOX")).contains("* 1 EXISTS", "* 1 RECENT");
+            assertThat(client.lastLine("a3", "STORE 1 +FLAGS (\\Deleted)")).startsWith("a3 OK ");
 
             // Deliver msg2 while selected; session 1 has NOT been notified of msg2 yet
             GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg2", "body2",
@@ -190,19 +157,15 @@ public class LogoutCommandTest {
             assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
 
             // LOGOUT must NOT expunge msg1, must NOT clear msg2's \Recent, and emits only * BYE + tagged OK
-            send(out, "a4 LOGOUT" + CRLF);
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "a4 OK LOGOUT completed.");
+            client.sendLine("a4 LOGOUT");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "a4 OK LOGOUT completed.");
         }
 
         // Session 2 examines INBOX, receives msg3, then logs out without clearing \Recent
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "b1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "b1")).startsWith("b1 OK ");
-            send(out, "b2 EXAMINE INBOX" + CRLF);
-            List<String> examine = readUntilTag(in, "b2");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK ");
+            List<String> examine = client.command("b2", "EXAMINE INBOX");
             assertThat(examine).contains("* 2 EXISTS", "* 1 RECENT");
             assertThat(examine.get(examine.size() - 1)).startsWith("b2 OK [READ-ONLY]");
 
@@ -210,27 +173,22 @@ public class LogoutCommandTest {
                 greenMail.getSmtp().getServerSetup());
             assertThat(greenMail.waitForIncomingEmail(5000, 3)).isTrue();
 
-            send(out, "b3 LOGOUT" + CRLF);
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "b3 OK LOGOUT completed.");
+            client.sendLine("b3 LOGOUT");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "b3 OK LOGOUT completed.");
         }
 
         // Session 3 selects INBOX: msg1 still exists with \Deleted, and msg2 + msg3 are still \Recent
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "c1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "c1")).startsWith("c1 OK ");
-            send(out, "c2 SELECT INBOX" + CRLF);
-            List<String> select = readUntilTag(in, "c2");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("c1", "LOGIN foo@localhost pwd")).startsWith("c1 OK ");
+            List<String> select = client.command("c2", "SELECT INBOX");
             assertThat(select).contains("* 3 EXISTS", "* 2 RECENT");
 
-            send(out, "c3 FETCH 1 (FLAGS)" + CRLF);
-            List<String> fetch = readUntilTag(in, "c3");
+            List<String> fetch = client.command("c3", "FETCH 1 (FLAGS)");
             assertThat(fetch).anyMatch(line -> line.startsWith("* 1 FETCH (") && line.contains("\\Deleted"));
 
-            send(out, "c4 LOGOUT" + CRLF);
-            assertThat(readAllLines(in)).containsExactly(EXPECTED_BYE, "c4 OK LOGOUT completed.");
+            client.sendLine("c4 LOGOUT");
+            assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "c4 OK LOGOUT completed.");
         }
     }
 
@@ -259,12 +217,10 @@ public class LogoutCommandTest {
             .isEqualTo("a3 BAD Command LOGOUT not valid in this state" + CRLF);
 
         // 2) Wire-level verification: pipelined NOOP after LOGOUT produces no response for a2
-        try (Socket socket = connect();
-             OutputStream wireOut = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(wireOut, "a1 LOGOUT" + CRLF + "a2 NOOP" + CRLF);
-            List<String> lines = readAllLinesAllowingReset(in);
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            client.sendRaw("a1 LOGOUT" + CRLF + "a2 NOOP" + CRLF);
+            List<String> lines = client.readAllLinesAllowingReset();
             assertThat(lines).containsExactly(EXPECTED_BYE, "a1 OK LOGOUT completed.");
         }
     }
@@ -350,35 +306,26 @@ public class LogoutCommandTest {
         try {
             for (int i = 0; i < 15; i++) {
                 String folderName = "race" + i;
-                try (Socket s1 = connect();
-                     OutputStream out1 = s1.getOutputStream();
-                     BufferedReader in1 = reader(s1);
-                     Socket s2 = connect();
-                     OutputStream out2 = s2.getOutputStream();
-                     BufferedReader in2 = reader(s2)) {
-                    assertThat(in1.readLine()).startsWith("* OK");
-                    assertThat(in2.readLine()).startsWith("* OK");
+                try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
+                     ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
+                    assertThat(client1.readGreeting()).startsWith("* OK");
+                    assertThat(client2.readGreeting()).startsWith("* OK");
 
-                    send(out1, "a1 LOGIN foo@localhost pwd" + CRLF);
-                    assertThat(lastLine(in1, "a1")).startsWith("a1 OK ");
-                    send(out1, "a2 CREATE " + folderName + CRLF);
-                    assertThat(lastLine(in1, "a2")).startsWith("a2 OK ");
-                    send(out1, "a3 SELECT " + folderName + CRLF);
-                    assertThat(lastLine(in1, "a3")).startsWith("a3 OK ");
+                    assertThat(client1.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
+                    assertThat(client1.lastLine("a2", "CREATE " + folderName)).startsWith("a2 OK ");
+                    assertThat(client1.lastLine("a3", "SELECT " + folderName)).startsWith("a3 OK ");
 
-                    send(out2, "b1 LOGIN foo@localhost pwd" + CRLF);
-                    assertThat(lastLine(in2, "b1")).startsWith("b1 OK ");
+                    assertThat(client2.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK ");
 
                     CountDownLatch start = new CountDownLatch(1);
                     Future<List<String>> logoutFuture = executor.submit(() -> {
                         start.await();
-                        send(out1, "a4 LOGOUT" + CRLF);
-                        return readAllLinesAllowingReset(in1);
+                        client1.sendLine("a4 LOGOUT");
+                        return client1.readAllLinesAllowingReset();
                     });
                     Future<String> deleteFuture = executor.submit(() -> {
                         start.await();
-                        send(out2, "b2 DELETE " + folderName + CRLF);
-                        return lastLine(in2, "b2");
+                        return client2.lastLine("b2", "DELETE " + folderName);
                     });
 
                     start.countDown();
@@ -447,60 +394,5 @@ public class LogoutCommandTest {
         assertThat(session.getState()).isEqualTo(ImapSessionState.LOGOUT);
         assertThat(out.toString(StandardCharsets.US_ASCII))
             .isEqualTo(EXPECTED_BYE + CRLF + "a1 OK LOGOUT completed." + CRLF);
-    }
-
-    private Socket connect() throws IOException {
-        Socket socket = new Socket(greenMail.getImap().getBindTo(), greenMail.getImap().getPort());
-        socket.setSoTimeout(5000);
-        return socket;
-    }
-
-    private static BufferedReader reader(Socket socket) throws IOException {
-        return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
-    }
-
-    private static void send(OutputStream out, String data) throws IOException {
-        out.write(data.getBytes(StandardCharsets.US_ASCII));
-        out.flush();
-    }
-
-    private static List<String> readAllLines(BufferedReader in) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-        }
-        return lines;
-    }
-
-    private static List<String> readAllLinesAllowingReset(BufferedReader in) throws IOException {
-        List<String> lines = new ArrayList<>();
-        try {
-            String line;
-            while ((line = in.readLine()) != null) {
-                lines.add(line);
-            }
-        } catch (SocketException ignored) {
-            // Peer closed socket while unread pipelined/in-flight bytes remained in receive buffer
-        }
-        return lines;
-    }
-
-    private static List<String> readUntilTag(BufferedReader in, String tag) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-            if (line.startsWith(tag + " ")) {
-                break;
-            }
-        }
-        return lines;
-    }
-
-    private static String lastLine(BufferedReader in, String tag) throws IOException {
-        List<String> lines = readUntilTag(in, tag);
-        assertThat(lines).isNotEmpty();
-        return lines.get(lines.size() - 1);
     }
 }

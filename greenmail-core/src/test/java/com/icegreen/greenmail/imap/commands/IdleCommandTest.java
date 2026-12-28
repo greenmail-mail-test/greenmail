@@ -1,19 +1,13 @@
 package com.icegreen.greenmail.imap.commands;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
+import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.Socket;
 import java.net.SocketTimeoutException;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -35,13 +29,10 @@ public class IdleCommandTest {
 
     @Test
     public void capabilityAdvertisesIdle() throws Exception {
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
 
-            send(out, "a1 CAPABILITY" + CRLF);
-            List<String> lines = readUntilTag(in, "a1");
+            List<String> lines = client.command("a1", "CAPABILITY");
             assertThat(lines).anyMatch(line -> line.startsWith("* CAPABILITY ") && line.contains(" IDLE"));
             assertThat(lines.get(lines.size() - 1)).startsWith("a1 OK");
         }
@@ -51,43 +42,35 @@ public class IdleCommandTest {
     public void idleAcceptedInAuthenticatedStateBeforeSelectAndAfterClose() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
 
             // IDLE is not valid before authentication (RFC 3501 §7.1.3 -> tagged BAD)
-            send(out, "a0 IDLE" + CRLF);
-            assertThat(lastLine(in, "a0")).startsWith("a0 BAD");
+            assertThat(client.lastLine("a0", "IDLE")).startsWith("a0 BAD");
 
             // Authenticate -> AUTHENTICATED state
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
 
             // IDLE must be accepted in AUTHENTICATED state (RFC 2177 §4 command_auth)
-            send(out, "a2 IDLE" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ idling");
-            send(out, "DONE" + CRLF);
-            assertThat(readUntilTag(in, "a2")).containsExactly("a2 OK IDLE completed.");
+            client.sendLine("a2 IDLE");
+            assertThat(client.readLine()).isEqualTo("+ idling");
+            client.sendLine("DONE");
+            assertThat(client.readUntilTag("a2")).containsExactly("a2 OK IDLE completed.");
 
             // Session remains usable after IDLE in AUTHENTICATED state
-            send(out, "a3 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a3")).containsExactly("a3 OK NOOP completed.");
+            assertThat(client.command("a3", "NOOP")).containsExactly("a3 OK NOOP completed.");
 
             // Select and then CLOSE back to AUTHENTICATED state
-            send(out, "a4 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a4")).startsWith("a4 OK");
-            send(out, "a5 CLOSE" + CRLF);
-            assertThat(lastLine(in, "a5")).startsWith("a5 OK");
+            assertThat(client.lastLine("a4", "SELECT INBOX")).startsWith("a4 OK");
+            assertThat(client.lastLine("a5", "CLOSE")).startsWith("a5 OK");
 
             // IDLE remains accepted after returning to AUTHENTICATED state
-            send(out, "a6 IDLE" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ idling");
-            send(out, "DONE" + CRLF);
-            assertThat(readUntilTag(in, "a6")).containsExactly("a6 OK IDLE completed.");
+            client.sendLine("a6 IDLE");
+            assertThat(client.readLine()).isEqualTo("+ idling");
+            client.sendLine("DONE");
+            assertThat(client.readUntilTag("a6")).containsExactly("a6 OK IDLE completed.");
 
-            send(out, "a7 LOGOUT" + CRLF);
-            assertThat(lastLine(in, "a7")).startsWith("a7 OK");
+            assertThat(client.lastLine("a7", "LOGOUT")).startsWith("a7 OK");
         }
     }
 
@@ -95,19 +78,12 @@ public class IdleCommandTest {
     public void idleRejectsUnexpectedArgumentsWithTaggedBad() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
 
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
-
-            send(out, "a2 IDLE unexpected" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 BAD");
-
-            send(out, "a3 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a3")).containsExactly("a3 OK NOOP completed.");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(client.lastLine("a2", "IDLE unexpected")).startsWith("a2 BAD");
+            assertThat(client.command("a3", "NOOP")).containsExactly("a3 OK NOOP completed.");
         }
     }
 
@@ -115,25 +91,21 @@ public class IdleCommandTest {
     public void idleAcceptsCaseInsensitiveDone() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
 
-            send(out, "a2 IDLE" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ idling");
-            send(out, "done" + CRLF);
-            assertThat(readUntilTag(in, "a2")).containsExactly("a2 OK IDLE completed.");
+            client.sendLine("a2 IDLE");
+            assertThat(client.readLine()).isEqualTo("+ idling");
+            client.sendLine("done");
+            assertThat(client.readUntilTag("a2")).containsExactly("a2 OK IDLE completed.");
 
-            send(out, "a3 idle" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ idling");
-            send(out, "DoNe" + CRLF);
-            assertThat(readUntilTag(in, "a3")).containsExactly("a3 OK IDLE completed.");
+            client.sendLine("a3 idle");
+            assertThat(client.readLine()).isEqualTo("+ idling");
+            client.sendLine("DoNe");
+            assertThat(client.readUntilTag("a3")).containsExactly("a3 OK IDLE completed.");
 
-            send(out, "a4 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a4")).containsExactly("a4 OK NOOP completed.");
+            assertThat(client.command("a4", "NOOP")).containsExactly("a4 OK NOOP completed.");
         }
     }
 
@@ -151,12 +123,9 @@ public class IdleCommandTest {
             overlong + CRLF
         };
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a0 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a0")).startsWith("a0 OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a0", "LOGIN foo@localhost pwd")).startsWith("a0 OK");
 
             int tagIndex = 1;
             for (String badLine : invalidContinuations) {
@@ -164,14 +133,13 @@ public class IdleCommandTest {
                 String noopTag = "n" + tagIndex;
                 tagIndex++;
 
-                send(out, idleTag + " IDLE" + CRLF);
-                assertThat(in.readLine()).isEqualTo("+ idling");
-                send(out, badLine);
-                assertThat(lastLine(in, idleTag)).startsWith(idleTag + " BAD");
+                client.sendLine(idleTag + " IDLE");
+                assertThat(client.readLine()).isEqualTo("+ idling");
+                client.sendRaw(badLine);
+                assertThat(client.lastLine(idleTag)).startsWith(idleTag + " BAD");
 
                 // Session must stay synchronized after invalid continuation
-                send(out, noopTag + " NOOP" + CRLF);
-                assertThat(readUntilTag(in, noopTag)).containsExactly(noopTag + " OK NOOP completed.");
+                assertThat(client.command(noopTag, "NOOP")).containsExactly(noopTag + " OK NOOP completed.");
             }
         }
     }
@@ -180,28 +148,24 @@ public class IdleCommandTest {
     public void idleWaitsForCompleteDoneLineBeforeSendingOk() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
 
-            send(out, "a2 IDLE" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ idling");
+            client.sendLine("a2 IDLE");
+            assertThat(client.readLine()).isEqualTo("+ idling");
 
             // Send only the first byte of DONE and verify server does not reply prematurely
-            send(out, "D");
-            socket.setSoTimeout(200);
-            assertThatThrownBy(in::readLine).isInstanceOf(SocketTimeoutException.class);
+            client.sendRaw("D");
+            client.setSoTimeout(200);
+            assertThatThrownBy(client::readLine).isInstanceOf(SocketTimeoutException.class);
 
             // Finish sending DONE CRLF and verify clean completion
-            socket.setSoTimeout(5000);
-            send(out, "ONE" + CRLF);
-            assertThat(readUntilTag(in, "a2")).containsExactly("a2 OK IDLE completed.");
+            client.setSoTimeout(5000);
+            client.sendRaw("ONE" + CRLF);
+            assertThat(client.readUntilTag("a2")).containsExactly("a2 OK IDLE completed.");
 
-            send(out, "a3 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a3")).containsExactly("a3 OK NOOP completed.");
+            assertThat(client.command("a3", "NOOP")).containsExactly("a3 OK NOOP completed.");
         }
     }
 
@@ -209,32 +173,26 @@ public class IdleCommandTest {
     public void idlePushesNewMessageOnceWithoutDuplicateExistsOnDone() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
-            send(out, "a2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(client.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK");
 
-            send(out, "a3 IDLE" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ idling");
+            client.sendLine("a3 IDLE");
+            assertThat(client.readLine()).isEqualTo("+ idling");
 
             GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Idle Subject", "Idle Body",
                 greenMail.getSmtp().getServerSetup());
 
             // Must receive EXISTS and RECENT in real time while still idling
-            assertThat(in.readLine()).isEqualTo("* 1 EXISTS");
-            assertThat(in.readLine()).isEqualTo("* 1 RECENT");
+            assertThat(client.readLine()).isEqualTo("* 1 EXISTS");
+            assertThat(client.readLine()).isEqualTo("* 1 RECENT");
 
             // DONE must NOT emit a duplicate EXISTS or RECENT
-            send(out, "DONE" + CRLF);
-            assertThat(readUntilTag(in, "a3")).containsExactly("a3 OK IDLE completed.");
+            client.sendLine("DONE");
+            assertThat(client.readUntilTag("a3")).containsExactly("a3 OK IDLE completed.");
 
-            send(out, "a4 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a4")).containsExactly("a4 OK NOOP completed.");
+            assertThat(client.command("a4", "NOOP")).containsExactly("a4 OK NOOP completed.");
         }
     }
 
@@ -242,39 +200,29 @@ public class IdleCommandTest {
     public void idleUnderExaminePreservesRecentFlag() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket examineSocket = connect();
-             OutputStream examineOut = examineSocket.getOutputStream();
-             BufferedReader examineIn = reader(examineSocket)) {
-            examineSocket.setSoTimeout(5000);
-            assertThat(examineIn.readLine()).startsWith("* OK");
-            send(examineOut, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(examineIn, "a1")).startsWith("a1 OK");
-            send(examineOut, "a2 EXAMINE INBOX" + CRLF);
-            assertThat(lastLine(examineIn, "a2")).startsWith("a2 OK [READ-ONLY]");
+        try (ImapTestClient examineClient = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(examineClient.readGreeting()).startsWith("* OK");
+            assertThat(examineClient.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(examineClient.lastLine("a2", "EXAMINE INBOX")).startsWith("a2 OK [READ-ONLY]");
 
-            send(examineOut, "a3 IDLE" + CRLF);
-            assertThat(examineIn.readLine()).isEqualTo("+ idling");
+            examineClient.sendLine("a3 IDLE");
+            assertThat(examineClient.readLine()).isEqualTo("+ idling");
 
             GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Examine Subject", "Examine Body",
                 greenMail.getSmtp().getServerSetup());
 
-            assertThat(examineIn.readLine()).isEqualTo("* 1 EXISTS");
-            assertThat(examineIn.readLine()).isEqualTo("* 1 RECENT");
+            assertThat(examineClient.readLine()).isEqualTo("* 1 EXISTS");
+            assertThat(examineClient.readLine()).isEqualTo("* 1 RECENT");
 
-            send(examineOut, "DONE" + CRLF);
-            assertThat(readUntilTag(examineIn, "a3")).containsExactly("a3 OK IDLE completed.");
+            examineClient.sendLine("DONE");
+            assertThat(examineClient.readUntilTag("a3")).containsExactly("a3 OK IDLE completed.");
         }
 
         // Another session selecting INBOX read-write must still see the message as \Recent
-        try (Socket selectSocket = connect();
-             OutputStream selectOut = selectSocket.getOutputStream();
-             BufferedReader selectIn = reader(selectSocket)) {
-            selectSocket.setSoTimeout(5000);
-            assertThat(selectIn.readLine()).startsWith("* OK");
-            send(selectOut, "b1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(selectIn, "b1")).startsWith("b1 OK");
-            send(selectOut, "b2 SELECT INBOX" + CRLF);
-            List<String> selectLines = readUntilTag(selectIn, "b2");
+        try (ImapTestClient selectClient = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(selectClient.readGreeting()).startsWith("* OK");
+            assertThat(selectClient.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK");
+            List<String> selectLines = selectClient.command("b2", "SELECT INBOX");
             assertThat(selectLines).contains("* 1 EXISTS", "* 1 RECENT");
         }
     }
@@ -286,36 +234,24 @@ public class IdleCommandTest {
             greenMail.getSmtp().getServerSetup());
         greenMail.waitForIncomingEmail(1);
 
-        try (Socket idleSocket = connect();
-             OutputStream idleOut = idleSocket.getOutputStream();
-             BufferedReader idleIn = reader(idleSocket);
-             Socket otherSocket = connect();
-             OutputStream otherOut = otherSocket.getOutputStream();
-             BufferedReader otherIn = reader(otherSocket)) {
-            idleSocket.setSoTimeout(5000);
-            otherSocket.setSoTimeout(5000);
+        try (ImapTestClient idleClient = ImapTestClient.connect(greenMail.getImap());
+             ImapTestClient otherClient = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(idleClient.readGreeting()).startsWith("* OK");
+            assertThat(idleClient.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(idleClient.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK");
+            idleClient.sendLine("a3 IDLE");
+            assertThat(idleClient.readLine()).isEqualTo("+ idling");
 
-            assertThat(idleIn.readLine()).startsWith("* OK");
-            send(idleOut, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(idleIn, "a1")).startsWith("a1 OK");
-            send(idleOut, "a2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(idleIn, "a2")).startsWith("a2 OK");
-            send(idleOut, "a3 IDLE" + CRLF);
-            assertThat(idleIn.readLine()).isEqualTo("+ idling");
-
-            assertThat(otherIn.readLine()).startsWith("* OK");
-            send(otherOut, "b1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(otherIn, "b1")).startsWith("b1 OK");
-            send(otherOut, "b2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(otherIn, "b2")).startsWith("b2 OK");
-            send(otherOut, "b3 STORE 1 +FLAGS (\\Flagged \\Seen)" + CRLF);
-            assertThat(lastLine(otherIn, "b3")).startsWith("b3 OK");
+            assertThat(otherClient.readGreeting()).startsWith("* OK");
+            assertThat(otherClient.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK");
+            assertThat(otherClient.lastLine("b2", "SELECT INBOX")).startsWith("b2 OK");
+            assertThat(otherClient.lastLine("b3", "STORE 1 +FLAGS (\\Flagged \\Seen)")).startsWith("b3 OK");
 
             // Must receive flag update before DONE is sent
-            assertThat(idleIn.readLine()).isEqualTo("* 1 FETCH (FLAGS (\\Flagged \\Seen))");
+            assertThat(idleClient.readLine()).isEqualTo("* 1 FETCH (FLAGS (\\Flagged \\Seen))");
 
-            send(idleOut, "DONE" + CRLF);
-            assertThat(readUntilTag(idleIn, "a3")).containsExactly("a3 OK IDLE completed.");
+            idleClient.sendLine("DONE");
+            assertThat(idleClient.readUntilTag("a3")).containsExactly("a3 OK IDLE completed.");
         }
     }
 
@@ -324,30 +260,22 @@ public class IdleCommandTest {
         greenMail.setUser("foo@localhost", "pwd");
 
         // Disconnect immediately while idling
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
-            send(out, "a2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 OK");
-            send(out, "a3 IDLE" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ idling");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(client.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK");
+            client.sendLine("a3 IDLE");
+            assertThat(client.readLine()).isEqualTo("+ idling");
         }
 
         // Disconnect after sending a partial continuation line
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
-            send(out, "a2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 OK");
-            send(out, "a3 IDLE" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ idling");
-            send(out, "DO");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(client.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK");
+            client.sendLine("a3 IDLE");
+            assertThat(client.readLine()).isEqualTo("+ idling");
+            client.sendRaw("DO");
         }
 
         // Delivering mail afterwards must not stall or fail on stale listeners
@@ -355,14 +283,10 @@ public class IdleCommandTest {
             greenMail.getSmtp().getServerSetup());
         greenMail.waitForIncomingEmail(1);
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
-            send(out, "a2 SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "a2")).contains("* 1 EXISTS");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(client.command("a2", "SELECT INBOX")).contains("* 1 EXISTS");
         }
     }
 
@@ -370,33 +294,21 @@ public class IdleCommandTest {
     public void idleClosesCleanlyWhenSelectedMailboxDeleted() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket idleSocket = connect();
-             OutputStream idleOut = idleSocket.getOutputStream();
-             BufferedReader idleIn = reader(idleSocket);
-             Socket otherSocket = connect();
-             OutputStream otherOut = otherSocket.getOutputStream();
-             BufferedReader otherIn = reader(otherSocket)) {
-            idleSocket.setSoTimeout(5000);
-            otherSocket.setSoTimeout(5000);
+        try (ImapTestClient idleClient = ImapTestClient.connect(greenMail.getImap());
+             ImapTestClient otherClient = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(idleClient.readGreeting()).startsWith("* OK");
+            assertThat(idleClient.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(idleClient.lastLine("a2", "CREATE work")).startsWith("a2 OK");
+            assertThat(idleClient.lastLine("a3", "SELECT work")).startsWith("a3 OK");
+            idleClient.sendLine("a4 IDLE");
+            assertThat(idleClient.readLine()).isEqualTo("+ idling");
 
-            assertThat(idleIn.readLine()).startsWith("* OK");
-            send(idleOut, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(idleIn, "a1")).startsWith("a1 OK");
-            send(idleOut, "a2 CREATE work" + CRLF);
-            assertThat(lastLine(idleIn, "a2")).startsWith("a2 OK");
-            send(idleOut, "a3 SELECT work" + CRLF);
-            assertThat(lastLine(idleIn, "a3")).startsWith("a3 OK");
-            send(idleOut, "a4 IDLE" + CRLF);
-            assertThat(idleIn.readLine()).isEqualTo("+ idling");
+            assertThat(otherClient.readGreeting()).startsWith("* OK");
+            assertThat(otherClient.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK");
+            assertThat(otherClient.lastLine("b2", "DELETE work")).startsWith("b2 OK");
 
-            assertThat(otherIn.readLine()).startsWith("* OK");
-            send(otherOut, "b1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(otherIn, "b1")).startsWith("b1 OK");
-            send(otherOut, "b2 DELETE work" + CRLF);
-            assertThat(lastLine(otherIn, "b2")).startsWith("b2 OK");
-
-            assertThat(idleIn.readLine()).startsWith("* BYE ");
-            assertThat(idleIn.readLine()).isNull();
+            assertThat(idleClient.readLine()).startsWith("* BYE ");
+            assertThat(idleClient.readLine()).isNull();
         }
     }
 
@@ -404,21 +316,16 @@ public class IdleCommandTest {
     public void concurrentDoneAndDeliveriesProduceValidFraming() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
         ExecutorService executor = Executors.newSingleThreadExecutor();
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK");
-            send(out, "a0 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a0")).startsWith("a0 OK");
-            send(out, "a1 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a0", "LOGIN foo@localhost pwd")).startsWith("a0 OK");
+            assertThat(client.lastLine("a1", "SELECT INBOX")).startsWith("a1 OK");
 
             for (int i = 1; i <= 15; i++) {
                 String idleTag = "i" + i;
                 String noopTag = "n" + i;
-                send(out, idleTag + " IDLE" + CRLF);
-                assertThat(in.readLine()).isEqualTo("+ idling");
+                client.sendLine(idleTag + " IDLE");
+                assertThat(client.readLine()).isEqualTo("+ idling");
 
                 CountDownLatch start = new CountDownLatch(1);
                 int msgNum = i;
@@ -434,8 +341,8 @@ public class IdleCommandTest {
                 });
 
                 start.countDown();
-                send(out, "DONE" + CRLF);
-                List<String> idleLines = readUntilTag(in, idleTag);
+                client.sendLine("DONE");
+                List<String> idleLines = client.readUntilTag(idleTag);
                 assertThat(idleLines.get(idleLines.size() - 1)).isEqualTo(idleTag + " OK IDLE completed.");
                 for (int j = 0; j < idleLines.size() - 1; j++) {
                     assertThat(idleLines.get(j)).matches("\\* \\d+ (EXISTS|RECENT)");
@@ -444,8 +351,7 @@ public class IdleCommandTest {
                 delivery.get(5, TimeUnit.SECONDS);
 
                 // Subsequent NOOP must remain properly framed
-                send(out, noopTag + " NOOP" + CRLF);
-                List<String> noopLines = readUntilTag(in, noopTag);
+                List<String> noopLines = client.command(noopTag, "NOOP");
                 assertThat(noopLines.get(noopLines.size() - 1)).isEqualTo(noopTag + " OK NOOP completed.");
                 for (int j = 0; j < noopLines.size() - 1; j++) {
                     assertThat(noopLines.get(j)).matches("\\* \\d+ (EXISTS|RECENT)");
@@ -455,35 +361,5 @@ public class IdleCommandTest {
             executor.shutdownNow();
             executor.awaitTermination(5, TimeUnit.SECONDS);
         }
-    }
-
-    private Socket connect() throws IOException {
-        return new Socket(greenMail.getImap().getBindTo(), greenMail.getImap().getPort());
-    }
-
-    private static BufferedReader reader(Socket socket) throws IOException {
-        return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
-    }
-
-    private static void send(OutputStream out, String command) throws IOException {
-        out.write(command.getBytes(StandardCharsets.ISO_8859_1));
-        out.flush();
-    }
-
-    private static String lastLine(BufferedReader in, String tag) throws IOException {
-        List<String> lines = readUntilTag(in, tag);
-        return lines.get(lines.size() - 1);
-    }
-
-    private static List<String> readUntilTag(BufferedReader in, String tag) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-            if (line.startsWith(tag + " ")) {
-                break;
-            }
-        }
-        return lines;
     }
 }

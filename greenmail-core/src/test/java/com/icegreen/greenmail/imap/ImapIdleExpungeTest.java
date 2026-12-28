@@ -1,25 +1,18 @@
 package com.icegreen.greenmail.imap;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
+import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.Socket;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class ImapIdleExpungeTest {
-    private static final String CRLF = "\r\n";
-
     @Rule
     public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
 
@@ -66,45 +59,32 @@ public class ImapIdleExpungeTest {
         }
         greenMail.waitForIncomingEmail(3);
 
-        try (Socket idleSocket = new Socket(greenMail.getImap().getBindTo(), greenMail.getImap().getPort());
-             OutputStream idleOut = idleSocket.getOutputStream();
-             BufferedReader idleIn = new BufferedReader(
-                 new InputStreamReader(idleSocket.getInputStream(), StandardCharsets.ISO_8859_1));
-             Socket socket = new Socket(greenMail.getImap().getBindTo(), greenMail.getImap().getPort());
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = new BufferedReader(
-                 new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1))) {
-            idleIn.readLine(); // greeting
-            send(idleOut, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(idleIn, "a1")).startsWith("a1 OK");
-            send(idleOut, "a2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(idleIn, "a2")).startsWith("a2 OK");
-            send(idleOut, "a3 IDLE" + CRLF);
-            assertThat(idleIn.readLine()).startsWith("+");
+        try (ImapTestClient idleClient = ImapTestClient.connect(greenMail.getImap());
+             ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            idleClient.readGreeting();
+            assertThat(idleClient.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            assertThat(idleClient.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK");
+            idleClient.sendLine("a3 IDLE");
+            assertThat(idleClient.readLine()).startsWith("+");
 
             if (newMessageWhileIdling) {
                 sendMessage();
             }
 
             // Another session deletes the first message while the first session is idling
-            in.readLine(); // greeting
-            send(out, "b1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "b1")).startsWith("b1 OK");
-            send(out, "b2 SELECT INBOX" + CRLF);
-            List<String> otherSelectResponses = readUntilTag(in, "b2");
+            client.readGreeting();
+            assertThat(client.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK");
+            List<String> otherSelectResponses = client.command("b2", "SELECT INBOX");
             assertThat(otherSelectResponses).isNotEmpty();
             assertThat(otherSelectResponses.get(otherSelectResponses.size() - 1)).startsWith("b2 OK");
-            send(out, "b3 STORE 1 +FLAGS (\\Deleted)" + CRLF);
-            assertThat(lastLine(in, "b3")).startsWith("b3 OK");
-            send(out, "b4 EXPUNGE" + CRLF);
-            assertThat(lastLine(in, "b4")).startsWith("b4 OK");
+            assertThat(client.lastLine("b3", "STORE 1 +FLAGS (\\Deleted)")).startsWith("b3 OK");
+            assertThat(client.lastLine("b4", "EXPUNGE")).startsWith("b4 OK");
 
-            send(idleOut, "DONE" + CRLF);
-            List<String> idleResponses = readUntilTag(idleIn, "a3");
+            idleClient.sendLine("DONE");
+            List<String> idleResponses = idleClient.readUntilTag("a3");
 
             // Nothing is left over for the next command
-            send(idleOut, "a4 NOOP" + CRLF);
-            assertThat(readUntilTag(idleIn, "a4")).containsExactly("a4 OK NOOP completed.");
+            assertThat(idleClient.command("a4", "NOOP")).containsExactly("a4 OK NOOP completed.");
 
             return new IdleExpungeResult(idleResponses, otherSelectResponses);
         }
@@ -123,27 +103,5 @@ public class ImapIdleExpungeTest {
     private void sendMessage() {
         GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject", "Test message",
             greenMail.getSmtp().getServerSetup());
-    }
-
-    private static void send(OutputStream out, String command) throws IOException {
-        out.write(command.getBytes(StandardCharsets.ISO_8859_1));
-        out.flush();
-    }
-
-    private static String lastLine(BufferedReader in, String tag) throws IOException {
-        List<String> lines = readUntilTag(in, tag);
-        return lines.get(lines.size() - 1);
-    }
-
-    private static List<String> readUntilTag(BufferedReader in, String tag) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-            if (line.startsWith(tag + " ")) {
-                break;
-            }
-        }
-        return lines;
     }
 }

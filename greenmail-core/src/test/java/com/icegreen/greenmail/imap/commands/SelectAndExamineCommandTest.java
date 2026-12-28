@@ -10,6 +10,7 @@ import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
@@ -22,15 +23,9 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
@@ -52,18 +47,12 @@ public class SelectAndExamineCommandTest {
         MailFolder inbox = greenMail.getManagers().getImapHostManager().getInbox(user);
         long expectedUidValidity = inbox.getUidValidity();
 
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
-
         // 1) Empty mailbox: EXISTS 0, RECENT 0, no [UNSEEN], UIDNEXT 1
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            login(out, in, "foo@localhost", "pwd");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK");
 
-            send(out, "a1 SELECT INBOX" + CRLF);
-            List<String> emptySelect = readUntilTag(in, "a1");
+            List<String> emptySelect = client.command("a1", "SELECT INBOX");
             assertThat(emptySelect).containsExactly(
                 "* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen)",
                 "* 0 EXISTS",
@@ -75,8 +64,7 @@ public class SelectAndExamineCommandTest {
                 "a1 OK [READ-WRITE] SELECT completed."
             );
 
-            send(out, "a2 EXAMINE INBOX" + CRLF);
-            List<String> emptyExamine = readUntilTag(in, "a2");
+            List<String> emptyExamine = client.command("a2", "EXAMINE INBOX");
             assertThat(emptyExamine).containsExactly(
                 "* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen)",
                 "* 0 EXISTS",
@@ -97,14 +85,11 @@ public class SelectAndExamineCommandTest {
 
         // EXAMINE from two separate sessions must NOT clear \Recent (RFC 3501 §6.3.2)
         for (int attempt = 0; attempt < 2; attempt++) {
-            try (Socket socket = new Socket(host, port);
-                 OutputStream out = socket.getOutputStream();
-                 BufferedReader in = reader(socket)) {
-                in.readLine();
-                login(out, in, "foo@localhost", "pwd");
+            try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+                client.readGreeting();
+                assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK");
 
-                send(out, "e1 EXAMINE INBOX" + CRLF);
-                List<String> examineLines = readUntilTag(in, "e1");
+                List<String> examineLines = client.command("e1", "EXAMINE INBOX");
                 assertThat(examineLines).containsExactly(
                     "* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen)",
                     "* 2 EXISTS",
@@ -119,14 +104,11 @@ public class SelectAndExamineCommandTest {
         }
 
         // 3) SELECT sees 2 RECENT and clears \Recent; mark msg 1 \Seen + add keyword CustomTag
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            login(out, in, "foo@localhost", "pwd");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK");
 
-            send(out, "s1 SELECT INBOX" + CRLF);
-            List<String> selectLines = readUntilTag(in, "s1");
+            List<String> selectLines = client.command("s1", "SELECT INBOX");
             assertThat(selectLines).containsExactly(
                 "* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen)",
                 "* 2 EXISTS",
@@ -138,12 +120,10 @@ public class SelectAndExamineCommandTest {
                 "s1 OK [READ-WRITE] SELECT completed."
             );
 
-            send(out, "s2 STORE 1 +FLAGS (\\Seen CustomTag)" + CRLF);
-            assertThat(lastLine(in, "s2")).startsWith("s2 OK");
+            assertThat(client.lastLine("s2", "STORE 1 +FLAGS (\\Seen CustomTag)")).startsWith("s2 OK");
 
             // Re-SELECT: RECENT is now 0, UNSEEN is 2, and both FLAGS and PERMANENTFLAGS include CustomTag
-            send(out, "s3 SELECT INBOX" + CRLF);
-            List<String> reselectLines = readUntilTag(in, "s3");
+            List<String> reselectLines = client.command("s3", "SELECT INBOX");
             assertThat(reselectLines).containsExactly(
                 "* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen CustomTag)",
                 "* 2 EXISTS",
@@ -156,8 +136,7 @@ public class SelectAndExamineCommandTest {
             );
 
             // EXAMINE advertises CustomTag in FLAGS (without \*) while keeping PERMANENTFLAGS empty
-            send(out, "s4 EXAMINE INBOX" + CRLF);
-            List<String> examineWithKeyword = readUntilTag(in, "s4");
+            List<String> examineWithKeyword = client.command("s4", "EXAMINE INBOX");
             assertThat(examineWithKeyword).containsExactly(
                 "* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen CustomTag)",
                 "* 2 EXISTS",
@@ -170,13 +149,10 @@ public class SelectAndExamineCommandTest {
             );
 
             // Mark msg 2 \Seen too: [UNSEEN] must be omitted when all messages are seen
-            send(out, "s5 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "s5")).startsWith("s5 OK [READ-WRITE]");
-            send(out, "s6 STORE 2 +FLAGS (\\Seen)" + CRLF);
-            assertThat(lastLine(in, "s6")).startsWith("s6 OK");
+            assertThat(client.lastLine("s5", "SELECT INBOX")).startsWith("s5 OK [READ-WRITE]");
+            assertThat(client.lastLine("s6", "STORE 2 +FLAGS (\\Seen)")).startsWith("s6 OK");
 
-            send(out, "s7 SELECT INBOX" + CRLF);
-            List<String> allSeen = readUntilTag(in, "s7");
+            List<String> allSeen = client.command("s7", "SELECT INBOX");
             assertThat(allSeen).noneMatch(l -> l.contains("[UNSEEN"));
             assertThat(allSeen).contains("* OK No messages unseen");
             assertThat(allSeen.get(allSeen.size() - 1)).isEqualTo("s7 OK [READ-WRITE] SELECT completed.");
@@ -192,80 +168,58 @@ public class SelectAndExamineCommandTest {
         GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg2", "body2",
             greenMail.getSmtp().getServerSetup());
 
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
-
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            login(out, in, "foo@localhost", "pwd");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK");
 
             // Create a selectable folder and a \Noselect parent via nested child
-            send(out, "c1 CREATE Archive" + CRLF);
-            assertThat(lastLine(in, "c1")).startsWith("c1 OK");
-            send(out, "c2 CREATE Parent.Child" + CRLF);
-            assertThat(lastLine(in, "c2")).startsWith("c2 OK");
+            assertThat(client.lastLine("c1", "CREATE Archive")).startsWith("c1 OK");
+            assertThat(client.lastLine("c2", "CREATE Parent.Child")).startsWith("c2 OK");
 
             // Select INBOX and mark message 1 \Deleted
-            send(out, "a1 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK [READ-WRITE]");
-            send(out, "a2 STORE 1 +FLAGS (\\Deleted)" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 OK");
+            assertThat(client.lastLine("a1", "SELECT INBOX")).startsWith("a1 OK [READ-WRITE]");
+            assertThat(client.lastLine("a2", "STORE 1 +FLAGS (\\Deleted)")).startsWith("a2 OK");
 
             // 1) Switching to another mailbox implicitly closes INBOX without expunging \Deleted
-            send(out, "a3 SELECT Archive" + CRLF);
-            assertThat(lastLine(in, "a3")).startsWith("a3 OK [READ-WRITE]");
-            send(out, "a4 SELECT INBOX" + CRLF);
-            List<String> backToInbox = readUntilTag(in, "a4");
+            assertThat(client.lastLine("a3", "SELECT Archive")).startsWith("a3 OK [READ-WRITE]");
+            List<String> backToInbox = client.command("a4", "SELECT INBOX");
             assertThat(backToInbox).contains("* 2 EXISTS");
             assertThat(backToInbox.get(backToInbox.size() - 1)).startsWith("a4 OK [READ-WRITE]");
 
             // 2) Failed SELECT (non-existent mailbox) MUST deselect INBOX and return to AUTHENTICATED (RFC 3501 §6.3.1)
-            send(out, "a5 SELECT DoesNotExist" + CRLF);
-            assertThat(readUntilTag(in, "a5")).containsExactly("a5 NO SELECT failed. No such mailbox");
+            assertThat(client.command("a5", "SELECT DoesNotExist"))
+                .containsExactly("a5 NO SELECT failed. No such mailbox");
 
             // Selected-state command must now fail with BAD (session is in AUTHENTICATED state)
-            send(out, "a6 FETCH 1 FLAGS" + CRLF);
-            assertThat(readUntilTag(in, "a6")).singleElement().asString().startsWith("a6 BAD ");
+            assertThat(client.command("a6", "FETCH 1 FLAGS")).singleElement().asString().startsWith("a6 BAD ");
 
             // Re-select INBOX: \Deleted message was still not expunged
-            send(out, "a7 SELECT INBOX" + CRLF);
-            List<String> afterFailedSelect = readUntilTag(in, "a7");
+            List<String> afterFailedSelect = client.command("a7", "SELECT INBOX");
             assertThat(afterFailedSelect).contains("* 2 EXISTS");
             assertThat(afterFailedSelect.get(afterFailedSelect.size() - 1)).startsWith("a7 OK [READ-WRITE]");
 
             // 3) Failed EXAMINE on \Noselect parent MUST deselect INBOX and report non-selectable reason
-            send(out, "a8 EXAMINE Parent" + CRLF);
-            assertThat(readUntilTag(in, "a8")).containsExactly("a8 NO EXAMINE failed. Mailbox is not selectable");
+            assertThat(client.command("a8", "EXAMINE Parent"))
+                .containsExactly("a8 NO EXAMINE failed. Mailbox is not selectable");
 
-            send(out, "a9 CLOSE" + CRLF);
-            assertThat(readUntilTag(in, "a9")).singleElement().asString().startsWith("a9 BAD ");
+            assertThat(client.command("a9", "CLOSE")).singleElement().asString().startsWith("a9 BAD ");
 
             // 4) Failed SELECT on empty name, invalid delimiter paths, foreign namespace, and literal with CR/LF
-            send(out, "b1 SELECT \"\"" + CRLF);
-            assertThat(readUntilTag(in, "b1")).containsExactly("b1 NO SELECT failed. No such mailbox");
-
-            send(out, "b2 SELECT INBOX." + CRLF);
-            assertThat(readUntilTag(in, "b2")).containsExactly("b2 NO SELECT failed. No such mailbox");
-
-            send(out, "b3 SELECT .INBOX" + CRLF);
-            assertThat(readUntilTag(in, "b3")).containsExactly("b3 NO SELECT failed. No such mailbox");
-
-            send(out, "b4 SELECT Parent..Child" + CRLF);
-            assertThat(readUntilTag(in, "b4")).containsExactly("b4 NO SELECT failed. No such mailbox");
-
-            send(out, "b5 SELECT \"#mail.other@localhost.INBOX\"" + CRLF);
-            assertThat(readUntilTag(in, "b5")).containsExactly("b5 NO SELECT failed. No such mailbox");
+            assertThat(client.command("b1", "SELECT \"\"")).containsExactly("b1 NO SELECT failed. No such mailbox");
+            assertThat(client.command("b2", "SELECT INBOX.")).containsExactly("b2 NO SELECT failed. No such mailbox");
+            assertThat(client.command("b3", "SELECT .INBOX")).containsExactly("b3 NO SELECT failed. No such mailbox");
+            assertThat(client.command("b4", "SELECT Parent..Child"))
+                .containsExactly("b4 NO SELECT failed. No such mailbox");
+            assertThat(client.command("b5", "SELECT \"#mail.other@localhost.INBOX\""))
+                .containsExactly("b5 NO SELECT failed. No such mailbox");
 
             // Literal containing CR/LF/NUL must stay on a single NO line without forging extra responses
             String injected = "bad\r\n* OK forged\0";
-            send(out, "b6 SELECT {" + injected.length() + "+}" + CRLF + injected + CRLF);
-            assertThat(readUntilTag(in, "b6")).containsExactly("b6 NO SELECT failed. No such mailbox");
+            client.sendRaw("b6 SELECT {" + injected.length() + "+}" + CRLF + injected + CRLF);
+            assertThat(client.readUntilTag("b6")).containsExactly("b6 NO SELECT failed. No such mailbox");
 
             // Session remains healthy and INBOX still has both messages
-            send(out, "b7 SELECT INBOX" + CRLF);
-            List<String> finalSelect = readUntilTag(in, "b7");
+            List<String> finalSelect = client.command("b7", "SELECT INBOX");
             assertThat(finalSelect).contains("* 2 EXISTS");
             assertThat(finalSelect.get(finalSelect.size() - 1)).startsWith("b7 OK [READ-WRITE]");
         }
@@ -277,43 +231,29 @@ public class SelectAndExamineCommandTest {
         GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg1", "body1",
             greenMail.getSmtp().getServerSetup());
 
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
+        try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
+             ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
+            client1.readGreeting();
+            client2.readGreeting();
+            assertThat(client1.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK");
+            assertThat(client2.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK");
 
-        try (Socket s1 = new Socket(host, port);
-             OutputStream out1 = s1.getOutputStream();
-             BufferedReader in1 = reader(s1);
-             Socket s2 = new Socket(host, port);
-             OutputStream out2 = s2.getOutputStream();
-             BufferedReader in2 = reader(s2)) {
-            in1.readLine();
-            in2.readLine();
-            login(out1, in1, "foo@localhost", "pwd");
-            login(out2, in2, "foo@localhost", "pwd");
-
-            send(out1, "a1 CREATE Other" + CRLF);
-            assertThat(lastLine(in1, "a1")).startsWith("a1 OK");
-            send(out1, "a2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in1, "a2")).startsWith("a2 OK [READ-WRITE]");
+            assertThat(client1.lastLine("a1", "CREATE Other")).startsWith("a1 OK");
+            assertThat(client1.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK [READ-WRITE]");
 
             // Session 2 adds a message, mutates flags, and expunges msg 1 in INBOX,
             // queueing pending EXISTS/FETCH/EXPUNGE updates on Session 1's ImapSessionFolder.
-            send(out2, "b1 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in2, "b1")).startsWith("b1 OK [READ-WRITE]");
-            send(out2, "b2 STORE 1 +FLAGS (\\Deleted)" + CRLF);
-            assertThat(lastLine(in2, "b2")).startsWith("b2 OK");
-            send(out2, "b3 EXPUNGE" + CRLF);
-            assertThat(lastLine(in2, "b3")).startsWith("b3 OK");
+            assertThat(client2.lastLine("b1", "SELECT INBOX")).startsWith("b1 OK [READ-WRITE]");
+            assertThat(client2.lastLine("b2", "STORE 1 +FLAGS (\\Deleted)")).startsWith("b2 OK");
+            assertThat(client2.lastLine("b3", "EXPUNGE")).startsWith("b3 OK");
 
             // Session 1 switches to Other via SELECT: must not leak INBOX's pending EXPUNGE/FETCH updates
-            send(out1, "a3 SELECT Other" + CRLF);
-            List<String> selectOther = readUntilTag(in1, "a3");
+            List<String> selectOther = client1.command("a3", "SELECT Other");
             assertThat(selectOther).noneMatch(l -> l.contains("EXPUNGE") || l.contains("FETCH"));
             assertThat(selectOther).contains("* 0 EXISTS");
             assertThat(selectOther.get(selectOther.size() - 1)).isEqualTo("a3 OK [READ-WRITE] SELECT completed.");
 
-            send(out1, "a4 NOOP" + CRLF);
-            assertThat(readUntilTag(in1, "a4")).containsExactly("a4 OK NOOP completed.");
+            assertThat(client1.command("a4", "NOOP")).containsExactly("a4 OK NOOP completed.");
         }
     }
 
@@ -321,63 +261,50 @@ public class SelectAndExamineCommandTest {
     public void selectAndExamineSupportAllMailboxAstringFormsCaseInsensitivityAndPipelining() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
-
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            in.readLine();
-            login(out, in, "foo@localhost", "pwd");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK");
 
             // Create mailboxes exercising ASTRING-CHAR ']', quoted spaces/escapes, INBOX inferior, and modified UTF-7
-            send(out, "c1 CREATE [Gmail]" + CRLF);
-            assertThat(lastLine(in, "c1")).startsWith("c1 OK");
-            send(out, "c2 CREATE \"My \\\"Quoted\\\" Box\"" + CRLF);
-            assertThat(lastLine(in, "c2")).startsWith("c2 OK");
-            send(out, "c3 CREATE INBOX.Sub" + CRLF);
-            assertThat(lastLine(in, "c3")).startsWith("c3 OK");
-            send(out, "c4 CREATE \"Entw&APw-rfe\"" + CRLF);
-            assertThat(lastLine(in, "c4")).startsWith("c4 OK");
+            assertThat(client.lastLine("c1", "CREATE [Gmail]")).startsWith("c1 OK");
+            assertThat(client.lastLine("c2", "CREATE \"My \\\"Quoted\\\" Box\"")).startsWith("c2 OK");
+            assertThat(client.lastLine("c3", "CREATE INBOX.Sub")).startsWith("c3 OK");
+            assertThat(client.lastLine("c4", "CREATE \"Entw&APw-rfe\"")).startsWith("c4 OK");
 
             // Case-insensitive command + case-insensitive INBOX (unquoted, quoted, LITERAL+, bare LF)
-            send(out, "a1 select iNbOx\n");
-            assertThat(lastLine(in, "a1")).isEqualTo("a1 OK [READ-WRITE] SELECT completed.");
+            client.sendRaw("a1 select iNbOx\n");
+            assertThat(client.lastLine("a1")).isEqualTo("a1 OK [READ-WRITE] SELECT completed.");
 
-            send(out, "a2 examine \"inbox\"" + CRLF);
-            assertThat(lastLine(in, "a2")).isEqualTo("a2 OK [READ-ONLY] EXAMINE completed.");
+            assertThat(client.lastLine("a2", "examine \"inbox\"")).isEqualTo("a2 OK [READ-ONLY] EXAMINE completed.");
 
-            send(out, "a3 SELECT {5+}" + CRLF + "InBoX" + CRLF);
-            assertThat(lastLine(in, "a3")).isEqualTo("a3 OK [READ-WRITE] SELECT completed.");
+            client.sendRaw("a3 SELECT {5+}" + CRLF + "InBoX" + CRLF);
+            assertThat(client.lastLine("a3")).isEqualTo("a3 OK [READ-WRITE] SELECT completed.");
 
             // Case-insensitive INBOX prefix for inferior mailbox
-            send(out, "a4 SELECT iNbOx.Sub" + CRLF);
-            assertThat(lastLine(in, "a4")).isEqualTo("a4 OK [READ-WRITE] SELECT completed.");
+            assertThat(client.lastLine("a4", "SELECT iNbOx.Sub")).isEqualTo("a4 OK [READ-WRITE] SELECT completed.");
 
             // Unquoted ASTRING-CHAR ']'
-            send(out, "a5 SELECT [Gmail]" + CRLF);
-            assertThat(lastLine(in, "a5")).isEqualTo("a5 OK [READ-WRITE] SELECT completed.");
+            assertThat(client.lastLine("a5", "SELECT [Gmail]")).isEqualTo("a5 OK [READ-WRITE] SELECT completed.");
 
             // Quoted string with spaces and escaped quotes
-            send(out, "a6 EXAMINE \"My \\\"Quoted\\\" Box\"" + CRLF);
-            assertThat(lastLine(in, "a6")).isEqualTo("a6 OK [READ-ONLY] EXAMINE completed.");
+            assertThat(client.lastLine("a6", "EXAMINE \"My \\\"Quoted\\\" Box\""))
+                .isEqualTo("a6 OK [READ-ONLY] EXAMINE completed.");
 
             // Modified UTF-7 mailbox name
-            send(out, "a7 SELECT \"Entw&APw-rfe\"" + CRLF);
-            assertThat(lastLine(in, "a7")).isEqualTo("a7 OK [READ-WRITE] SELECT completed.");
+            assertThat(client.lastLine("a7", "SELECT \"Entw&APw-rfe\""))
+                .isEqualTo("a7 OK [READ-WRITE] SELECT completed.");
 
             // Synchronizing literal {n} with "+ OK" continuation
             String literalName = "My \"Quoted\" Box";
-            send(out, "a8 SELECT {" + literalName.length() + "}" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ OK");
-            send(out, literalName + CRLF);
-            assertThat(lastLine(in, "a8")).isEqualTo("a8 OK [READ-WRITE] SELECT completed.");
+            client.sendLine("a8 SELECT {" + literalName.length() + "}");
+            assertThat(client.readLine()).isEqualTo("+ OK");
+            client.sendLine(literalName);
+            assertThat(client.lastLine("a8")).isEqualTo("a8 OK [READ-WRITE] SELECT completed.");
 
             // Pipelined EXAMINE followed immediately by NOOP
-            send(out, "p1 EXAMINE INBOX" + CRLF + "p2 NOOP" + CRLF);
-            assertThat(lastLine(in, "p1")).isEqualTo("p1 OK [READ-ONLY] EXAMINE completed.");
-            assertThat(readUntilTag(in, "p2")).containsExactly("p2 OK NOOP completed.");
+            client.sendRaw("p1 EXAMINE INBOX" + CRLF + "p2 NOOP" + CRLF);
+            assertThat(client.lastLine("p1")).isEqualTo("p1 OK [READ-ONLY] EXAMINE completed.");
+            assertThat(client.readUntilTag("p2")).containsExactly("p2 OK NOOP completed.");
         }
     }
 
@@ -387,32 +314,21 @@ public class SelectAndExamineCommandTest {
         GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg1", "body1",
             greenMail.getSmtp().getServerSetup());
 
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
-
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            in.readLine();
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
 
             // 1) NON_AUTHENTICATED state rejects SELECT and EXAMINE with BAD
-            send(out, "n1 SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "n1")).singleElement().asString().startsWith("n1 BAD ");
-            send(out, "n2 EXAMINE INBOX" + CRLF);
-            assertThat(readUntilTag(in, "n2")).singleElement().asString().startsWith("n2 BAD ");
+            assertThat(client.command("n1", "SELECT INBOX")).singleElement().asString().startsWith("n1 BAD ");
+            assertThat(client.command("n2", "EXAMINE INBOX")).singleElement().asString().startsWith("n2 BAD ");
 
-            login(out, in, "foo@localhost", "pwd");
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK");
 
             // Select INBOX first so we can verify syntax errors do NOT deselect it
-            send(out, "a1 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK [READ-WRITE]");
+            assertThat(client.lastLine("a1", "SELECT INBOX")).startsWith("a1 OK [READ-WRITE]");
 
             // 2) UID SELECT and UID EXAMINE are not UID-enabled commands (RFC 3501 §6.4.8)
-            send(out, "u1 UID SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "u1")).singleElement().asString().startsWith("u1 BAD ");
-            send(out, "u2 UID EXAMINE INBOX" + CRLF);
-            assertThat(readUntilTag(in, "u2")).singleElement().asString().startsWith("u2 BAD ");
+            assertThat(client.command("u1", "UID SELECT INBOX")).singleElement().asString().startsWith("u1 BAD ");
+            assertThat(client.command("u2", "UID EXAMINE INBOX")).singleElement().asString().startsWith("u2 BAD ");
 
             // 3) Malformed SELECT and EXAMINE syntax: missing arg, extra args, trailing space, TAB, stray CR, bad literal
             String[][] badCases = {
@@ -429,8 +345,8 @@ public class SelectAndExamineCommandTest {
                 {"b11", "b11 SELECT\tINBOX" + CRLF, "Protocol Error"}
             };
             for (String[] tc : badCases) {
-                send(out, tc[1]);
-                List<String> lines = readUntilTag(in, tc[0]);
+                client.sendRaw(tc[1]);
+                List<String> lines = client.readUntilTag(tc[0]);
                 assertThat(lines).as("single BAD line for %s", tc[0])
                     .hasSize(1)
                     .first().asString()
@@ -439,8 +355,7 @@ public class SelectAndExamineCommandTest {
             }
 
             // INBOX must STILL be selected after all syntax errors above!
-            send(out, "ok1 FETCH 1 FLAGS" + CRLF);
-            List<String> fetchLines = readUntilTag(in, "ok1");
+            List<String> fetchLines = client.command("ok1", "FETCH 1 FLAGS");
             assertThat(fetchLines).anyMatch(l -> l.startsWith("* 1 FETCH (FLAGS"));
             assertThat(fetchLines.get(fetchLines.size() - 1)).startsWith("ok1 OK");
         }
@@ -628,36 +543,5 @@ public class SelectAndExamineCommandTest {
         return new ImapRequestLineReader(
             new ByteArrayInputStream(data.getBytes(StandardCharsets.ISO_8859_1)),
             new ByteArrayOutputStream());
-    }
-
-    private static void login(OutputStream out, BufferedReader in, String user, String pass) throws IOException {
-        send(out, "l0 LOGIN " + user + " " + pass + CRLF);
-        assertThat(lastLine(in, "l0")).startsWith("l0 OK");
-    }
-
-    private static BufferedReader reader(Socket socket) throws IOException {
-        return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
-    }
-
-    private static void send(OutputStream out, String data) throws IOException {
-        out.write(data.getBytes(StandardCharsets.ISO_8859_1));
-        out.flush();
-    }
-
-    private static String lastLine(BufferedReader in, String tag) throws IOException {
-        List<String> lines = readUntilTag(in, tag);
-        return lines.get(lines.size() - 1);
-    }
-
-    private static List<String> readUntilTag(BufferedReader in, String tag) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-            if (line.startsWith(tag + " ")) {
-                break;
-            }
-        }
-        return lines;
     }
 }
