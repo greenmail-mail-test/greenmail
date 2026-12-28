@@ -6,6 +6,8 @@ import com.icegreen.greenmail.pop3.commands.Pop3CommandRegistry;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.test.TestSockets;
+import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
@@ -20,7 +22,6 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
@@ -38,58 +39,46 @@ public class Pop3HandlerTest {
     @Test
     public void abruptSocketResetExitsCleanlyAndReleasesLock() throws Exception {
         UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
-        userManager.createUser("user@localhost", "user", "pwd");
+        GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
 
         byte[] authInput = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
-        Socket socket = socketThatThrowsAfterInput(authInput, new SocketException("Connection reset"));
+        Socket socket = TestSockets.withPrefixThenThrow(authInput, new SocketException("Connection reset"));
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
 
         assertThatCode(handler::run).doesNotThrowAnyException();
 
         // Maildrop lock must have been released on SocketException.
-        Pop3State nextSession = new Pop3State(userManager);
-        nextSession.setUser(userManager.getUser("user"));
-        nextSession.authenticate("pwd");
-        assertThat(nextSession.isAuthenticated()).isTrue();
-        nextSession.releaseLock();
+        assertLockReleased(userManager, user, "pwd");
     }
 
     @Test
     public void sslHandshakeOrTransportFailureExitsCleanlyAndReleasesLock() throws Exception {
         UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
-        userManager.createUser("user@localhost", "user", "pwd");
+        GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
 
         byte[] authInput = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
-        Socket socket = socketThatThrowsAfterInput(authInput, new SSLException("Unsupported or unrecognized SSL message"));
+        Socket socket = TestSockets.withPrefixThenThrow(authInput, new SSLException("Unsupported or unrecognized SSL message"));
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3S);
 
         assertThatCode(handler::run).doesNotThrowAnyException();
 
         // Maildrop lock must have been released on SSLException.
-        Pop3State nextSession = new Pop3State(userManager);
-        nextSession.setUser(userManager.getUser("user"));
-        nextSession.authenticate("pwd");
-        assertThat(nextSession.isAuthenticated()).isTrue();
-        nextSession.releaseLock();
+        assertLockReleased(userManager, user, "pwd");
     }
 
     @Test
     public void genericIoExceptionExitsCleanlyAndReleasesLock() throws Exception {
         UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
-        userManager.createUser("user@localhost", "user", "pwd");
+        GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
 
         byte[] authInput = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
-        Socket socket = socketThatThrowsAfterInput(authInput, new EOFException("Unexpected EOF"));
+        Socket socket = TestSockets.withPrefixThenThrow(authInput, new EOFException("Unexpected EOF"));
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
 
         assertThatCode(handler::run).doesNotThrowAnyException();
 
         // Maildrop lock must have been released on IOException.
-        Pop3State nextSession = new Pop3State(userManager);
-        nextSession.setUser(userManager.getUser("user"));
-        nextSession.authenticate("pwd");
-        assertThat(nextSession.isAuthenticated()).isTrue();
-        nextSession.releaseLock();
+        assertLockReleased(userManager, user, "pwd");
     }
 
     @Test
@@ -112,7 +101,7 @@ public class Pop3HandlerTest {
         byte[] input = ("USER user\r\nPASS pwd\r\nAUTH PLAIN " + plain + "\r\nSTAT\r\nQUIT\r\n")
             .getBytes(StandardCharsets.ISO_8859_1);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Socket socket = socketWithStreams(new ByteArrayInputStream(input), out);
+        Socket socket = TestSockets.withStreams(new ByteArrayInputStream(input), out);
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
         handler.run();
 
@@ -152,7 +141,7 @@ public class Pop3HandlerTest {
         ).getBytes(StandardCharsets.ISO_8859_1);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Socket socket = socketWithStreams(new ByteArrayInputStream(input), out);
+        Socket socket = TestSockets.withStreams(new ByteArrayInputStream(input), out);
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
         handler.run();
 
@@ -185,7 +174,7 @@ public class Pop3HandlerTest {
             + "QUIT\r"
         ).getBytes(StandardCharsets.ISO_8859_1);
 
-        Pop3Connection conn = new Pop3Connection(null, socketWithStreams(new ByteArrayInputStream(input), new ByteArrayOutputStream()));
+        Pop3Connection conn = new Pop3Connection(null, TestSockets.withInput(new ByteArrayInputStream(input)));
         assertThat(conn.readLine(5)).isEqualTo("abc");
         assertThat(conn.readLine(5)).isEqualTo("def");
         assertThat(conn.readLine(5)).isEqualTo("a\rb");
@@ -208,21 +197,9 @@ public class Pop3HandlerTest {
         // Subsequent DELE 1 and QUIT must never execute once the write error closes the handler.
         byte[] input = "USER user\r\nPASS pwd\r\nRETR 1\r\nDELE 1\r\nQUIT\r\n"
             .getBytes(StandardCharsets.ISO_8859_1);
-        OutputStream failingOut = new OutputStream() {
-            private int lineCount = 0;
+        OutputStream failingOut = TestStreams.failingAfterLines(4, new IOException("Broken pipe"));
 
-            @Override
-            public void write(int b) throws IOException {
-                if (lineCount >= 4) {
-                    throw new IOException("Broken pipe");
-                }
-                if (b == '\n') {
-                    lineCount++;
-                }
-            }
-        };
-
-        Socket socket = socketWithStreams(new ByteArrayInputStream(input), failingOut);
+        Socket socket = TestSockets.withStreams(new ByteArrayInputStream(input), failingOut);
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
         assertThatCode(handler::run).doesNotThrowAnyException();
 
@@ -232,11 +209,7 @@ public class Pop3HandlerTest {
         assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.SEEN)).isFalse();
 
         // Maildrop lock must have been released.
-        Pop3State nextSession = new Pop3State(userManager);
-        nextSession.setUser(user);
-        nextSession.authenticate("pwd");
-        assertThat(nextSession.isAuthenticated()).isTrue();
-        nextSession.releaseLock();
+        assertLockReleased(userManager, user, "pwd");
     }
 
     @Test
@@ -257,7 +230,7 @@ public class Pop3HandlerTest {
             }
         };
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Socket socket = socketWithStreams(infiniteNonLf, out);
+        Socket socket = TestSockets.withStreams(infiniteNonLf, out);
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
 
         assertThatCode(handler::run).doesNotThrowAnyException();
@@ -271,11 +244,7 @@ public class Pop3HandlerTest {
         assertThat(lines[3]).isEqualTo("-ERR Command line too long");
 
         // Maildrop lock must have been released.
-        Pop3State nextSession = new Pop3State(userManager);
-        nextSession.setUser(user);
-        nextSession.authenticate("pwd");
-        assertThat(nextSession.isAuthenticated()).isTrue();
-        nextSession.releaseLock();
+        assertLockReleased(userManager, user, "pwd");
     }
 
     @Test
@@ -283,7 +252,7 @@ public class Pop3HandlerTest {
         UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
         byte[] input = "STAT\t\r\nNOOP\u0000\r\nFOO\tBAR\r\nQUIT\r\n".getBytes(StandardCharsets.ISO_8859_1);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Socket socket = socketWithStreams(new ByteArrayInputStream(input), out);
+        Socket socket = TestSockets.withStreams(new ByteArrayInputStream(input), out);
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
         handler.run();
 
@@ -323,24 +292,20 @@ public class Pop3HandlerTest {
 
         byte[] input = "USER user\r\nPASS pwd\r\nNOOP\r\n".getBytes(StandardCharsets.ISO_8859_1);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Socket socket = socketWithStreams(new ByteArrayInputStream(input), out);
+        Socket socket = TestSockets.withStreams(new ByteArrayInputStream(input), out);
         Pop3Handler handler = new Pop3Handler(failingRegistry, userManager, socket, ServerSetupTest.POP3);
 
         assertThatCode(handler::run).doesNotThrowAnyException();
         assertThat(handler.isQuitting()).isTrue();
 
-        Pop3State nextSession = new Pop3State(userManager);
-        nextSession.setUser(user);
-        nextSession.authenticate("pwd");
-        assertThat(nextSession.isAuthenticated()).isTrue();
-        nextSession.releaseLock();
+        assertLockReleased(userManager, user, "pwd");
     }
 
     @Test
     @SuppressWarnings("deprecation")
     public void deprecatedConnectionCloseDelegatesToHandlerLifecycle() throws Exception {
         UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
-        Socket socket = socketWithStreams(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream());
+        Socket socket = TestSockets.withStreams(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream());
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
         Pop3Connection conn = new Pop3Connection(handler, socket);
 
@@ -349,54 +314,12 @@ public class Pop3HandlerTest {
         assertThat(handler.isQuitting()).isTrue();
     }
 
-    private static Socket socketWithStreams(InputStream in, OutputStream out) {
-        return new Socket() {
-            @Override
-            public InputStream getInputStream() {
-                return in;
-            }
-
-            @Override
-            public OutputStream getOutputStream() {
-                return out;
-            }
-
-            @Override
-            public InetAddress getInetAddress() {
-                return InetAddress.getLoopbackAddress();
-            }
-        };
-    }
-
-    private static Socket socketThatThrowsAfterInput(byte[] initialBytes, IOException failure) {
-        return new Socket() {
-            private final ByteArrayOutputStream out = new ByteArrayOutputStream();
-            private final InputStream in = new InputStream() {
-                private int pos = 0;
-
-                @Override
-                public int read() throws IOException {
-                    if (pos < initialBytes.length) {
-                        return initialBytes[pos++] & 0xFF;
-                    }
-                    throw failure;
-                }
-            };
-
-            @Override
-            public InputStream getInputStream() {
-                return in;
-            }
-
-            @Override
-            public OutputStream getOutputStream() {
-                return out;
-            }
-
-            @Override
-            public InetAddress getInetAddress() {
-                return InetAddress.getLoopbackAddress();
-            }
-        };
+    private static void assertLockReleased(UserManager userManager, GreenMailUser user, String password)
+        throws Exception {
+        Pop3State nextSession = new Pop3State(userManager);
+        nextSession.setUser(user);
+        nextSession.authenticate(password);
+        assertThat(nextSession.isAuthenticated()).isTrue();
+        nextSession.releaseLock();
     }
 }

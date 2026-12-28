@@ -4,10 +4,9 @@ import com.icegreen.greenmail.imap.ImapHandler;
 import com.icegreen.greenmail.imap.ImapHostManager;
 import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 import com.icegreen.greenmail.imap.ImapRequestHandler;
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
-import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
+import com.icegreen.greenmail.imap.RecordingImapHandler;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
@@ -33,8 +32,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -233,52 +233,32 @@ public class LogoutCommandTest {
         MailFolder inbox = host.getInbox(user);
 
         // Case 1: LOGOUT runs first; subsequent forceConnectionClose does not emit a second * BYE
-        AtomicInteger forceCloseInvocations = new AtomicInteger();
-        ImapHandler handler1 = new ImapHandler(users, host, new Socket(), ServerSetupTest.IMAP) {
-            @Override
-            public void forceConnectionClose(String message) {
-                forceCloseInvocations.incrementAndGet();
-                super.forceConnectionClose(message);
-            }
-        };
+        RecordingImapHandler handler1 = new RecordingImapHandler(users, host);
         ImapSessionImpl session1 = new ImapSessionImpl(host, users, handler1, "127.0.0.1");
         session1.setAuthenticated(user);
         session1.setSelected(inbox, false);
 
-        ByteArrayOutputStream out1 = new ByteArrayOutputStream();
-        ImapResponse response1 = new ImapResponse(out1);
-        response1.setTag("a1");
-        new LogoutCommand().process(
-            new ImapRequestLineReader(new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), out1),
-            response1,
-            session1);
+        String wire1 = executeCommand(new LogoutCommand(), "a1", "", session1);
 
         assertThat(session1.getState()).isEqualTo(ImapSessionState.LOGOUT);
         assertThat(session1.getUser()).isNull();
         assertThat(session1.getSelected()).isNull();
         assertThat(handler1.isQuitting()).isTrue();
-        assertThat(out1.toString(StandardCharsets.US_ASCII))
-            .isEqualTo(EXPECTED_BYE + CRLF + "a1 OK LOGOUT completed." + CRLF);
+        assertThat(wire1).isEqualTo(EXPECTED_BYE + CRLF + "a1 OK LOGOUT completed." + CRLF);
 
         // Listener was detached on LOGOUT so signaling deletion must not trigger forceConnectionClose
         inbox.signalDeletion();
-        assertThat(forceCloseInvocations.get()).isZero();
+        assertThat(handler1.getForceCloseCount()).isZero();
 
         // Case 2: forceConnectionClose already ran; LOGOUT must not emit a duplicate * BYE or OK
         ImapHandler handler2 = new ImapHandler(users, host, new Socket(), ServerSetupTest.IMAP);
         ImapSessionImpl session2 = new ImapSessionImpl(host, users, handler2, "127.0.0.1");
         handler2.forceConnectionClose("Mailbox work has been deleted");
 
-        ByteArrayOutputStream out2 = new ByteArrayOutputStream();
-        ImapResponse response2 = new ImapResponse(out2);
-        response2.setTag("a2");
-        new LogoutCommand().process(
-            new ImapRequestLineReader(new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), out2),
-            response2,
-            session2);
+        String wire2 = executeCommand(new LogoutCommand(), "a2", "", session2);
 
         assertThat(session2.getState()).isEqualTo(ImapSessionState.LOGOUT);
-        assertThat(out2.toString(StandardCharsets.US_ASCII)).isEmpty();
+        assertThat(wire2).isEmpty();
 
         // Case 3: forceConnectionClose already ran via closeConnection(byeMessage);
         // ImapRequestHandler must stop without emitting a spurious tagged BAD after * BYE
@@ -346,6 +326,7 @@ public class LogoutCommandTest {
             }
         } finally {
             executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -377,22 +358,13 @@ public class LogoutCommandTest {
     @Test
     public void logoutValidForStatesAndHandlesNullSessionDependencies() {
         LogoutCommand logout = new LogoutCommand();
-        assertThat(logout.validForState(ImapSessionState.NON_AUTHENTICATED)).isTrue();
-        assertThat(logout.validForState(ImapSessionState.AUTHENTICATED)).isTrue();
-        assertThat(logout.validForState(ImapSessionState.SELECTED)).isTrue();
-        assertThat(logout.validForState(ImapSessionState.LOGOUT)).isFalse();
+        assertValidStates(logout,
+            ImapSessionState.NON_AUTHENTICATED, ImapSessionState.AUTHENTICATED, ImapSessionState.SELECTED);
 
         ImapSessionImpl session = new ImapSessionImpl(null, null, null, "127.0.0.1");
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImapRequestLineReader request = new ImapRequestLineReader(
-            new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), out);
-        ImapResponse response = new ImapResponse(out);
-        response.setTag("a1");
-
-        logout.process(request, response, session);
+        String wire = executeCommand(logout, "a1", "", session);
 
         assertThat(session.getState()).isEqualTo(ImapSessionState.LOGOUT);
-        assertThat(out.toString(StandardCharsets.US_ASCII))
-            .isEqualTo(EXPECTED_BYE + CRLF + "a1 OK LOGOUT completed." + CRLF);
+        assertThat(wire).isEqualTo(EXPECTED_BYE + CRLF + "a1 OK LOGOUT completed." + CRLF);
     }
 }

@@ -2,8 +2,6 @@ package com.icegreen.greenmail.imap.commands;
 
 import com.icegreen.greenmail.imap.ImapHostManager;
 import com.icegreen.greenmail.imap.ImapHostManagerImpl;
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
-import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
@@ -23,12 +21,11 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Properties;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -367,10 +364,7 @@ public class SelectAndExamineCommandTest {
         ExamineCommand examineCmd = new ExamineCommand();
 
         for (ImapCommand cmd : new ImapCommand[]{selectCmd, examineCmd}) {
-            assertThat(cmd.validForState(ImapSessionState.NON_AUTHENTICATED)).isFalse();
-            assertThat(cmd.validForState(ImapSessionState.AUTHENTICATED)).isTrue();
-            assertThat(cmd.validForState(ImapSessionState.SELECTED)).isTrue();
-            assertThat(cmd.validForState(ImapSessionState.LOGOUT)).isFalse();
+            assertValidStates(cmd, ImapSessionState.AUTHENTICATED, ImapSessionState.SELECTED);
             assertThat(cmd.validForState(null)).isFalse();
         }
         assertThat(selectCmd.getExpectedMessage()).isEqualTo("<tag> SELECT mailbox");
@@ -379,22 +373,14 @@ public class SelectAndExamineCommandTest {
         // 1) Null ImapHostManager returns tagged NO instead of throwing NPE
         ImapSessionImpl nullHostSession = new ImapSessionImpl(null, null, null, "127.0.0.1");
         nullHostSession.setAuthenticated(null);
-        ByteArrayOutputStream out1 = new ByteArrayOutputStream();
-        ImapResponse resp1 = new ImapResponse(out1);
-        resp1.setTag("t1");
-        selectCmd.process(lineReader("INBOX" + CRLF), resp1, nullHostSession);
-        assertThat(out1.toString(StandardCharsets.ISO_8859_1))
+        assertThat(executeCommand(selectCmd, "t1", "INBOX", nullHostSession))
             .isEqualTo("t1 NO SELECT failed. Mail store unavailable" + CRLF);
 
         // 2) Null user returns tagged NO ("No such mailbox") instead of throwing NPE
         ImapHostManager hostManager = new ImapHostManagerImpl(new InMemoryStore());
         ImapSessionImpl nullUserSession = new ImapSessionImpl(hostManager, new UserManager(hostManager), null, "127.0.0.1");
         nullUserSession.setAuthenticated(null);
-        ByteArrayOutputStream out2 = new ByteArrayOutputStream();
-        ImapResponse resp2 = new ImapResponse(out2);
-        resp2.setTag("t2");
-        examineCmd.process(lineReader("INBOX" + CRLF), resp2, nullUserSession);
-        assertThat(out2.toString(StandardCharsets.ISO_8859_1))
+        assertThat(executeCommand(examineCmd, "t2", "INBOX", nullUserSession))
             .isEqualTo("t2 NO EXAMINE failed. No such mailbox" + CRLF);
 
         // 3) Session already transitioned to LOGOUT aborts quietly without NPE or post-BYE output
@@ -403,11 +389,7 @@ public class SelectAndExamineCommandTest {
         ImapSessionImpl loggedOutSession = new ImapSessionImpl(hostManager, userManager, null, "127.0.0.1");
         loggedOutSession.setAuthenticated(user);
         loggedOutSession.closeConnection(); // transitions to LOGOUT
-        ByteArrayOutputStream out3 = new ByteArrayOutputStream();
-        ImapResponse resp3 = new ImapResponse(out3);
-        resp3.setTag("t3");
-        selectCmd.process(lineReader("INBOX" + CRLF), resp3, loggedOutSession);
-        assertThat(out3.toString(StandardCharsets.ISO_8859_1)).isEmpty();
+        assertThat(executeCommand(selectCmd, "t3", "INBOX", loggedOutSession)).isEmpty();
     }
 
     @Test
@@ -477,23 +459,14 @@ public class SelectAndExamineCommandTest {
         ImapSessionImpl racingSession = new ImapSessionImpl(racingHost, userManager, null, "127.0.0.1");
         racingSession.setAuthenticated(user);
 
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImapResponse response = new ImapResponse(out);
-        response.setTag("r1");
-        new SelectCommand().process(lineReader("INBOX" + CRLF), response, racingSession);
-
-        String wire = out.toString(StandardCharsets.ISO_8859_1);
+        String wire = executeCommand(new SelectCommand(), "r1", "INBOX", racingSession);
         // Pre-expunge client-visible view reports 2 EXISTS and UNSEEN 2 (matching pending * 1 EXPUNGE)
         assertThat(wire).contains("* 2 EXISTS" + CRLF);
         assertThat(wire).contains("* OK [UNSEEN 2] Message 2 is the first unseen" + CRLF);
         assertThat(wire).endsWith("r1 OK [READ-WRITE] SELECT completed." + CRLF);
 
         // Subsequent NOOP delivers the pending * 1 EXPUNGE, bringing client view cleanly down to 1 message
-        ByteArrayOutputStream noopOut = new ByteArrayOutputStream();
-        ImapResponse noopResp = new ImapResponse(noopOut);
-        noopResp.setTag("r2");
-        new NoopCommand().process(lineReader(CRLF), noopResp, racingSession);
-        assertThat(noopOut.toString(StandardCharsets.ISO_8859_1))
+        assertThat(executeCommand(new NoopCommand(), "r2", "", racingSession))
             .isEqualTo("* 1 EXPUNGE" + CRLF + "r2 OK NOOP completed." + CRLF);
     }
 
@@ -537,11 +510,5 @@ public class SelectAndExamineCommandTest {
             assertThat(inbox.getNewMessageCount()).isEqualTo(0);
             inbox.close(false);
         }
-    }
-
-    private static ImapRequestLineReader lineReader(String data) {
-        return new ImapRequestLineReader(
-            new ByteArrayInputStream(data.getBytes(StandardCharsets.ISO_8859_1)),
-            new ByteArrayOutputStream());
     }
 }

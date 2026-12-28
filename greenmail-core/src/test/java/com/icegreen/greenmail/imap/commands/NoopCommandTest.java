@@ -1,7 +1,5 @@
 package com.icegreen.greenmail.imap.commands;
 
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
-import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
@@ -15,11 +13,10 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -302,20 +299,12 @@ public class NoopCommandTest {
     @Test
     public void noopValidForStatesAndHandlesNullSessionDependencies() {
         NoopCommand noop = new NoopCommand();
-        assertThat(noop.validForState(ImapSessionState.NON_AUTHENTICATED)).isTrue();
-        assertThat(noop.validForState(ImapSessionState.AUTHENTICATED)).isTrue();
-        assertThat(noop.validForState(ImapSessionState.SELECTED)).isTrue();
-        assertThat(noop.validForState(ImapSessionState.LOGOUT)).isFalse();
+        assertValidStates(noop,
+            ImapSessionState.NON_AUTHENTICATED, ImapSessionState.AUTHENTICATED, ImapSessionState.SELECTED);
 
         ImapSessionImpl session = new ImapSessionImpl(null, null, null, "127.0.0.1");
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImapRequestLineReader request = new ImapRequestLineReader(
-            new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), out);
-        ImapResponse response = new ImapResponse(out);
-        response.setTag("a1");
+        String wire = executeCommand(noop, "a1", "", session);
 
-        noop.process(request, response, session);
-
-        assertThat(out.toString(StandardCharsets.US_ASCII)).isEqualTo("a1 OK NOOP completed." + CRLF);
+        assertThat(wire).isEqualTo("a1 OK NOOP completed." + CRLF);
     }
 }

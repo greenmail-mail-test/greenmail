@@ -7,13 +7,12 @@ import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Flags;
+import org.junit.Before;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -22,14 +21,23 @@ import static org.assertj.core.api.Assertions.assertThat;
  * MSN snapshot integrity across expunges, flag updates, and concurrent deselection.
  */
 public class ImapSessionFolderTest {
+    private ImapHostManager host;
+    private UserManager users;
+    private GreenMailUser user;
+    private MailFolder inbox;
+    private ImapSessionImpl session;
+
+    @Before
+    public void setUp() throws Exception {
+        host = new ImapHostManagerImpl(new InMemoryStore());
+        users = new UserManager(host);
+        user = users.createUser("u@localhost", "u", "pwd");
+        inbox = host.getInbox(user);
+        session = new ImapSessionImpl(host, users, null, "127.0.0.1");
+    }
 
     @Test
-    public void adjustMsnForExpungedHandlesReverseOrderAndChainedMultiExpunges() throws Exception {
-        ImapHostManager host = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager users = new UserManager(host);
-        GreenMailUser user = users.createUser("u@localhost", "u", "pwd");
-        MailFolder inbox = host.getInbox(user);
-        ImapSessionImpl session = new ImapSessionImpl(host, users, null, "127.0.0.1");
+    public void adjustMsnForExpungedHandlesReverseOrderAndChainedMultiExpunges() {
         ImapSessionFolder sessionFolder = new ImapSessionFolder(inbox, session, false);
 
         // Folder [A(1), B(2), C(3), D(4)]: expunge C (MSN 3), then A (MSN 1).
@@ -55,12 +63,7 @@ public class ImapSessionFolderTest {
     }
 
     @Test
-    public void flagsUpdatedTranslatesPostExpungeMsnAndCoalescesByClientMsn() throws Exception {
-        ImapHostManager host = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager users = new UserManager(host);
-        GreenMailUser user = users.createUser("u@localhost", "u", "pwd");
-        MailFolder inbox = host.getInbox(user);
-        ImapSessionImpl session = new ImapSessionImpl(host, users, null, "127.0.0.1");
+    public void flagsUpdatedTranslatesPostExpungeMsnAndCoalescesByClientMsn() {
         ImapSessionFolder sessionFolder = new ImapSessionFolder(inbox, session, false);
 
         // Pre-expunge flag update on D (MSN 4)
@@ -86,12 +89,7 @@ public class ImapSessionFolderTest {
     }
 
     @Test
-    public void getExpungedRenumbersRemainingFlagUpdatesWithoutThrowing() throws Exception {
-        ImapHostManager host = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager users = new UserManager(host);
-        GreenMailUser user = users.createUser("u@localhost", "u", "pwd");
-        MailFolder inbox = host.getInbox(user);
-        ImapSessionImpl session = new ImapSessionImpl(host, users, null, "127.0.0.1");
+    public void getExpungedRenumbersRemainingFlagUpdatesWithoutThrowing() {
         ImapSessionFolder sessionFolder = new ImapSessionFolder(inbox, session, false);
 
         // Pre-expunge updates on A(1), B(2), D(4)
@@ -119,14 +117,9 @@ public class ImapSessionFolderTest {
 
     @Test
     public void expungedResponsesResetsPendingExistsCountForSubsequentUnsolicitedResponses() throws Exception {
-        ImapHostManager host = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager users = new UserManager(host);
-        GreenMailUser user = users.createUser("u@localhost", "u", "pwd");
-        MailFolder inbox = host.getInbox(user);
         inbox.store(GreenMailUtil.createTextEmail("u@localhost", "s@localhost", "m1", "b1", ServerSetupTest.SMTP));
         inbox.store(GreenMailUtil.createTextEmail("u@localhost", "s@localhost", "m2", "b2", ServerSetupTest.SMTP));
 
-        ImapSessionImpl session = new ImapSessionImpl(host, users, null, "127.0.0.1");
         session.setAuthenticated(user);
         session.setSelected(inbox, false);
         // Clear initial \Recent flags
@@ -154,62 +147,46 @@ public class ImapSessionFolderTest {
 
     @Test
     public void setSelectedDetachesPreviousListenerAndLogoutStateCannotBeResurrected() throws Exception {
-        ImapHostManager host = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager users = new UserManager(host);
-        GreenMailUser user = users.createUser("u@localhost", "u", "pwd");
         MailFolder folder1 = host.createMailbox(user, "box1");
         MailFolder folder2 = host.createMailbox(user, "box2");
 
-        AtomicInteger forceCloseCalls = new AtomicInteger();
-        ImapHandler handler = new ImapHandler(users, host, new Socket(), ServerSetupTest.IMAP) {
-            @Override
-            public void forceConnectionClose(String message) {
-                forceCloseCalls.incrementAndGet();
-                super.forceConnectionClose(message);
-            }
-        };
+        RecordingImapHandler handler = new RecordingImapHandler(users, host);
 
-        ImapSessionImpl session = new ImapSessionImpl(host, users, handler, "127.0.0.1");
+        ImapSessionImpl sessionWithHandler = new ImapSessionImpl(host, users, handler, "127.0.0.1");
         // Calling deselect() before authentication must not promote state to AUTHENTICATED
-        session.deselect();
-        assertThat(session.getState()).isEqualTo(ImapSessionState.NON_AUTHENTICATED);
+        sessionWithHandler.deselect();
+        assertThat(sessionWithHandler.getState()).isEqualTo(ImapSessionState.NON_AUTHENTICATED);
 
-        session.setAuthenticated(user);
-        session.setSelected(folder1, false);
+        sessionWithHandler.setAuthenticated(user);
+        sessionWithHandler.setSelected(folder1, false);
         // Switching directly to folder2 must detach folder1's listener
-        session.setSelected(folder2, false);
+        sessionWithHandler.setSelected(folder2, false);
         folder1.signalDeletion();
-        assertThat(forceCloseCalls.get()).isZero();
+        assertThat(handler.getForceCloseCount()).isZero();
 
         // resetState() detaches selected folder and returns to NON_AUTHENTICATED
-        session.resetState();
-        assertThat(session.getState()).isEqualTo(ImapSessionState.NON_AUTHENTICATED);
-        assertThat(session.getUser()).isNull();
-        assertThat(session.getSelected()).isNull();
+        sessionWithHandler.resetState();
+        assertThat(sessionWithHandler.getState()).isEqualTo(ImapSessionState.NON_AUTHENTICATED);
+        assertThat(sessionWithHandler.getUser()).isNull();
+        assertThat(sessionWithHandler.getSelected()).isNull();
         folder2.signalDeletion();
-        assertThat(forceCloseCalls.get()).isZero();
+        assertThat(handler.getForceCloseCount()).isZero();
 
         // Once logged out, state transitions cannot resurrect the session or leak listeners
-        session.logout();
-        session.setAuthenticated(user);
-        session.setSelected(folder2, false);
-        session.deselect();
-        session.resetState();
-        assertThat(session.getState()).isEqualTo(ImapSessionState.LOGOUT);
-        assertThat(session.getSelected()).isNull();
-        assertThat(session.getUser()).isNull();
+        sessionWithHandler.logout();
+        sessionWithHandler.setAuthenticated(user);
+        sessionWithHandler.setSelected(folder2, false);
+        sessionWithHandler.deselect();
+        sessionWithHandler.resetState();
+        assertThat(sessionWithHandler.getState()).isEqualTo(ImapSessionState.LOGOUT);
+        assertThat(sessionWithHandler.getSelected()).isNull();
+        assertThat(sessionWithHandler.getUser()).isNull();
         folder2.signalDeletion();
-        assertThat(forceCloseCalls.get()).isZero();
+        assertThat(handler.getForceCloseCount()).isZero();
     }
 
     @Test
     public void unsolicitedResponsesHandlesConcurrentDeselectWithoutNpe() throws Exception {
-        ImapHostManager host = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager users = new UserManager(host);
-        GreenMailUser user = users.createUser("u@localhost", "u", "pwd");
-        MailFolder inbox = host.getInbox(user);
-
-        ImapSessionImpl session = new ImapSessionImpl(host, users, null, "127.0.0.1");
         session.setAuthenticated(user);
         session.setSelected(inbox, false);
         ImapSessionFolder selected = session.getSelected();

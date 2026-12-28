@@ -9,6 +9,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,11 +81,13 @@ public class AbstractSocketProtocolHandlerTest {
 
                     upgradeThread.start();
                     closeThread.start();
-                    ready.await();
+                    assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
                     start.countDown();
                     upgradeThread.join(5000);
                     closeThread.join(5000);
 
+                    assertThat(upgradeThread.isAlive()).isFalse();
+                    assertThat(closeThread.isAlive()).isFalse();
                     assertThat(unexpectedError.get()).isNull();
                     assertThat(handler.isQuitting()).isTrue();
                     assertThat(handler.socket.isClosed()).isTrue();

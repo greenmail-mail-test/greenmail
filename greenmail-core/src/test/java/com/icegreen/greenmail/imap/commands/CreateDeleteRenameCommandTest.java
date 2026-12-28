@@ -1,8 +1,6 @@
 package com.icegreen.greenmail.imap.commands;
 
 import com.icegreen.greenmail.imap.ImapConstants;
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
-import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
@@ -18,13 +16,12 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -47,11 +44,7 @@ public class CreateDeleteRenameCommandTest {
         ImapCommandFactory factory = new ImapCommandFactory();
         for (String name : new String[]{"CREATE", "DELETE", "RENAME"}) {
             ImapCommand cmd = factory.getCommand(name);
-            assertThat(cmd).as(name).isNotNull();
-            assertThat(cmd.validForState(ImapSessionState.NON_AUTHENTICATED)).as(name + " NON_AUTH").isFalse();
-            assertThat(cmd.validForState(ImapSessionState.AUTHENTICATED)).as(name + " AUTH").isTrue();
-            assertThat(cmd.validForState(ImapSessionState.SELECTED)).as(name + " SELECTED").isTrue();
-            assertThat(cmd.validForState(ImapSessionState.LOGOUT)).as(name + " LOGOUT").isFalse();
+            assertValidStates(cmd, ImapSessionState.AUTHENTICATED, ImapSessionState.SELECTED);
             assertThat(cmd.validForState(null)).as(name + " null").isFalse();
         }
 
@@ -477,20 +470,12 @@ public class CreateDeleteRenameCommandTest {
 
         ImapCommandFactory factory = new ImapCommandFactory();
         String[][] cases = {
-            {"CREATE", " Work" + CRLF},
-            {"DELETE", " Work" + CRLF},
-            {"RENAME", " Work Other" + CRLF}
+            {"CREATE", " Work"},
+            {"DELETE", " Work"},
+            {"RENAME", " Work Other"}
         };
         for (String[] tc : cases) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            ImapResponse response = new ImapResponse(out);
-            response.setTag("t1");
-            ImapRequestLineReader request = new ImapRequestLineReader(
-                new ByteArrayInputStream(tc[1].getBytes(StandardCharsets.US_ASCII)), out);
-
-            factory.getCommand(tc[0]).process(request, response, session);
-
-            String wire = out.toString(StandardCharsets.US_ASCII);
+            String wire = executeCommand(factory.getCommand(tc[0]), "t1", tc[1], session);
             assertThat(wire).as(tc[0]).startsWith("t1 NO " + tc[0] + " failed.");
         }
     }

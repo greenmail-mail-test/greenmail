@@ -1,16 +1,14 @@
 package com.icegreen.greenmail.imap.commands;
 
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ProtocolException;
 import jakarta.mail.Flags;
 import jakarta.mail.Message;
 import jakarta.mail.search.*;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.readerOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -187,9 +185,8 @@ public class SearchCommandParserTest {
             assertThat(SearchTermBuilder.create("since").addParameter("01-Jan-2010").build())
                 .isInstanceOf(ReceivedDateTerm.class);
 
-            ByteArrayInputStream sortIn = new ByteArrayInputStream(
-                "(arrival reverse size) utf-8 since 01-Jan-2010\r\n".getBytes(StandardCharsets.ISO_8859_1));
-            SortTerm sortTerm = new SortCommandParser().sortTerm(new ImapRequestLineReader(sortIn, null));
+            SortTerm sortTerm = new SortCommandParser().sortTerm(
+                readerOf("(arrival reverse size) utf-8 since 01-Jan-2010\r\n"));
             assertThat(sortTerm.getSortCriteria()).containsExactly(SortKey.ARRIVAL, SortKey.REVERSE, SortKey.SIZE);
         } finally {
             Locale.setDefault(previous);
@@ -229,8 +226,7 @@ public class SearchCommandParserTest {
     }
 
     private SearchTerm parse(String line) throws ProtocolException {
-        final byte[] bytes = (line.endsWith("\n") ? line : (line + '\n')).getBytes(StandardCharsets.ISO_8859_1);
-        ByteArrayInputStream ins = new ByteArrayInputStream(bytes);
-        return new SearchCommandParser().searchTerm(new ImapRequestLineReader(ins, null));
+        String terminated = line.endsWith("\n") ? line : (line + '\n');
+        return new SearchCommandParser().searchTerm(readerOf(terminated));
     }
 }

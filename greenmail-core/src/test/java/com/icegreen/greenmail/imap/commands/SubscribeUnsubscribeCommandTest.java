@@ -2,8 +2,6 @@ package com.icegreen.greenmail.imap.commands;
 
 import com.icegreen.greenmail.imap.ImapConstants;
 import com.icegreen.greenmail.imap.ImapHostManager;
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
-import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
@@ -19,9 +17,6 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,6 +25,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -50,11 +47,7 @@ public class SubscribeUnsubscribeCommandTest {
         ImapCommandFactory factory = new ImapCommandFactory();
         for (String name : new String[]{"SUBSCRIBE", "UNSUBSCRIBE"}) {
             ImapCommand cmd = factory.getCommand(name);
-            assertThat(cmd).as(name).isNotNull();
-            assertThat(cmd.validForState(ImapSessionState.NON_AUTHENTICATED)).as(name + " NON_AUTH").isFalse();
-            assertThat(cmd.validForState(ImapSessionState.AUTHENTICATED)).as(name + " AUTH").isTrue();
-            assertThat(cmd.validForState(ImapSessionState.SELECTED)).as(name + " SELECTED").isTrue();
-            assertThat(cmd.validForState(ImapSessionState.LOGOUT)).as(name + " LOGOUT").isFalse();
+            assertValidStates(cmd, ImapSessionState.AUTHENTICATED, ImapSessionState.SELECTED);
             assertThat(cmd.validForState(null)).as(name + " null").isFalse();
         }
 
@@ -410,15 +403,8 @@ public class SubscribeUnsubscribeCommandTest {
         nullHostSession.setAuthenticated(user);
 
         for (String name : new String[]{"SUBSCRIBE", "UNSUBSCRIBE"}) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            ImapResponse response = new ImapResponse(out);
-            response.setTag("t1");
-            ImapRequestLineReader request = new ImapRequestLineReader(
-                new ByteArrayInputStream((" INBOX" + CRLF).getBytes(StandardCharsets.US_ASCII)), out);
-
-            factory.getCommand(name).process(request, response, nullHostSession);
-
-            assertThat(out.toString(StandardCharsets.US_ASCII))
+            String wire = executeCommand(factory.getCommand(name), "t1", " INBOX", nullHostSession);
+            assertThat(wire)
                 .as("null host " + name)
                 .startsWith("t1 NO " + name + " failed. Mail store unavailable");
         }
@@ -429,15 +415,8 @@ public class SubscribeUnsubscribeCommandTest {
         nullUserSession.setAuthenticated(null);
 
         for (String name : new String[]{"SUBSCRIBE", "UNSUBSCRIBE"}) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            ImapResponse response = new ImapResponse(out);
-            response.setTag("t2");
-            ImapRequestLineReader request = new ImapRequestLineReader(
-                new ByteArrayInputStream((" INBOX" + CRLF).getBytes(StandardCharsets.US_ASCII)), out);
-
-            factory.getCommand(name).process(request, response, nullUserSession);
-
-            assertThat(out.toString(StandardCharsets.US_ASCII))
+            String wire = executeCommand(factory.getCommand(name), "t2", " INBOX", nullUserSession);
+            assertThat(wire)
                 .as("null user " + name)
                 .startsWith("t2 NO " + name + " failed.");
         }

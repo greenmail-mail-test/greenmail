@@ -1,7 +1,5 @@
 package com.icegreen.greenmail.imap.commands;
 
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
-import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
@@ -12,14 +10,12 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -214,15 +210,9 @@ public class CapabilityCommandTest {
         ImapSessionImpl session = new ImapSessionImpl(null, null, null, "127.0.0.1");
         assertThat(session.getState()).isEqualTo(ImapSessionState.NON_AUTHENTICATED);
 
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImapRequestLineReader request = new ImapRequestLineReader(
-            new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), out);
-        ImapResponse response = new ImapResponse(out);
-        response.setTag("a1");
+        String wire = executeCommand(new CapabilityCommand(), "a1", "", session);
 
-        new CapabilityCommand().process(request, response, session);
-
-        String[] lines = out.toString(StandardCharsets.US_ASCII).split("\r\n");
+        String[] lines = wire.split("\r\n");
         assertThat(lines).hasSize(2);
         assertThat(parseCapabilityTokens(lines[0])).containsExactly(
             "IMAP4rev1", "LITERAL+", "UIDPLUS", "SORT", "IDLE", "MOVE", "SASL-IR", "AUTH=XOAUTH2");

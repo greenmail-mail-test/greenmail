@@ -2,13 +2,13 @@ package com.icegreen.greenmail.imap;
 
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.readerOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -87,8 +87,7 @@ public class ImapRequestLineReaderTest {
     @Test
     public void commandContinuationRequestWritesPlusOkCrlf() throws ProtocolException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImapRequestLineReader reader = new ImapRequestLineReader(
-            new ByteArrayInputStream(new byte[0]), out);
+        ImapRequestLineReader reader = readerOf("", out);
 
         reader.commandContinuationRequest();
 
@@ -141,10 +140,5 @@ public class ImapRequestLineReaderTest {
         assertThatThrownBy(failingReader::hasBufferedInput)
             .isInstanceOf(ProtocolException.class)
             .hasCauseInstanceOf(IOException.class);
-    }
-
-    private static ImapRequestLineReader readerOf(String s) {
-        return new ImapRequestLineReader(
-            new ByteArrayInputStream(s.getBytes(StandardCharsets.ISO_8859_1)), null);
     }
 }

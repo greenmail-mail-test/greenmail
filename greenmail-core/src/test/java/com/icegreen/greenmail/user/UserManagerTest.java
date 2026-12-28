@@ -8,28 +8,32 @@ import com.icegreen.greenmail.mail.MovingMessage;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.test.ConcurrencyTestSupport;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
-import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import org.junit.Before;
 import org.junit.Test;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.concurrent.CyclicBarrier;
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.fail;
 
 
 public class UserManagerTest {
+    private static final int CONCURRENCY_THREADS = 5;
+    private static final int ACCOUNTS_PER_THREAD = 20;
+
+    private ImapHostManager imapHostManager;
+    private UserManager userManager;
+
+    @Before
+    public void setUp() {
+        imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
+        userManager = new UserManager(imapHostManager);
+    }
+
     @Test
     public void testListUsers() throws UserException {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
-
         assertThat(userManager.listUser()).isEmpty();
 
         GreenMailUser u1 = userManager.createUser("foo@bar.com", "foo", "pwd");
@@ -45,8 +49,6 @@ public class UserManagerTest {
 
     @Test
     public void testFindByEmailAndLogin() throws UserException {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
         GreenMailUser u1 = userManager.createUser("foo@bar.com", "foo", "pwd");
 
         assertThat(userManager.getUserByEmail(u1.getEmail())).isEqualTo(u1);
@@ -72,9 +74,6 @@ public class UserManagerTest {
 
     @Test
     public void testCreateAndDeleteUser() throws UserException {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
-
         assertThat(userManager.listUser()).isEmpty();
 
         GreenMailUser user = userManager.createUser("foo@bar.com", "foo", "pwd");
@@ -86,9 +85,6 @@ public class UserManagerTest {
 
     @Test
     public void testDeleteUserShouldDeleteMail() throws Exception {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
-
         GreenMailUser user = userManager.createUser("foo@bar.com", "foo", "pwd");
         assertThat(userManager.listUser()).hasSize(1);
 
@@ -110,9 +106,6 @@ public class UserManagerTest {
 
     @Test
     public void testDeleteUserWithNestedMailboxes() throws Exception {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
-
         GreenMailUser user = userManager.createUser("foo@bar.com", "foo", "pwd");
         imapHostManager.createMailbox(user, "parent");
         imapHostManager.createMailbox(user, "parent.child");
@@ -135,8 +128,6 @@ public class UserManagerTest {
 
     @Test
     public void testNoAuthRequired() {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
         userManager.setAuthRequired(false);
 
         assertThat(userManager.test("foo@localhost", null)).isTrue();
@@ -145,8 +136,6 @@ public class UserManagerTest {
 
     @Test
     public void testNoAuthRequiredWithExistingUser() throws UserException {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
         userManager.setAuthRequired(false);
 
         userManager.createUser("foo@example.com", "foo", null);
@@ -156,8 +145,6 @@ public class UserManagerTest {
 
     @Test
     public void testAuthRequired() {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
         userManager.setAuthRequired(true);
 
         assertThat(userManager.test("foo@localhost", null)).isFalse();
@@ -166,8 +153,6 @@ public class UserManagerTest {
 
     @Test
     public void testAuthRequiredWithExistingUser() throws UserException {
-        ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-        UserManager userManager = new UserManager(imapHostManager);
         userManager.setAuthRequired(true);
         userManager.createUser("foo@example.com", "foo", "bar");
 
@@ -179,16 +164,15 @@ public class UserManagerTest {
     public void autoCreateOfSameUserIsAtomic() throws Exception {
         final int threads = 8;
         for (int round = 0; round < 20; round++) {
-            ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-            UserManager userManager = new UserManager(imapHostManager);
-            userManager.setAuthRequired(false);
+            ImapHostManager host = new ImapHostManagerImpl(new InMemoryStore());
+            UserManager users = new UserManager(host);
+            users.setAuthRequired(false);
 
-            List<Exception> exceptions = runConcurrently(threads,
-                () -> userManager.test("foo@localhost", "foo@localhost"));
+            ConcurrencyTestSupport.runConcurrently(threads,
+                () -> users.test("foo@localhost", "foo@localhost"));
 
-            assertThat(exceptions).isEmpty();
-            assertThat(userManager.listUser()).hasSize(1);
-            assertThat(imapHostManager.getInbox(userManager.getUserByEmail("foo@localhost"))).isNotNull();
+            assertThat(users.listUser()).hasSize(1);
+            assertThat(host.getInbox(users.getUserByEmail("foo@localhost"))).isNotNull();
         }
     }
 
@@ -196,118 +180,48 @@ public class UserManagerTest {
     public void deliveryToSameNewRecipientIsAtomic() throws Exception {
         final int threads = 8;
         for (int round = 0; round < 20; round++) {
-            ImapHostManager imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-            UserManager userManager = new UserManager(imapHostManager);
-            MessageDeliveryHandler handler = userManager.getMessageDeliveryHandler();
+            ImapHostManager host = new ImapHostManagerImpl(new InMemoryStore());
+            UserManager users = new UserManager(host);
+            MessageDeliveryHandler handler = users.getMessageDeliveryHandler();
 
-            List<Exception> exceptions = runConcurrently(threads, () -> {
-                try {
-                    handler.handle(new MovingMessage(), new MailAddress("foo@localhost"));
-                } catch (MessagingException | UserException e) {
-                    throw new IllegalStateException(e);
-                }
-            });
+            ConcurrencyTestSupport.runConcurrently(threads,
+                () -> handler.handle(new MovingMessage(), new MailAddress("foo@localhost")));
 
-            assertThat(exceptions).isEmpty();
-            assertThat(userManager.listUser()).hasSize(1);
+            assertThat(users.listUser()).hasSize(1);
         }
-    }
-
-    private static List<Exception> runConcurrently(int threadCount, Runnable task) throws Exception {
-        final List<Exception> exceptions = Collections.synchronizedList(new ArrayList<>());
-        final CyclicBarrier barrier = new CyclicBarrier(threadCount);
-        Thread[] threads = new Thread[threadCount];
-        for (int i = 0; i < threads.length; i++) {
-            threads[i] = new Thread(() -> {
-                try {
-                    barrier.await();
-                    task.run();
-                } catch (Exception e) {
-                    exceptions.add(e);
-                }
-            });
-            threads[i].start();
-        }
-        for (Thread thread : threads) {
-            thread.join();
-        }
-        return exceptions;
     }
 
     @Test
-    public void testMultithreadedUserCreationAndDeletionWithSync() {
-        ConcurrencyTest concurrencyTest = new ConcurrencyTest(true);
-        concurrencyTest.performTest();
+    public void testMultithreadedUserCreationAndDeletionWithSync() throws Exception {
+        runMultithreadedUserCreationAndDeletion(true);
     }
 
     @Test
-    public void testMultithreadedUserCreationAndDeletion() {
-        ConcurrencyTest concurrencyTest = new ConcurrencyTest(false);
-        concurrencyTest.performTest();
+    public void testMultithreadedUserCreationAndDeletion() throws Exception {
+        runMultithreadedUserCreationAndDeletion(false);
     }
 
-    static class ConcurrencyTest {
-        private static final int NO_THREADS = 5;
-        private static final int NO_ACCOUNTS_PER_THREAD = 20;
-
-        private final UserManager userManager;
-        private final ImapHostManager imapHostManager;
-        private final boolean creationSynchronized;
-
-        public ConcurrencyTest(boolean creationSynchronized) {
-            imapHostManager = new ImapHostManagerImpl(new InMemoryStore());
-            userManager = new UserManager(imapHostManager);
-            this.creationSynchronized = creationSynchronized;
-        }
-
-        private void createMailbox(String email) throws UserException {
-            userManager.createUser(email, email, email);
-        }
-
-        private void deleteMailbox(String email) throws FolderException {
-            GreenMailUser user = userManager.getUserByEmail(email);
-            MailFolder inbox = imapHostManager.getInbox(user);
-            inbox.deleteAllMessages();
-            userManager.deleteUser(user);
-        }
-
-        public void performTest() {
-            final List<Exception> exceptions = Collections.synchronizedList(new ArrayList<>());
-            Runnable task = () -> {
-                for (int counter = 0; counter < NO_ACCOUNTS_PER_THREAD; counter++) {
-                    String email = "email_" + Thread.currentThread().getName() + "_" + counter;
-                    try {
-                        if (creationSynchronized) {
-                            synchronized (ConcurrencyTest.class) {
-                                createMailbox(email);
-                            }
-                        } else {
-                            createMailbox(email);
-                        }
-                        deleteMailbox(email);
-                    } catch (Exception e) {
-                        exceptions.add(e);
+    private void runMultithreadedUserCreationAndDeletion(boolean creationSynchronized) throws Exception {
+        Object creationLock = new Object();
+        ConcurrencyTestSupport.runConcurrently(CONCURRENCY_THREADS, () -> {
+            for (int counter = 0; counter < ACCOUNTS_PER_THREAD; counter++) {
+                String email = "email_" + Thread.currentThread().getName() + "_" + counter;
+                if (creationSynchronized) {
+                    synchronized (creationLock) {
+                        userManager.createUser(email, email, email);
                     }
+                } else {
+                    userManager.createUser(email, email, email);
                 }
-            };
-
-            Thread[] threads = new Thread[NO_THREADS];
-            for (int i = 0; i < threads.length; i++) {
-                threads[i] = new Thread(task);
-                threads[i].start();
+                deleteMailbox(email);
             }
+        });
+    }
 
-            for (Thread thread : threads) {
-                try {
-                    thread.join();
-                } catch (InterruptedException e) {
-                    throw new IllegalStateException(e);
-                }
-            }
-
-            if (!exceptions.isEmpty()) {
-                fail("Exception was thrown: " + exceptions);
-            }
-        }
+    private void deleteMailbox(String email) throws FolderException {
+        GreenMailUser user = userManager.getUserByEmail(email);
+        MailFolder inbox = imapHostManager.getInbox(user);
+        inbox.deleteAllMessages();
+        userManager.deleteUser(user);
     }
 }
