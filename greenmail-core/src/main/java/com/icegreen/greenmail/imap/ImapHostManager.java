@@ -259,12 +259,14 @@ public interface ImapHostManager {
             throws FolderException;
 
     /**
-     * Unsubscribes from a given mailbox.
+     * Unsubscribes a user from a given mailbox (RFC 3501 §6.3.7).
+     * Removing an existing subscription succeeds even if the mailbox has been
+     * deleted or renamed away.
      *
-     * @param user    String representation of an email address
+     * @param user    User making the request.
      * @param mailbox String representation of a mailbox name.
      * @throws com.icegreen.greenmail.store.FolderException
-     *          if the mailbox does not exist locally (for the user).
+     *          if the mailbox is neither currently subscribed nor exists locally (for the user).
      */
     void unsubscribe(GreenMailUser user, String mailbox)
             throws FolderException;

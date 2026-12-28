@@ -108,6 +108,8 @@ public class ImapHostManagerImplTest {
         assertThatThrownBy(() -> host.createMailbox(null, "Work")).isInstanceOf(FolderException.class);
         assertThatThrownBy(() -> host.deleteMailbox(null, "Work")).isInstanceOf(FolderException.class);
         assertThatThrownBy(() -> host.renameMailbox(null, "Work", "Other")).isInstanceOf(FolderException.class);
+        assertThatThrownBy(() -> host.subscribe(null, "INBOX")).isInstanceOf(FolderException.class);
+        assertThatThrownBy(() -> host.unsubscribe(null, "INBOX")).isInstanceOf(FolderException.class);
     }
 
     @Test
@@ -767,5 +769,40 @@ public class ImapHostManagerImplTest {
         MailFolder parentPlaceholder = percentMatch.iterator().next();
         assertThat(parentPlaceholder.getFullName()).isEqualTo(alicePrefix + "Foo");
         assertThat(parentPlaceholder.isSelectable()).isFalse();
+    }
+
+    @Test
+    public void subscriptionsAreKeyedByAccountNamespaceNotLogin() throws Exception {
+        String alicePrefix = ImapConstants.USER_NAMESPACE + "." + alice.getQualifiedMailboxName() + ".";
+        String bobPrefix = ImapConstants.USER_NAMESPACE + "." + bob.getQualifiedMailboxName() + ".";
+        host.createMailbox(alice, "SharedAliasBox");
+        host.createMailbox(bob, "BobBox");
+
+        // Same account (identical normalized email / qualifiedMailboxName) with different login alias shares subscriptions
+        GreenMailUser aliceEmailOnly = new UserImpl(" ALICE@LOCALHOST ", null, "pwd", host);
+        host.subscribe(alice, "SharedAliasBox");
+        assertThat(host.listSubscribedMailboxes(aliceEmailOnly, "*"))
+            .extracting(MailFolder::getFullName)
+            .containsExactly(alicePrefix + "SharedAliasBox");
+        host.unsubscribe(aliceEmailOnly, "SharedAliasBox");
+        assertThat(host.listSubscribedMailboxes(alice, "*")).isEmpty();
+
+        // Distinct accounts whose GreenMailUser instances share the same or blank login stay isolated
+        GreenMailUser aliceSharedLogin = new UserImpl("alice@localhost", "   ", "pwd", host);
+        GreenMailUser bobSharedLogin = new UserImpl("bob@localhost", "   ", "pwd", host);
+        host.subscribe(aliceSharedLogin, "SharedAliasBox");
+        host.subscribe(bobSharedLogin, "BobBox");
+
+        // Deleting Bob's account must NOT clear Alice's subscriptions
+        host.deletePrivateMailAccount(bobSharedLogin);
+        assertThat(host.listSubscribedMailboxes(alice, "*"))
+            .extracting(MailFolder::getFullName)
+            .containsExactly(alicePrefix + "SharedAliasBox");
+        assertThat(host.listSubscribedMailboxes(bob, "*")).isEmpty();
+
+        // Deleting Alice's account via email-only alias DOES clear Alice's subscriptions
+        host.deletePrivateMailAccount(aliceEmailOnly);
+        assertThat(host.listSubscribedMailboxes(alice, "*")).isEmpty();
+        assertThat(bobPrefix).isNotEqualTo(alicePrefix);
     }
 }

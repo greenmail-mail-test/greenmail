@@ -636,6 +636,9 @@ public class ImapHostManagerImpl
         }
 
         void clear(GreenMailUser user) {
+            if (user == null) {
+                return;
+            }
             userSubs.remove(userKey(user));
         }
 
@@ -644,14 +647,24 @@ public class ImapHostManagerImpl
         }
 
         private static String userKey(GreenMailUser user) {
-            String id = user.getLogin();
-            if (id == null || id.isEmpty()) {
-                id = user.getEmail();
+            if (user == null) {
+                return "";
             }
-            if (id == null) {
-                id = user.getQualifiedMailboxName();
+            String id = firstNonBlank(
+                user.getQualifiedMailboxName(),
+                user.getLogin(),
+                user.getEmail()
+            );
+            return id == null ? "" : id.trim().toLowerCase(Locale.ROOT);
+        }
+
+        private static String firstNonBlank(String... candidates) {
+            for (String candidate : candidates) {
+                if (candidate != null && !candidate.trim().isEmpty()) {
+                    return candidate;
+                }
             }
-            return id.trim().toLowerCase(Locale.ROOT);
+            return null;
         }
     }
 
