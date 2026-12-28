@@ -11,11 +11,12 @@ import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.user.GreenMailUser;
+import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.SaslXoauth2Message;
 
 /**
  * Handles processing for the AUTHENTICATE imap command.
- * <a href="https://datatracker.ietf.org/doc/html/rfc3501#section-6.2.2">RC 3501 / Section 6.2.2</a>
+ * <a href="https://datatracker.ietf.org/doc/html/rfc3501#section-6.2.2">RFC 3501 / Section 6.2.2</a>
  * <a href="https://datatracker.ietf.org/doc/html/rfc4959">RFC 4959</a>
  * <p>
  * Syntax RFC 4959:
@@ -29,7 +30,7 @@ import com.icegreen.greenmail.util.SaslXoauth2Message;
  */
 class AuthenticateCommand extends NonAuthenticatedStateCommand {
     public static final String NAME = "AUTHENTICATE";
-    public static final String ARGS = "<auth_type> *(CRLF base64)";
+    public static final String ARGS = "<auth_type> [base64 | =] *(CRLF base64)";
     public static final String CAPABILITY = "SASL-IR" + SP + "AUTH=XOAUTH2";
     static final int MAX_CONTINUATION_LINE_LENGTH = 12288;
 
@@ -44,89 +45,199 @@ class AuthenticateCommand extends NonAuthenticatedStateCommand {
     protected void doProcess(ImapRequestLineReader request,
                              ImapResponse response,
                              ImapSession session) throws ProtocolException {
-        String authType = parser.astring(request);
+        // RFC 3501 §9: auth-type = atom (quoted strings and literals are not permitted).
+        String authType = parser.atom(request);
+        // RFC 4959 §4: validate the optional SASL-IR initial-response and EOL before
+        // dispatching on authType so syntactically malformed commands always return BAD.
+        String initialResponse = readOptionalInitialResponse(request);
 
         if ("XOAUTH2".equalsIgnoreCase(authType)) {
-            // https://developers.google.com/workspace/gmail/imap/xoauth2-protocol#imap_protocol_exchange
-            String base64 = readInitialOrContinuationResponse(request, response);
+            String base64 = initialResponse;
             if (base64 == null) {
-                return;
-            }
-            // Create a new SASL message for XOAUTH2. The decoder rejects malformed input
-            // (invalid base64, wrong part count, CR/LF in the decoded fields) with an
-            // IllegalArgumentException, so fail the attempt with a tagged NO instead of
-            // letting that escape and tear down the connection.
-            final SaslXoauth2Message xoauth2Message;
-            try {
-                xoauth2Message = SaslXoauth2Message.parseBase64Encoded(base64);
-            } catch (IllegalArgumentException ex) {
-                if (log.isDebugEnabled()) {
-                    log.debug("Expected base64 encoded XOAUTH2 message", ex);
+                base64 = readContinuationChallengeResponse(request, response, session);
+                if (base64 == null) {
+                    return;
                 }
-                log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
-                response.commandFailed(this, "Invalid XOAUTH2 authentication string");
-                return;
             }
-            if (session.getUserManager().test(xoauth2Message.getUsername(), xoauth2Message.getAccessToken())) {
-                GreenMailUser user = session.getUserManager().getUser(xoauth2Message.getUsername());
-                session.setAuthenticated(user);
-                response.commandComplete(this);
-            } else {
-                response.commandFailed(this, "Invalid login/password for user id " + xoauth2Message.getUsername());
-            }
+            authenticateXoauth2(base64, response, session);
         } else {
             response.commandFailed(this, "Unsupported authentication mechanism");
         }
     }
 
-    private String readInitialOrContinuationResponse(ImapRequestLineReader request,
-                                                     ImapResponse response) throws ProtocolException {
-        // Check if an optional SASL-IR initial-response follows on the same line (RFC 4959).
+    /**
+     * Authenticates a decoded XOAUTH2 SASL response.
+     * <p>
+     * On invalid XOAUTH2 payloads or rejected credentials, this replies directly with a tagged
+     * {@code NO} (matching Exchange Online IMAP XOAUTH2 semantics and avoiding Eclipse Angus Mail
+     * {@code IMAPProtocol.authoauth2()} resending credentials in response to a {@code + <json>}
+     * error continuation).
+     */
+    private void authenticateXoauth2(String base64, ImapResponse response, ImapSession session) {
+        // The decoder rejects malformed payloads (invalid UTF-8, wrong part count,
+        // CR/LF in decoded fields) with an IllegalArgumentException, so fail the attempt
+        // with a tagged NO instead of letting that escape and tear down the connection.
+        final SaslXoauth2Message xoauth2Message;
+        try {
+            xoauth2Message = SaslXoauth2Message.parseBase64Encoded(base64);
+        } catch (IllegalArgumentException ex) {
+            if (log.isDebugEnabled()) {
+                log.debug("Invalid XOAUTH2 authentication response", ex);
+            } else {
+                log.warn("Invalid XOAUTH2 authentication response. Enable debug logging for details.");
+            }
+            response.commandFailed(this, "Invalid XOAUTH2 authentication string");
+            return;
+        }
+
+        UserManager userManager = session.getUserManager();
+        if (userManager == null) {
+            response.commandFailed(this, "Authentication service unavailable");
+            return;
+        }
+
+        String username = xoauth2Message.getUsername();
+        if (username.trim().isEmpty()) {
+            response.commandFailed(this, "Invalid login/password for user id " + username);
+            return;
+        }
+
+        if (userManager.test(username, xoauth2Message.getAccessToken())) {
+            GreenMailUser user = userManager.getUser(username);
+            if (user == null && !userManager.isAuthRequired()) {
+                user = userManager.getUserByEmail(username);
+            }
+            if (user == null) {
+                response.commandFailed(this, "Invalid login/password for user id " + username);
+                return;
+            }
+            session.setAuthenticated(user);
+            response.commandComplete(this);
+        } else {
+            response.commandFailed(this, "Invalid login/password for user id " + username);
+        }
+    }
+
+    /**
+     * Parses an optional RFC 4959 SASL-IR initial-response ({@code [SP (base64 / "=")]})
+     * and validates end-of-line (leaving {@code '\n'} unconsumed).
+     *
+     * @return {@code null} when no initial-response is present, {@code ""} for {@code "="},
+     *         or the validated base64 initial-response token
+     */
+    private String readOptionalInitialResponse(ImapRequestLineReader request) throws ProtocolException {
         char next = request.nextChar();
-        while (next == ' ') {
+        if (next != ' ') {
+            parser.endLine(request);
+            return null;
+        }
+
+        request.consume(); // consume the single SP before initial-response
+        next = request.nextChar();
+        if (next == ' ') {
+            throw new ProtocolException("Unexpected space before SASL initial response.");
+        }
+        if (next == '\r' || next == '\n') {
+            throw new ProtocolException("Missing SASL initial response after space.");
+        }
+
+        StringBuilder sb = new StringBuilder();
+        while (next != ' ' && next != '\r' && next != '\n') {
+            if (sb.length() >= MAX_CONTINUATION_LINE_LENGTH) {
+                throw new ProtocolException("SASL initial response exceeds maximum length of "
+                    + MAX_CONTINUATION_LINE_LENGTH + " characters.");
+            }
+            sb.append(next);
             request.consume();
             next = request.nextChar();
         }
-
-        if (next != '\r' && next != '\n') {
-            String initialResponse = parser.astring(request);
-            parser.endLine(request);
-            return "=".equals(initialResponse) ? "" : initialResponse;
-        }
-
-        // No initial response on the command line: finish reading this line, send "+ \r\n",
-        // and read the client's continuation response line (RFC 3501 §6.2.2).
         parser.endLine(request);
+
+        String token = sb.toString();
+        if ("=".equals(token)) {
+            return "";
+        }
+        if (!isValidBase64(token)) {
+            throw new ProtocolException("Invalid base64 encoding in SASL initial response.");
+        }
+        return token;
+    }
+
+    /**
+     * Sends an empty {@code "+ \r\n"} continuation challenge and reads the client's
+     * continuation response line (RFC 3501 §6.2.2).
+     *
+     * @return the validated base64 continuation line, or {@code null} if cancelled or closed
+     */
+    private String readContinuationChallengeResponse(ImapRequestLineReader request,
+                                                     ImapResponse response,
+                                                     ImapSession session) throws ProtocolException {
         request.consume(); // consume '\n' so the next read starts at the continuation line
         response.continuationResponse();
+        if (response.checkError()) {
+            session.closeConnection();
+            return null;
+        }
 
         String continuationLine = readContinuationLine(request);
         if ("*".equals(continuationLine)) {
             response.commandError("Authentication cancelled.");
             return null;
         }
+        if (!isValidBase64(continuationLine)) {
+            throw new ProtocolException("Invalid base64 encoding in SASL continuation response.");
+        }
         return continuationLine;
     }
 
     private String readContinuationLine(ImapRequestLineReader request) throws ProtocolException {
         StringBuilder sb = new StringBuilder();
-        boolean tooLong = false;
         char next = request.nextChar();
         while (next != '\r' && next != '\n') {
-            if (sb.length() < MAX_CONTINUATION_LINE_LENGTH) {
-                sb.append(next);
-            } else {
-                tooLong = true;
+            if (sb.length() >= MAX_CONTINUATION_LINE_LENGTH) {
+                throw new ProtocolException("SASL continuation line exceeds maximum length of "
+                    + MAX_CONTINUATION_LINE_LENGTH + " characters.");
             }
+            sb.append(next);
             request.consume();
             next = request.nextChar();
         }
         parser.endLine(request);
-        if (tooLong) {
-            throw new ProtocolException("SASL continuation line exceeds maximum length of "
-                + MAX_CONTINUATION_LINE_LENGTH + " characters.");
-        }
         return sb.toString();
+    }
+
+    /**
+     * Validates RFC 3501 §9 {@code base64 = *(4base64-char) [base64-terminal]}.
+     */
+    private static boolean isValidBase64(String value) {
+        int len = value.length();
+        if (len == 0) {
+            return true;
+        }
+        if (len % 4 != 0) {
+            return false;
+        }
+        int padStart = len;
+        if (value.charAt(len - 1) == '=') {
+            padStart = len - 1;
+            if (value.charAt(len - 2) == '=') {
+                padStart = len - 2;
+            }
+        }
+        for (int i = 0; i < padStart; i++) {
+            if (!isBase64Char(value.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isBase64Char(char c) {
+        return (c >= 'A' && c <= 'Z')
+            || (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9')
+            || c == '+'
+            || c == '/';
     }
 }
 
