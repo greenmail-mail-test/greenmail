@@ -32,7 +32,7 @@ public class ConfigurationFactory {
         } else if ("portOffset".equals(pParamName)) {
             pConf.setPortOffset(Integer.parseInt(pValue));
         } else if ("users".equals(pParamName)) {
-            StringTokenizer tokenizer = new StringTokenizer(pValue);
+            StringTokenizer tokenizer = new StringTokenizer(pValue, ", \t\n\r\f");
             while (tokenizer.hasMoreElements()) {
                 pConf.addUser(createUser(tokenizer.nextToken()));
             }
