@@ -35,13 +35,20 @@ class DeleteCommand extends AuthenticatedStateCommand {
         String mailboxName = parser.mailbox(request);
         parser.endLine(request);
 
-        MailFolder folder = getMailbox(mailboxName, session, true);
-        if (session.getSelected() != null &&
-                folder.getFullName().equals(session.getSelected().getFullName())) {
-            session.deselect();
+        ImapHostManager host = getHost(session);
+        MailFolder folder = host.getFolder(session.getUser(), mailboxName, true);
+        MailFolder inbox = host.getInbox(session.getUser());
+        boolean isInbox = inbox != null && folder.getFullName().equalsIgnoreCase(inbox.getFullName());
+
+        ImapSessionFolder selected = session.getSelected();
+        if (!isInbox && selected != null) {
+            String selectedFullName = selected.getFullName();
+            if (selectedFullName != null && folder.getFullName().equalsIgnoreCase(selectedFullName)) {
+                session.deselect();
+            }
         }
 
-        session.getHost().deleteMailbox(session.getUser(), mailboxName);
+        host.deleteMailbox(session.getUser(), mailboxName);
 
         session.unsolicitedResponses(response);
         response.commandComplete(this);
