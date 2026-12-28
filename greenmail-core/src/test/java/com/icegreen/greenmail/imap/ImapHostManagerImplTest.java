@@ -4,6 +4,8 @@ import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.FolderListener;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.test.ConcurrencyTestSupport;
+import com.icegreen.greenmail.test.ConcurrencyTestSupport.ThrowingRunnable;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserImpl;
 import com.icegreen.greenmail.util.GreenMailUtil;
@@ -15,7 +17,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -199,23 +200,8 @@ public class ImapHostManagerImplTest {
         for (int r = 0; r < rounds; r++) {
             String name = "LeafDel" + r;
             host.createMailbox(alice, name);
-            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
-            CyclicBarrier barrier = new CyclicBarrier(4);
-            Thread[] threads = new Thread[4];
-            for (int i = 0; i < threads.length; i++) {
-                threads[i] = new Thread(() -> {
-                    try {
-                        barrier.await();
-                        host.deleteMailbox(alice, name);
-                    } catch (Exception e) {
-                        failures.add(e);
-                    }
-                });
-                threads[i].start();
-            }
-            for (Thread t : threads) {
-                t.join();
-            }
+            List<Throwable> failures = ConcurrencyTestSupport.runConcurrentlyCollectingFailures(
+                4, () -> host.deleteMailbox(alice, name));
             assertThat(failures).hasSize(3)
                 .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
             assertThat(host.getFolder(alice, name)).isNull();
@@ -226,23 +212,8 @@ public class ImapHostManagerImplTest {
             String parent = "ParentDel" + r;
             host.createMailbox(alice, parent);
             host.createMailbox(alice, parent + ".Child");
-            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
-            CyclicBarrier barrier = new CyclicBarrier(4);
-            Thread[] threads = new Thread[4];
-            for (int i = 0; i < threads.length; i++) {
-                threads[i] = new Thread(() -> {
-                    try {
-                        barrier.await();
-                        host.deleteMailbox(alice, parent);
-                    } catch (Exception e) {
-                        failures.add(e);
-                    }
-                });
-                threads[i].start();
-            }
-            for (Thread t : threads) {
-                t.join();
-            }
+            List<Throwable> failures = ConcurrencyTestSupport.runConcurrentlyCollectingFailures(
+                4, () -> host.deleteMailbox(alice, parent));
             assertThat(failures).hasSize(3)
                 .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
             assertThat(host.getFolder(alice, parent).isSelectable()).isFalse();
@@ -255,28 +226,9 @@ public class ImapHostManagerImplTest {
             String b = "CycleB" + r;
             host.createMailbox(alice, a);
             host.createMailbox(alice, b);
-            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
-            CyclicBarrier barrier = new CyclicBarrier(2);
-            Thread t1 = new Thread(() -> {
-                try {
-                    barrier.await();
-                    host.renameMailbox(alice, a, b + ".x");
-                } catch (Exception e) {
-                    failures.add(e);
-                }
-            });
-            Thread t2 = new Thread(() -> {
-                try {
-                    barrier.await();
-                    host.renameMailbox(alice, b, a + ".y");
-                } catch (Exception e) {
-                    failures.add(e);
-                }
-            });
-            t1.start();
-            t2.start();
-            t1.join();
-            t2.join();
+            List<Throwable> failures = ConcurrencyTestSupport.runConcurrentlyCollectingFailures(
+                () -> host.renameMailbox(alice, a, b + ".x"),
+                () -> host.renameMailbox(alice, b, a + ".y"));
 
             // Exactly one succeeds and the other fails; listing must not stack-overflow
             assertThat(failures).hasSize(1);
@@ -292,28 +244,9 @@ public class ImapHostManagerImplTest {
             String target = "DupTarget" + r;
             host.createMailbox(alice, src1);
             host.createMailbox(alice, src2);
-            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
-            CyclicBarrier barrier = new CyclicBarrier(2);
-            Thread t1 = new Thread(() -> {
-                try {
-                    barrier.await();
-                    host.renameMailbox(alice, src1, target);
-                } catch (Exception e) {
-                    failures.add(e);
-                }
-            });
-            Thread t2 = new Thread(() -> {
-                try {
-                    barrier.await();
-                    host.renameMailbox(alice, src2, target);
-                } catch (Exception e) {
-                    failures.add(e);
-                }
-            });
-            t1.start();
-            t2.start();
-            t1.join();
-            t2.join();
+            List<Throwable> failures = ConcurrencyTestSupport.runConcurrentlyCollectingFailures(
+                () -> host.renameMailbox(alice, src1, target),
+                () -> host.renameMailbox(alice, src2, target));
 
             assertThat(failures).hasSize(1);
             assertThat(failures.get(0)).isInstanceOf(FolderException.class);
@@ -559,24 +492,12 @@ public class ImapHostManagerImplTest {
         String[] variantPrefixes = {"CaseBox", "casebox", "CASEBOX", "Casebox", "cAsEbOx", "CASEbox"};
         for (int round = 0; round < rounds; round++) {
             List<MailFolder> created = Collections.synchronizedList(new ArrayList<>());
-            List<Exception> failures = Collections.synchronizedList(new ArrayList<>());
-            CyclicBarrier barrier = new CyclicBarrier(variantPrefixes.length);
-            Thread[] threads = new Thread[variantPrefixes.length];
-            for (int i = 0; i < variantPrefixes.length; i++) {
-                final String name = variantPrefixes[i] + round;
-                threads[i] = new Thread(() -> {
-                    try {
-                        barrier.await();
-                        created.add(host.createMailbox(alice, name));
-                    } catch (Exception e) {
-                        failures.add(e);
-                    }
-                });
-                threads[i].start();
+            List<ThrowingRunnable> tasks = new ArrayList<>();
+            for (String prefix : variantPrefixes) {
+                String name = prefix + round;
+                tasks.add(() -> created.add(host.createMailbox(alice, name)));
             }
-            for (Thread t : threads) {
-                t.join();
-            }
+            List<Throwable> failures = ConcurrencyTestSupport.runConcurrentlyCollectingFailures(tasks);
             assertThat(created).hasSize(1);
             assertThat(created.get(0).isSelectable()).isTrue();
             assertThat(failures).hasSize(variantPrefixes.length - 1)
@@ -586,27 +507,14 @@ public class ImapHostManagerImplTest {
         // 2. Concurrent creation of siblings under a not-yet-existing shared parent all succeed
         int siblingCount = 8;
         for (int round = 0; round < rounds; round++) {
-            final String parentName = "SharedParent" + round;
+            String parentName = "SharedParent" + round;
             List<MailFolder> siblings = Collections.synchronizedList(new ArrayList<>());
-            List<Exception> siblingFailures = Collections.synchronizedList(new ArrayList<>());
-            CyclicBarrier siblingBarrier = new CyclicBarrier(siblingCount);
-            Thread[] siblingThreads = new Thread[siblingCount];
+            List<ThrowingRunnable> tasks = new ArrayList<>();
             for (int i = 0; i < siblingCount; i++) {
-                final String name = parentName + ".Child" + i;
-                siblingThreads[i] = new Thread(() -> {
-                    try {
-                        siblingBarrier.await();
-                        siblings.add(host.createMailbox(alice, name));
-                    } catch (Exception e) {
-                        siblingFailures.add(e);
-                    }
-                });
-                siblingThreads[i].start();
+                String name = parentName + ".Child" + i;
+                tasks.add(() -> siblings.add(host.createMailbox(alice, name)));
             }
-            for (Thread t : siblingThreads) {
-                t.join();
-            }
-            assertThat(siblingFailures).isEmpty();
+            ConcurrencyTestSupport.runConcurrently(tasks);
             assertThat(siblings).hasSize(siblingCount);
             assertThat(host.getFolder(alice, parentName).isSelectable()).isFalse();
         }
@@ -615,42 +523,26 @@ public class ImapHostManagerImplTest {
         // exactly one parent CREATE succeeds (selectable) and child CREATE always succeeds
         String[] upgradePrefixes = {"RaceParent", "raceparent", "RACEPARENT"};
         for (int round = 0; round < rounds; round++) {
-            final String childName = "RaceParent" + round + ".Child";
+            String childName = "RaceParent" + round + ".Child";
             List<MailFolder> parentCreated = Collections.synchronizedList(new ArrayList<>());
-            List<Exception> parentFailures = Collections.synchronizedList(new ArrayList<>());
+            List<FolderException> parentFailures = Collections.synchronizedList(new ArrayList<>());
             List<MailFolder> childCreated = Collections.synchronizedList(new ArrayList<>());
-            List<Exception> childFailures = Collections.synchronizedList(new ArrayList<>());
-            CyclicBarrier raceBarrier = new CyclicBarrier(upgradePrefixes.length + 1);
-            Thread[] raceThreads = new Thread[upgradePrefixes.length + 1];
-            for (int i = 0; i < upgradePrefixes.length; i++) {
-                final String name = upgradePrefixes[i] + round;
-                raceThreads[i] = new Thread(() -> {
+            List<ThrowingRunnable> tasks = new ArrayList<>();
+            for (String prefix : upgradePrefixes) {
+                String name = prefix + round;
+                tasks.add(() -> {
                     try {
-                        raceBarrier.await();
                         parentCreated.add(host.createMailbox(alice, name));
-                    } catch (Exception e) {
+                    } catch (FolderException e) {
                         parentFailures.add(e);
                     }
                 });
-                raceThreads[i].start();
             }
-            raceThreads[upgradePrefixes.length] = new Thread(() -> {
-                try {
-                    raceBarrier.await();
-                    childCreated.add(host.createMailbox(alice, childName));
-                } catch (Exception e) {
-                    childFailures.add(e);
-                }
-            });
-            raceThreads[upgradePrefixes.length].start();
-            for (Thread t : raceThreads) {
-                t.join();
-            }
+            tasks.add(() -> childCreated.add(host.createMailbox(alice, childName)));
+            ConcurrencyTestSupport.runConcurrently(tasks);
             assertThat(parentCreated).hasSize(1);
             assertThat(parentCreated.get(0).isSelectable()).isTrue();
-            assertThat(parentFailures).hasSize(upgradePrefixes.length - 1)
-                .allSatisfy(e -> assertThat(e).isInstanceOf(FolderException.class));
-            assertThat(childFailures).isEmpty();
+            assertThat(parentFailures).hasSize(upgradePrefixes.length - 1);
             assertThat(childCreated).hasSize(1);
             assertThat(host.getFolder(alice, "RaceParent" + round).isSelectable()).isTrue();
             assertThat(host.getFolder(alice, childName)).isNotNull();

@@ -9,6 +9,8 @@ import com.icegreen.greenmail.pop3.commands.UidlCommand;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.StoredMessage;
 import com.icegreen.greenmail.store.TestStoredMessage;
+import com.icegreen.greenmail.test.TestSockets;
+import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import jakarta.mail.Flags;
@@ -16,13 +18,9 @@ import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
@@ -64,17 +62,9 @@ public class Pop3MultiLineErrorResponseTest {
         for (int failAfterBytes : new int[]{0, 10, 5 + raw.length()}) {
             MimeMessage mime = GreenMailUtil.newMimeMessage(raw);
             StoredMessage msg = new TestStoredMessage(mime, new Date(), 1L);
-            OutputStream failingOut = new OutputStream() {
-                private int written = 0;
-
-                @Override
-                public void write(int b) throws IOException {
-                    if (written >= failAfterBytes) {
-                        throw new IOException("Simulated write failure after " + written + " bytes");
-                    }
-                    written++;
-                }
-            };
+            OutputStream failingOut = TestStreams.failingAfterBytes(
+                failAfterBytes,
+                new IOException("Simulated write failure after " + failAfterBytes + " bytes"));
 
             Pop3Connection conn = connectionWritingTo(failingOut);
             new RetrCommand().execute(conn, stateWith(Collections.singletonList(msg)), "RETR 1");
@@ -477,22 +467,6 @@ public class Pop3MultiLineErrorResponseTest {
     }
 
     private static Pop3Connection connectionWritingTo(OutputStream out) throws IOException {
-        Socket socket = new Socket() {
-            @Override
-            public InputStream getInputStream() {
-                return new ByteArrayInputStream(new byte[0]);
-            }
-
-            @Override
-            public OutputStream getOutputStream() {
-                return out;
-            }
-
-            @Override
-            public InetAddress getInetAddress() {
-                return InetAddress.getLoopbackAddress();
-            }
-        };
-        return new Pop3Connection(null, socket);
+        return new Pop3Connection(null, TestSockets.withOutput(out));
     }
 }

@@ -6,6 +6,7 @@ import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.test.ImapTestClient;
+import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
@@ -15,13 +16,11 @@ import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.io.InputStream;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -82,14 +81,7 @@ public class ImapHandlerTest {
         GreenMailUser user = userManager.createUser("foo@localhost", "foo@localhost", "pwd");
         MailFolder inbox = imapHostManager.getInbox(user);
 
-        AtomicInteger forceCloseCalls = new AtomicInteger();
-        ImapHandler handler = new ImapHandler(userManager, imapHostManager, new Socket(), ServerSetupTest.IMAP) {
-            @Override
-            public void forceConnectionClose(String message) {
-                forceCloseCalls.incrementAndGet();
-                super.forceConnectionClose(message);
-            }
-        };
+        RecordingImapHandler handler = new RecordingImapHandler(userManager, imapHostManager);
 
         ImapSessionImpl session = new ImapSessionImpl(imapHostManager, userManager, handler, "127.0.0.1");
         session.setAuthenticated(user);
@@ -102,7 +94,7 @@ public class ImapHandlerTest {
 
         // Deleting/signaling the mailbox must no longer notify the closed session
         inbox.signalDeletion();
-        assertThat(forceCloseCalls.get()).isZero();
+        assertThat(handler.getForceCloseCount()).isZero();
     }
 
     @Test
@@ -310,18 +302,8 @@ public class ImapHandlerTest {
         // 3) SocketTimeoutException mid-command sends * BYE instead of tagged BAD
         ImapRequestHandler requestHandler = new ImapRequestHandler();
         ImapSessionImpl session = new ImapSessionImpl(null, null, null, "127.0.0.1");
-        InputStream timingOutInput = new InputStream() {
-            private final byte[] prefix = "a1 LOGIN foo ".getBytes(StandardCharsets.US_ASCII);
-            private int idx = 0;
-
-            @Override
-            public int read() throws IOException {
-                if (idx < prefix.length) {
-                    return prefix[idx++];
-                }
-                throw new SocketTimeoutException("Simulated mid-command timeout");
-            }
-        };
+        InputStream timingOutInput = TestStreams.prefixThenThrow(
+            "a1 LOGIN foo ", StandardCharsets.US_ASCII, new SocketTimeoutException("Simulated mid-command timeout"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         boolean keepOpen = requestHandler.handleRequest(timingOutInput, out, session);
         assertThat(keepOpen).isFalse();

@@ -1,15 +1,11 @@
 package com.icegreen.greenmail.imap.commands;
 
-import com.icegreen.greenmail.imap.ImapHostManagerImpl;
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
-import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
-import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.test.SaslTestUtil;
-import com.icegreen.greenmail.user.GreenMailUser;
+import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.user.UserImpl;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.ServerSetupTest;
@@ -19,14 +15,14 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Properties;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.vanishingUserManager;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -418,61 +414,29 @@ public class AuthenticateCommandTest {
     @Test
     public void unitTestsForValidStatesNullUserManagerConcurrentDeleteAndBrokenOutput() {
         AuthenticateCommand cmd = new AuthenticateCommand();
-        assertThat(cmd.validForState(ImapSessionState.NON_AUTHENTICATED)).isTrue();
-        assertThat(cmd.validForState(ImapSessionState.AUTHENTICATED)).isFalse();
-        assertThat(cmd.validForState(ImapSessionState.SELECTED)).isFalse();
-        assertThat(cmd.validForState(ImapSessionState.LOGOUT)).isFalse();
+        assertValidStates(cmd, ImapSessionState.NON_AUTHENTICATED);
         assertThat(cmd.validForState(null)).isFalse();
 
         String validPayload = SaslTestUtil.xoauth2("foo@localhost", "pwd");
 
         // Null UserManager returns tagged NO without NPE
-        ByteArrayOutputStream out1 = new ByteArrayOutputStream();
-        ImapResponse resp1 = new ImapResponse(out1);
-        resp1.setTag("a1");
         ImapSessionImpl session1 = new ImapSessionImpl(null, null, null, "127.0.0.1");
-        cmd.process(new ImapRequestLineReader(
-            new ByteArrayInputStream((" XOAUTH2 " + validPayload + CRLF).getBytes(StandardCharsets.ISO_8859_1)),
-            out1), resp1, session1);
-        assertThat(out1.toString(StandardCharsets.ISO_8859_1)).startsWith("a1 NO ");
+        String wire1 = executeCommand(cmd, "a1", " XOAUTH2 " + validPayload, session1);
+        assertThat(wire1).startsWith("a1 NO ");
         assertThat(session1.getState()).isEqualTo(ImapSessionState.NON_AUTHENTICATED);
 
         // Concurrent user deletion between test() and getUser() returns tagged NO and does not set null user
-        UserManager vanishingUserManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore())) {
-            @Override
-            public boolean test(String userId, String password) {
-                return true;
-            }
-
-            @Override
-            public GreenMailUser getUser(String login) {
-                return null;
-            }
-        };
-        ByteArrayOutputStream out2 = new ByteArrayOutputStream();
-        ImapResponse resp2 = new ImapResponse(out2);
-        resp2.setTag("a2");
-        ImapSessionImpl session2 = new ImapSessionImpl(null, vanishingUserManager, null, "127.0.0.1");
-        cmd.process(new ImapRequestLineReader(
-            new ByteArrayInputStream((" XOAUTH2 " + validPayload + CRLF).getBytes(StandardCharsets.ISO_8859_1)),
-            out2), resp2, session2);
-        assertThat(out2.toString(StandardCharsets.ISO_8859_1)).startsWith("a2 NO ");
+        UserManager vanishing = vanishingUserManager();
+        ImapSessionImpl session2 = new ImapSessionImpl(null, vanishing, null, "127.0.0.1");
+        String wire2 = executeCommand(cmd, "a2", " XOAUTH2 " + validPayload, session2);
+        assertThat(wire2).startsWith("a2 NO ");
         assertThat(session2.getState()).isEqualTo(ImapSessionState.NON_AUTHENTICATED);
         assertThat(session2.getUser()).isNull();
 
         // Broken output stream when writing "+ " closes session cleanly without blocking on input
-        OutputStream failingOut = new OutputStream() {
-            @Override
-            public void write(int b) throws IOException {
-                throw new IOException("broken pipe");
-            }
-        };
-        ImapResponse resp3 = new ImapResponse(failingOut);
-        resp3.setTag("a3");
-        ImapSessionImpl session3 = new ImapSessionImpl(null, vanishingUserManager, null, "127.0.0.1");
-        cmd.process(new ImapRequestLineReader(
-            new ByteArrayInputStream((" XOAUTH2" + CRLF).getBytes(StandardCharsets.ISO_8859_1)),
-            failingOut), resp3, session3);
+        OutputStream failingOut = TestStreams.failingOutputStream(new IOException("broken pipe"));
+        ImapSessionImpl session3 = new ImapSessionImpl(null, vanishing, null, "127.0.0.1");
+        executeCommand(cmd, "a3", " XOAUTH2", session3, failingOut);
         assertThat(session3.getState()).isEqualTo(ImapSessionState.LOGOUT);
     }
 }

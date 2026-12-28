@@ -13,6 +13,7 @@ import java.util.Date;
 import java.util.GregorianCalendar;
 import java.util.TimeZone;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.readerOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -129,11 +130,6 @@ public class CommandParserTest {
             .isInstanceOf(ProtocolException.class);
     }
 
-    private static ImapRequestLineReader readerOf(String line) {
-        return new ImapRequestLineReader(
-            new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1)), null);
-    }
-
     private static String repeat(char c, int count) {
         StringBuilder sb = new StringBuilder(count);
         for (int i = 0; i < count; i++) {
@@ -143,8 +139,7 @@ public class CommandParserTest {
     }
 
     private static String consumeQuoted(String line) throws ProtocolException {
-        ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
-        return new CommandParser().consumeQuoted(new ImapRequestLineReader(in, null));
+        return new CommandParser().consumeQuoted(readerOf(line));
     }
 
     @Test
@@ -156,14 +151,12 @@ public class CommandParserTest {
     @Test
     public void consumeLiteralSendsContinuationRequestForSynchronizingLiterals() throws ProtocolException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImapRequestLineReader reader = new ImapRequestLineReader(
-            new ByteArrayInputStream("{5}\r\nhello".getBytes(StandardCharsets.ISO_8859_1)), out);
+        ImapRequestLineReader reader = readerOf("{5}\r\nhello", out);
         assertThat(new CommandParser().consumeLiteral(reader)).isEqualTo("hello");
         assertThat(out.toString(StandardCharsets.US_ASCII)).isEqualTo("+ OK\r\n");
 
         ByteArrayOutputStream emptyOut = new ByteArrayOutputStream();
-        ImapRequestLineReader emptyReader = new ImapRequestLineReader(
-            new ByteArrayInputStream("{0}\r\n".getBytes(StandardCharsets.ISO_8859_1)), emptyOut);
+        ImapRequestLineReader emptyReader = readerOf("{0}\r\n", emptyOut);
         assertThat(new CommandParser().consumeLiteral(emptyReader)).isEmpty();
         assertThat(emptyOut.toString(StandardCharsets.US_ASCII)).isEqualTo("+ OK\r\n");
     }
@@ -183,8 +176,7 @@ public class CommandParserTest {
             "{99999999999}\r\n"
         }) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            ImapRequestLineReader reader = new ImapRequestLineReader(
-                new ByteArrayInputStream((malformed + "NEXT\r\n").getBytes(StandardCharsets.ISO_8859_1)), out);
+            ImapRequestLineReader reader = readerOf(malformed + "NEXT\r\n", out);
             assertThatThrownBy(() -> new CommandParser().consumeLiteral(reader))
                 .as("expected ProtocolException for %s", malformed.trim())
                 .isInstanceOf(ProtocolException.class);
@@ -198,31 +190,26 @@ public class CommandParserTest {
     public void consumeLiteralEnforcesSizeCapsForSynchronizingAndNonSynchronizingLiterals() {
         int overTokenCap = CommandParser.MAX_TOKEN_LENGTH + 1;
         ByteArrayOutputStream syncOut = new ByteArrayOutputStream();
-        ImapRequestLineReader syncReader = new ImapRequestLineReader(
-            new ByteArrayInputStream(("{" + overTokenCap + "}\r\n").getBytes(StandardCharsets.ISO_8859_1)), syncOut);
+        ImapRequestLineReader syncReader = readerOf("{" + overTokenCap + "}\r\n", syncOut);
         assertThatThrownBy(() -> new CommandParser().consumeLiteral(syncReader))
             .isInstanceOf(ProtocolException.class)
             .satisfies(ex -> assertThat(((ProtocolException) ex).isCloseConnection()).isFalse());
         assertThat(syncOut.size()).isZero();
 
-        ImapRequestLineReader nonSyncReader = new ImapRequestLineReader(
-            new ByteArrayInputStream(("{" + overTokenCap + "+}\r\n").getBytes(StandardCharsets.ISO_8859_1)), null);
+        ImapRequestLineReader nonSyncReader = readerOf("{" + overTokenCap + "+}\r\n");
         assertThatThrownBy(() -> new CommandParser().consumeLiteral(nonSyncReader))
             .isInstanceOf(ProtocolException.class)
             .satisfies(ex -> assertThat(((ProtocolException) ex).isCloseConnection()).isTrue());
 
         int overLiteralCap = CommandParser.MAX_LITERAL_SIZE + 1;
         ByteArrayOutputStream syncBytesOut = new ByteArrayOutputStream();
-        ImapRequestLineReader syncBytesReader = new ImapRequestLineReader(
-            new ByteArrayInputStream(("{" + overLiteralCap + "}\r\n").getBytes(StandardCharsets.ISO_8859_1)),
-            syncBytesOut);
+        ImapRequestLineReader syncBytesReader = readerOf("{" + overLiteralCap + "}\r\n", syncBytesOut);
         assertThatThrownBy(() -> new CommandParser().consumeLiteralAsBytes(syncBytesReader))
             .isInstanceOf(ProtocolException.class)
             .satisfies(ex -> assertThat(((ProtocolException) ex).isCloseConnection()).isFalse());
         assertThat(syncBytesOut.size()).isZero();
 
-        ImapRequestLineReader nonSyncBytesReader = new ImapRequestLineReader(
-            new ByteArrayInputStream(("{" + overLiteralCap + "+}\r\n").getBytes(StandardCharsets.ISO_8859_1)), null);
+        ImapRequestLineReader nonSyncBytesReader = readerOf("{" + overLiteralCap + "+}\r\n");
         assertThatThrownBy(() -> new CommandParser().consumeLiteralAsBytes(nonSyncBytesReader))
             .isInstanceOf(ProtocolException.class)
             .satisfies(ex -> assertThat(((ProtocolException) ex).isCloseConnection()).isTrue());
@@ -231,8 +218,7 @@ public class CommandParserTest {
     @Test
     public void consumeLiteralAsBytesTruncatedBelowCapDoesNotReserveUpfrontMemory() {
         long usedBefore = usedMemory();
-        ImapRequestLineReader reader = new ImapRequestLineReader(
-            new ByteArrayInputStream("{5000000+}\r\n".getBytes(StandardCharsets.ISO_8859_1)), null);
+        ImapRequestLineReader reader = readerOf("{5000000+}\r\n");
         assertThatThrownBy(() -> new CommandParser().consumeLiteralAsBytes(reader))
             .isInstanceOf(ProtocolException.class)
             .hasCauseInstanceOf(EOFException.class);
@@ -342,8 +328,7 @@ public class CommandParserTest {
     }
 
     private static String nstring(String line) throws ProtocolException {
-        ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
-        return new CommandParser().nstring(new ImapRequestLineReader(in, null));
+        return new CommandParser().nstring(readerOf(line));
     }
 
     @Test
@@ -462,22 +447,18 @@ public class CommandParserTest {
     }
 
     private static Date dateTime(String line) throws ProtocolException {
-        ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
-        return new CommandParser().dateTime(new ImapRequestLineReader(in, null));
+        return new CommandParser().dateTime(readerOf(line));
     }
 
     private static IdRange[] parseIdRange(String line) throws ProtocolException {
-        ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
-        return new CommandParser().parseIdRange(new ImapRequestLineReader(in, null));
+        return new CommandParser().parseIdRange(readerOf(line));
     }
 
     private static String consumeLiteral(String line) throws ProtocolException {
-        ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
-        return new CommandParser().consumeLiteral(new ImapRequestLineReader(in, null));
+        return new CommandParser().consumeLiteral(readerOf(line));
     }
 
     private static long consumeLong(String line) throws ProtocolException {
-        ByteArrayInputStream in = new ByteArrayInputStream(line.getBytes(StandardCharsets.ISO_8859_1));
-        return new CommandParser().consumeLong(new ImapRequestLineReader(in, null));
+        return new CommandParser().consumeLong(readerOf(line));
     }
 }

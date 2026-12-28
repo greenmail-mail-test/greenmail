@@ -1,25 +1,18 @@
 package com.icegreen.greenmail.imap.commands;
 
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.MessageFlags;
 import jakarta.mail.Flags;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
-
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.readerOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class FlagKeywordValidationTest {
 
     private Flags flagList(String input) throws ProtocolException {
-        ImapRequestLineReader reader = new ImapRequestLineReader(
-                new ByteArrayInputStream(input.getBytes(StandardCharsets.US_ASCII)),
-                new ByteArrayOutputStream());
-        return new CommandParser().flagList(reader);
+        return new CommandParser().flagList(readerOf(input));
     }
 
     @Test

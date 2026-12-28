@@ -1,26 +1,24 @@
 package com.icegreen.greenmail.imap.commands;
 
-import com.icegreen.greenmail.imap.ImapHandler;
-import com.icegreen.greenmail.imap.ImapRequestLineReader;
-import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
+import com.icegreen.greenmail.imap.RecordingImapHandler;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.ImapTestClient;
+import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class StartTlsCommandTest {
@@ -171,30 +169,14 @@ public class StartTlsCommandTest {
 
     @Test
     public void upgradeFailureAfterOkClosesConnectionWithoutSecondTaggedResponse() {
-        AtomicBoolean closed = new AtomicBoolean(false);
-        ImapHandler failingHandler = new ImapHandler(null, null, new Socket(), ServerSetupTest.IMAP) {
-            @Override
-            public void upgradeConnectionToSsl() throws IOException {
-                throw new IOException("Simulated TLS upgrade failure");
-            }
-
-            @Override
-            public void close() {
-                closed.set(true);
-                super.close();
-            }
-        };
+        RecordingImapHandler failingHandler = new RecordingImapHandler()
+            .failSslUpgradeWith(new IOException("Simulated TLS upgrade failure"));
         ImapSessionImpl session = new ImapSessionImpl(null, null, failingHandler, "127.0.0.1");
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImapRequestLineReader request = new ImapRequestLineReader(
-            new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), out);
-        ImapResponse response = new ImapResponse(out);
-        response.setTag("A1");
 
-        new StartTlsCommand().process(request, response, session);
+        String wire = executeCommand(new StartTlsCommand(), "A1", "", session);
 
-        assertThat(out.toString(StandardCharsets.US_ASCII)).isEqualTo("A1 OK BEGIN STARTTLS" + CRLF);
-        assertThat(closed).isTrue();
+        assertThat(wire).isEqualTo("A1 OK BEGIN STARTTLS" + CRLF);
+        assertThat(failingHandler.isClosed()).isTrue();
     }
 
     @Test
@@ -234,10 +216,8 @@ public class StartTlsCommandTest {
     @Test
     public void startTlsRejectsUidPrefixExamineStateAndLogoutState() throws IOException {
         StartTlsCommand cmd = new StartTlsCommand();
-        assertThat(cmd.validForState(ImapSessionState.NON_AUTHENTICATED)).isTrue();
-        assertThat(cmd.validForState(ImapSessionState.AUTHENTICATED)).isFalse();
-        assertThat(cmd.validForState(ImapSessionState.SELECTED)).isFalse();
-        assertThat(cmd.validForState(ImapSessionState.LOGOUT)).isFalse();
+        assertValidStates(cmd, ImapSessionState.NON_AUTHENTICATED);
+        assertThat(cmd.validForState(null)).isFalse();
 
         greenMail.setUser("foo@localhost", "pwd");
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
@@ -344,47 +324,17 @@ public class StartTlsCommandTest {
     public void startTlsHandlesNullHandlerAndWriteErrorGracefully() {
         // Null handler -> tagged BAD without NPE
         ImapSessionImpl nullHandlerSession = new ImapSessionImpl(null, null, null, "127.0.0.1");
-        ByteArrayOutputStream nullOut = new ByteArrayOutputStream();
-        ImapRequestLineReader nullReq = new ImapRequestLineReader(
-            new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), nullOut);
-        ImapResponse nullResp = new ImapResponse(nullOut);
-        nullResp.setTag("A1");
-
-        new StartTlsCommand().process(nullReq, nullResp, nullHandlerSession);
-
-        assertThat(nullOut.toString(StandardCharsets.US_ASCII))
-            .isEqualTo("A1 BAD STARTTLS not available" + CRLF);
+        String nullWire = executeCommand(new StartTlsCommand(), "A1", "", nullHandlerSession);
+        assertThat(nullWire).isEqualTo("A1 BAD STARTTLS not available" + CRLF);
 
         // Write error on OK response -> close connection without attempting TLS upgrade
-        AtomicBoolean upgraded = new AtomicBoolean(false);
-        AtomicBoolean closed = new AtomicBoolean(false);
-        ImapHandler handler = new ImapHandler(null, null, new Socket(), ServerSetupTest.IMAP) {
-            @Override
-            public void upgradeConnectionToSsl() {
-                upgraded.set(true);
-            }
-
-            @Override
-            public void close() {
-                closed.set(true);
-                super.close();
-            }
-        };
-        OutputStream brokenOut = new OutputStream() {
-            @Override
-            public void write(int b) throws IOException {
-                throw new IOException("Broken pipe");
-            }
-        };
+        RecordingImapHandler handler = new RecordingImapHandler();
+        OutputStream brokenOut = TestStreams.failingOutputStream(new IOException("Broken pipe"));
         ImapSessionImpl session = new ImapSessionImpl(null, null, handler, "127.0.0.1");
-        ImapRequestLineReader req = new ImapRequestLineReader(
-            new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), brokenOut);
-        ImapResponse resp = new ImapResponse(brokenOut);
-        resp.setTag("A2");
 
-        new StartTlsCommand().process(req, resp, session);
+        executeCommand(new StartTlsCommand(), "A2", "", session, brokenOut);
 
-        assertThat(upgraded).isFalse();
-        assertThat(closed).isTrue();
+        assertThat(handler.isSslUpgraded()).isFalse();
+        assertThat(handler.isClosed()).isTrue();
     }
 }

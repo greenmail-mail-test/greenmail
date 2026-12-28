@@ -1,6 +1,7 @@
 package com.icegreen.greenmail.smtp;
 
 import com.icegreen.greenmail.smtp.commands.SmtpCommandRegistry;
+import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Test;
 
@@ -159,18 +160,8 @@ public class SmtpConnectionTest {
 
     @Test
     public void readDataPropagatesSocketTimeoutException() {
-        InputStream timingOutStream = new InputStream() {
-            private final byte[] prefix = "Subject: slow\r\n".getBytes(StandardCharsets.US_ASCII);
-            private int idx = 0;
-
-            @Override
-            public int read() throws IOException {
-                if (idx < prefix.length) {
-                    return prefix[idx++];
-                }
-                throw new SocketTimeoutException("Read timed out");
-            }
-        };
+        InputStream timingOutStream = TestStreams.prefixThenThrow(
+            "Subject: slow\r\n", StandardCharsets.US_ASCII, new SocketTimeoutException("Read timed out"));
         SmtpConnection conn = new SmtpConnection(timingOutStream, new ByteArrayOutputStream());
 
         assertThatThrownBy(() -> conn.readData(new byte[0]))
@@ -211,12 +202,7 @@ public class SmtpConnectionTest {
                 super.close();
             }
         };
-        OutputStream failingOut = new OutputStream() {
-            @Override
-            public void write(int b) throws IOException {
-                throw new IOException("broken pipe");
-            }
-        };
+        OutputStream failingOut = TestStreams.failingOutputStream(new IOException("broken pipe"));
         SmtpConnection conn = new SmtpConnection(handler, new ByteArrayInputStream(new byte[0]), failingOut);
 
         conn.send("250 OK");
