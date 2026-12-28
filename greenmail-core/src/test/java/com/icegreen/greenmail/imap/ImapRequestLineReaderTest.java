@@ -5,6 +5,8 @@ import org.junit.Test;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -108,6 +110,37 @@ public class ImapRequestLineReaderTest {
 
         ImapRequestLineReader over = readerOf("12345\nNEXT");
         assertThat(over.consumeLine(4)).isFalse();
+    }
+
+    @Test
+    public void hasBufferedInputDetectsUnreadBytesBeyondLookahead() throws ProtocolException {
+        ImapRequestLineReader crlfOnly = readerOf("\r\n");
+        crlfOnly.eol();
+        assertThat(crlfOnly.hasBufferedInput()).isFalse();
+
+        ImapRequestLineReader bareLfOnly = readerOf("\n");
+        bareLfOnly.eol();
+        assertThat(bareLfOnly.hasBufferedInput()).isFalse();
+
+        ImapRequestLineReader pipelined = readerOf("\r\nA2 NOOP\r\n");
+        pipelined.eol();
+        assertThat(pipelined.hasBufferedInput()).isTrue();
+
+        InputStream failing = new InputStream() {
+            @Override
+            public int read() {
+                return -1;
+            }
+
+            @Override
+            public int available() throws IOException {
+                throw new IOException("Simulated stream error");
+            }
+        };
+        ImapRequestLineReader failingReader = new ImapRequestLineReader(failing, null);
+        assertThatThrownBy(failingReader::hasBufferedInput)
+            .isInstanceOf(ProtocolException.class)
+            .hasCauseInstanceOf(IOException.class);
     }
 
     private static ImapRequestLineReader readerOf(String s) {

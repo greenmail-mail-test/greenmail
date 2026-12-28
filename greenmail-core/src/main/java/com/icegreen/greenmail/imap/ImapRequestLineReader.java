@@ -174,6 +174,21 @@ public class ImapRequestLineReader {
     }
 
     /**
+     * Returns {@code true} if unread bytes are already available in the underlying input stream
+     * (beyond any single lookahead character currently buffered in this reader).
+     *
+     * @return {@code true} if unread input bytes are immediately available
+     * @throws ProtocolException if checking stream availability fails
+     */
+    public boolean hasBufferedInput() throws ProtocolException {
+        try {
+            return input.available() > 0;
+        } catch (IOException e) {
+            throw new ProtocolException("Error checking stream availability.", e);
+        }
+    }
+
+    /**
      * Consumes whole line till newline.
      *
      * @throws ProtocolException on error.
