@@ -34,7 +34,7 @@ public class UserManager {
     private final Map<String, GreenMailUser> loginToUser = new ConcurrentHashMap<>();
     private final Map<String, GreenMailUser> emailToUser = new ConcurrentHashMap<>();
     private final ImapHostManager imapHostManager;
-    private boolean authRequired = true;
+    private volatile boolean authRequired = true;
     private boolean sieveIgnoreDetailEnabled = false;
     private boolean discardAttachmentsEnabled = false;
 
