@@ -1,6 +1,7 @@
 package com.icegreen.greenmail.smtp;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
+import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.BodyPart;
@@ -10,18 +11,9 @@ import jakarta.mail.Session;
 import jakarta.mail.Transport;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
-import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.Socket;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,138 +23,80 @@ public class SmtpDsnTest {
     @Rule
     public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP);
 
-    private String hostAddress;
-    private int port;
-
-    @Before
-    public void setUp() {
-        hostAddress = greenMail.getSmtp().getBindTo();
-        port = greenMail.getSmtp().getPort();
-    }
-
     @Test
     public void mailAndRcptValidateRfc3461DsnParameters() throws Exception {
-        try (Socket socket = new Socket(hostAddress, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = new BufferedReader(
-                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-            assertThat(in.readLine()).startsWith("220 ");
-            sendLine(out, "EHLO dsn.example");
-            assertThat(readMultiLineResponse(in)).contains("250-DSN");
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220 ");
+            assertThat(client.ehlo("dsn.example")).contains("250-DSN");
 
             // Invalid MAIL RET / ENVID -> 501
-            sendLine(out, "MAIL FROM:<sender@localhost> RET");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "MAIL FROM:<sender@localhost> RET=INVALID");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "MAIL FROM:<sender@localhost> ENVID");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "MAIL FROM:<sender@localhost> ENVID=bad+2g");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "MAIL FROM:<sender@localhost> ENVID=" + "x".repeat(101));
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> RET")).startsWith("501 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> RET=INVALID")).startsWith("501 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> ENVID")).startsWith("501 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> ENVID=bad+2g")).startsWith("501 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> ENVID=" + "x".repeat(101))).startsWith("501 5.5.4 ");
 
             // Valid MAIL RET + ENVID -> 250
-            sendLine(out, "MAIL FROM:<sender@localhost> RET=HDRS ENVID=env+2B1");
-            assertThat(in.readLine()).isEqualTo("250 OK");
+            assertThat(client.command("MAIL FROM:<sender@localhost> RET=HDRS ENVID=env+2B1")).isEqualTo("250 OK");
 
             // Invalid RCPT NOTIFY / ORCPT -> 501
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=NEVER,FAILURE");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=FAILURE,FAILURE");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=UNKNOWN");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=FAILURE,");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "RCPT TO:<rcpt@localhost> ORCPT=no-semicolon");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "RCPT TO:<rcpt@localhost> ORCPT=;user@localhost");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "RCPT TO:<rcpt@localhost> ORCPT=rfc822;");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
-            sendLine(out, "RCPT TO:<rcpt@localhost> ORCPT=rfc822;bad+zz");
-            assertThat(in.readLine()).startsWith("501 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=NEVER,FAILURE")).startsWith("501 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=FAILURE,FAILURE")).startsWith("501 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=UNKNOWN")).startsWith("501 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=FAILURE,")).startsWith("501 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> ORCPT=no-semicolon")).startsWith("501 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> ORCPT=;user@localhost")).startsWith("501 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> ORCPT=rfc822;")).startsWith("501 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> ORCPT=rfc822;bad+zz")).startsWith("501 5.5.4 ");
 
             // Valid RCPT NOTIFY + ORCPT -> 250
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=NEVER ORCPT=rfc822;orig+2Btag@localhost");
-            assertThat(in.readLine()).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=NEVER ORCPT=rfc822;orig+2Btag@localhost")).isEqualTo("250 OK");
 
-            sendLine(out, "QUIT");
-            assertThat(in.readLine()).startsWith("221 ");
+            assertThat(client.quit()).startsWith("221 ");
         }
     }
 
     @Test
     public void dsnParametersRejectedAfterHeloAndAcceptedAfterEhlo() throws Exception {
-        try (Socket socket = new Socket(hostAddress, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = new BufferedReader(
-                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-            assertThat(in.readLine()).startsWith("220 ");
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220 ");
 
             // Plain HELO does not negotiate DSN
-            sendLine(out, "HELO plain.example");
-            assertThat(in.readLine()).startsWith("250 ");
+            assertThat(client.command("HELO plain.example")).startsWith("250 ");
 
-            sendLine(out, "MAIL FROM:<sender@localhost> RET=FULL");
-            assertThat(in.readLine()).startsWith("555 5.5.4 ");
-            sendLine(out, "MAIL FROM:<sender@localhost> ENVID=env-1");
-            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> RET=FULL")).startsWith("555 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> ENVID=env-1")).startsWith("555 5.5.4 ");
 
-            sendLine(out, "MAIL FROM:<sender@localhost>");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=SUCCESS");
-            assertThat(in.readLine()).startsWith("555 5.5.4 ");
-            sendLine(out, "RCPT TO:<rcpt@localhost> ORCPT=rfc822;rcpt@localhost");
-            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=SUCCESS")).startsWith("555 5.5.4 ");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> ORCPT=rfc822;rcpt@localhost")).startsWith("555 5.5.4 ");
 
             // Upgrading to EHLO enables DSN parameters
-            sendLine(out, "EHLO esmtp.example");
-            assertThat(readMultiLineResponse(in)).contains("250-DSN");
-            sendLine(out, "MAIL FROM:<sender@localhost> RET=HDRS ENVID=env-2");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=NEVER ORCPT=rfc822;rcpt@localhost");
-            assertThat(in.readLine()).isEqualTo("250 OK");
+            assertThat(client.ehlo("esmtp.example")).contains("250-DSN");
+            assertThat(client.command("MAIL FROM:<sender@localhost> RET=HDRS ENVID=env-2")).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=NEVER ORCPT=rfc822;rcpt@localhost")).isEqualTo("250 OK");
 
             // Downgrading back to HELO disables DSN parameters again
-            sendLine(out, "HELO downgrade.example");
-            assertThat(in.readLine()).startsWith("250 ");
-            sendLine(out, "MAIL FROM:<sender@localhost> RET=FULL");
-            assertThat(in.readLine()).startsWith("555 5.5.4 ");
-            sendLine(out, "MAIL FROM:<sender@localhost>");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=NEVER");
-            assertThat(in.readLine()).startsWith("555 5.5.4 ");
+            assertThat(client.command("HELO downgrade.example")).startsWith("250 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> RET=FULL")).startsWith("555 5.5.4 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=NEVER")).startsWith("555 5.5.4 ");
 
-            sendLine(out, "QUIT");
-            assertThat(in.readLine()).startsWith("221 ");
+            assertThat(client.quit()).startsWith("221 ");
         }
     }
 
     @Test
     public void notifySuccessWithRetFullGeneratesRfc3464DsnWithFullMessage() throws Exception {
-        try (Socket socket = new Socket(hostAddress, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = new BufferedReader(
-                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-            assertThat(in.readLine()).startsWith("220 ");
-            sendLine(out, "EHLO dsn.example");
-            readMultiLineResponse(in);
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220 ");
+            client.ehlo("dsn.example");
 
-            sendLine(out, "MAIL FROM:<sender@localhost> RET=FULL ENVID=env-full-42");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=SUCCESS ORCPT=rfc822;orig@localhost");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "DATA");
-            assertThat(in.readLine()).startsWith("354 ");
-            sendLine(out, "Subject: Full DSN Test");
-            sendLine(out, "");
-            sendLine(out, "Secret full body payload");
-            sendLine(out, ".");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "QUIT");
-            assertThat(in.readLine()).startsWith("221 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> RET=FULL ENVID=env-full-42")).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=SUCCESS ORCPT=rfc822;orig@localhost")).isEqualTo("250 OK");
+            assertThat(client.command("DATA")).startsWith("354 ");
+            assertThat(client.sendData("Subject: Full DSN Test\r\n\r\nSecret full body payload")).isEqualTo("250 OK");
+            assertThat(client.quit()).startsWith("221 ");
         }
 
         assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
@@ -202,27 +136,15 @@ public class SmtpDsnTest {
 
     @Test
     public void notifySuccessWithRetHdrsReturnsOnlyOriginalHeaders() throws Exception {
-        try (Socket socket = new Socket(hostAddress, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = new BufferedReader(
-                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-            assertThat(in.readLine()).startsWith("220 ");
-            sendLine(out, "EHLO dsn.example");
-            readMultiLineResponse(in);
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220 ");
+            client.ehlo("dsn.example");
 
-            sendLine(out, "MAIL FROM:<sender@localhost> RET=HDRS ENVID=env-hdrs-99");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "RCPT TO:<rcpt@localhost> NOTIFY=SUCCESS");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "DATA");
-            assertThat(in.readLine()).startsWith("354 ");
-            sendLine(out, "Subject: Headers Only DSN Test");
-            sendLine(out, "");
-            sendLine(out, "Body that must not appear in HDRS DSN");
-            sendLine(out, ".");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "QUIT");
-            assertThat(in.readLine()).startsWith("221 ");
+            assertThat(client.command("MAIL FROM:<sender@localhost> RET=HDRS ENVID=env-hdrs-99")).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<rcpt@localhost> NOTIFY=SUCCESS")).isEqualTo("250 OK");
+            assertThat(client.command("DATA")).startsWith("354 ");
+            assertThat(client.sendData("Subject: Headers Only DSN Test\r\n\r\nBody that must not appear in HDRS DSN")).isEqualTo("250 OK");
+            assertThat(client.quit()).startsWith("221 ");
         }
 
         assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
@@ -250,44 +172,24 @@ public class SmtpDsnTest {
                 mailAddress.getEmail(), mailAddress.getEmail(), mailAddress.getEmail());
         });
 
-        try (Socket socket = new Socket(hostAddress, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = new BufferedReader(
-                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-            assertThat(in.readLine()).startsWith("220 ");
-            sendLine(out, "EHLO dsn.example");
-            readMultiLineResponse(in);
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220 ");
+            client.ehlo("dsn.example");
 
             // 1. NOTIFY=NEVER on failing recipient suppresses failure DSN
-            sendLine(out, "MAIL FROM:<sender@localhost>");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "RCPT TO:<ok@localhost>");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "RCPT TO:<fail@localhost> NOTIFY=NEVER");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "DATA");
-            assertThat(in.readLine()).startsWith("354 ");
-            sendLine(out, "Subject: no failure dsn");
-            sendLine(out, "");
-            sendLine(out, "body");
-            sendLine(out, ".");
-            assertThat(in.readLine()).isEqualTo("250 OK");
+            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<ok@localhost>")).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<fail@localhost> NOTIFY=NEVER")).isEqualTo("250 OK");
+            assertThat(client.command("DATA")).startsWith("354 ");
+            assertThat(client.sendData("Subject: no failure dsn\r\n\r\nbody")).isEqualTo("250 OK");
 
             // 2. Null reverse-path (<>) with NOTIFY=SUCCESS must not generate DSN (RFC 3461 §6.1)
-            sendLine(out, "MAIL FROM:<>");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "RCPT TO:<ok@localhost> NOTIFY=SUCCESS");
-            assertThat(in.readLine()).isEqualTo("250 OK");
-            sendLine(out, "DATA");
-            assertThat(in.readLine()).startsWith("354 ");
-            sendLine(out, "Subject: null return path");
-            sendLine(out, "");
-            sendLine(out, "body");
-            sendLine(out, ".");
-            assertThat(in.readLine()).isEqualTo("250 OK");
+            assertThat(client.command("MAIL FROM:<>")).isEqualTo("250 OK");
+            assertThat(client.command("RCPT TO:<ok@localhost> NOTIFY=SUCCESS")).isEqualTo("250 OK");
+            assertThat(client.command("DATA")).startsWith("354 ");
+            assertThat(client.sendData("Subject: null return path\r\n\r\nbody")).isEqualTo("250 OK");
 
-            sendLine(out, "QUIT");
-            assertThat(in.readLine()).startsWith("221 ");
+            assertThat(client.quit()).startsWith("221 ");
         }
 
         // Only the 2 messages delivered to ok@localhost; no DSN messages generated
@@ -335,22 +237,5 @@ public class SmtpDsnTest {
             }
         }
         return null;
-    }
-
-    private static void sendLine(OutputStream out, String line) throws IOException {
-        out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
-        out.flush();
-    }
-
-    private static List<String> readMultiLineResponse(BufferedReader in) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-            if (line.length() >= 4 && line.charAt(3) == ' ') {
-                break;
-            }
-        }
-        return lines;
     }
 }

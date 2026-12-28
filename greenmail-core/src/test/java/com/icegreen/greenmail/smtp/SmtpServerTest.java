@@ -6,6 +6,7 @@ package com.icegreen.greenmail.smtp;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.smtp.commands.AuthCommand;
+import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetup;
@@ -282,31 +283,15 @@ public class SmtpServerTest {
 
     @Test
     public void testFirstLineDotUnstuffing() throws IOException {
-        int port = greenMail.getSmtp().getPort();
-        try (java.net.Socket socket = new java.net.Socket("localhost", port);
-             java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream()));
-             java.io.OutputStream os = socket.getOutputStream()) {
-
-            assertThat(reader.readLine()).startsWith("220");
-            os.write("HELO localhost\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("250");
-            os.write("MAIL FROM:<from@localhost>\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("250");
-            os.write("RCPT TO:<to@localhost>\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("250");
-            os.write("DATA\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("354");
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220");
+            assertThat(client.command("HELO localhost")).startsWith("250");
+            assertThat(client.command("MAIL FROM:<from@localhost>")).startsWith("250");
+            assertThat(client.command("RCPT TO:<to@localhost>")).startsWith("250");
+            assertThat(client.command("DATA")).startsWith("354");
 
             // Sending dot-stuffed line at the very beginning of DATA body
-            os.write("\r\n".getBytes()); // Blank line to separate headers from body
-            os.write("..first line with two dots\r\n".getBytes());
-            os.write(".\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("250");
+            assertThat(client.sendData("\r\n..first line with two dots")).startsWith("250");
 
             assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
             MimeMessage[] emails = greenMail.getReceivedMessages();
@@ -319,31 +304,14 @@ public class SmtpServerTest {
 
     @Test
     public void testBodyDotUnstuffing() throws IOException {
-        int port = greenMail.getSmtp().getPort();
-        try (java.net.Socket socket = new java.net.Socket("localhost", port);
-             java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream()));
-             java.io.OutputStream os = socket.getOutputStream()) {
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220");
+            assertThat(client.command("HELO localhost")).startsWith("250");
+            assertThat(client.command("MAIL FROM:<from@localhost>")).startsWith("250");
+            assertThat(client.command("RCPT TO:<to@localhost>")).startsWith("250");
+            assertThat(client.command("DATA")).startsWith("354");
 
-            assertThat(reader.readLine()).startsWith("220");
-            os.write("HELO localhost\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("250");
-            os.write("MAIL FROM:<from@localhost>\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("250");
-            os.write("RCPT TO:<to@localhost>\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("250");
-            os.write("DATA\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("354");
-
-            os.write("Subject: test\r\n".getBytes());
-            os.write("\r\n".getBytes());
-            os.write("..stuffed dot in body\r\n".getBytes());
-            os.write(".\r\n".getBytes());
-            os.flush();
-            assertThat(reader.readLine()).startsWith("250");
+            assertThat(client.sendData("Subject: test\r\n\r\n..stuffed dot in body")).startsWith("250");
 
             assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
             MimeMessage[] emails = greenMail.getReceivedMessages();

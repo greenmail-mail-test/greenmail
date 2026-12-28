@@ -5,6 +5,7 @@ import com.icegreen.greenmail.imap.commands.ImapCommandFactory;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
@@ -12,17 +13,13 @@ import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -110,11 +107,8 @@ public class ImapHandlerTest {
 
     @Test
     public void requestFramingRejectsMalformedTagsCommandsAndLeadingWhitespace() throws Exception {
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK IMAP4rev1 ");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK IMAP4rev1 ");
 
             // Untagged BAD for missing/invalid tags or leading whitespace (RFC 3501 §9)
             for (String badLine : new String[]{
@@ -127,8 +121,8 @@ public class ImapHandlerTest {
                 "a1+ NOOP" + CRLF,
                 "* NOOP" + CRLF
             }) {
-                send(out, badLine);
-                assertThat(in.readLine()).as("expected untagged BAD for '%s'", badLine.trim())
+                client.sendRaw(badLine);
+                assertThat(client.readLine()).as("expected untagged BAD for '%s'", badLine.trim())
                     .startsWith("* BAD ");
             }
 
@@ -144,14 +138,13 @@ public class ImapHandlerTest {
                 {"b8", "b8 CAPABILITY   " + CRLF}
             };
             for (String[] tc : taggedBadCases) {
-                send(out, tc[1]);
-                assertThat(lastLine(in, tc[0])).as("expected tagged BAD for %s", tc[0])
+                client.sendRaw(tc[1]);
+                assertThat(client.lastLine(tc[0])).as("expected tagged BAD for %s", tc[0])
                     .startsWith(tc[0] + " BAD ");
             }
 
             // Session must remain synchronized after all syntax errors
-            send(out, "c1 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "c1")).containsExactly("c1 OK NOOP completed.");
+            assertThat(client.command("c1", "NOOP")).containsExactly("c1 OK NOOP completed.");
         }
     }
 
@@ -159,49 +152,36 @@ public class ImapHandlerTest {
     public void astringTagAndListMailboxAllowRightBracketAndRejectGluedOrTabArguments() throws Exception {
         greenMail.setUser("foo@localhost", "p]wd");
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK ");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK ");
 
             // RFC 3501 §9: ']' (resp-specials) is valid in tag, astring, and list-mailbox
-            send(out, "a]1 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a]1")).containsExactly("a]1 OK NOOP completed.");
+            assertThat(client.command("a]1", "NOOP")).containsExactly("a]1 OK NOOP completed.");
 
             // Glued quoted/literal arguments without SP must be rejected with tagged BAD
-            send(out, "a2 LOGIN \"foo@localhost\"p]wd" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 BAD ");
-            send(out, "a3 LOGIN {13+}" + CRLF + "foo@localhostp]wd" + CRLF);
-            assertThat(lastLine(in, "a3")).startsWith("a3 BAD ");
+            assertThat(client.lastLine("a2", "LOGIN \"foo@localhost\"p]wd")).startsWith("a2 BAD ");
+            client.sendRaw("a3 LOGIN {13+}" + CRLF + "foo@localhostp]wd" + CRLF);
+            assertThat(client.lastLine("a3")).startsWith("a3 BAD ");
 
             // Unquoted astring password with ']' must succeed
-            send(out, "a4 LOGIN foo@localhost p]wd" + CRLF);
-            assertThat(lastLine(in, "a4")).startsWith("a4 OK ");
+            assertThat(client.lastLine("a4", "LOGIN foo@localhost p]wd")).startsWith("a4 OK ");
 
             // Unquoted mailbox name and LIST pattern with ']' (e.g. [Gmail])
-            send(out, "a5 CREATE [Gmail]" + CRLF);
-            assertThat(lastLine(in, "a5")).startsWith("a5 OK ");
-            send(out, "a6 CREATE [Gmail].Sent" + CRLF);
-            assertThat(lastLine(in, "a6")).startsWith("a6 OK ");
-            send(out, "a7 LIST \"\" [Gmail].*" + CRLF);
-            List<String> listLines = readUntilTag(in, "a7");
+            assertThat(client.lastLine("a5", "CREATE [Gmail]")).startsWith("a5 OK ");
+            assertThat(client.lastLine("a6", "CREATE [Gmail].Sent")).startsWith("a6 OK ");
+            List<String> listLines = client.command("a7", "LIST \"\" [Gmail].*");
             assertThat(listLines).anyMatch(l -> l.startsWith("* LIST") && l.endsWith("\"[Gmail].Sent\""));
             assertThat(listLines.get(listLines.size() - 1)).startsWith("a7 OK ");
 
             // TAB inside argument must return tagged BAD without desyncing session
-            send(out, "a8 SELECT foo\tbar" + CRLF);
-            assertThat(lastLine(in, "a8")).startsWith("a8 BAD ");
-            send(out, "a9 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a9")).containsExactly("a9 OK NOOP completed.");
+            assertThat(client.lastLine("a8", "SELECT foo\tbar")).startsWith("a8 BAD ");
+            assertThat(client.command("a9", "NOOP")).containsExactly("a9 OK NOOP completed.");
 
             // APPEND with RFC 3501 space-padded single-digit date-time succeeds; invalid date-time returns BAD
-            send(out, "a10 APPEND INBOX (\\Seen) \" 7-Feb-1994 21:52:25 -0800\" {5+}" + CRLF + "hello" + CRLF);
-            assertThat(lastLine(in, "a10")).startsWith("a10 OK ");
-            send(out, "a11 APPEND INBOX \"31-Feb-2017 12:00:00 +0000\" {5}" + CRLF);
-            assertThat(lastLine(in, "a11")).startsWith("a11 BAD ");
-            send(out, "a12 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a12")).containsExactly("a12 OK NOOP completed.");
+            client.sendRaw("a10 APPEND INBOX (\\Seen) \" 7-Feb-1994 21:52:25 -0800\" {5+}" + CRLF + "hello" + CRLF);
+            assertThat(client.lastLine("a10")).startsWith("a10 OK ");
+            assertThat(client.lastLine("a11", "APPEND INBOX \"31-Feb-2017 12:00:00 +0000\" {5}")).startsWith("a11 BAD ");
+            assertThat(client.command("a12", "NOOP")).containsExactly("a12 OK NOOP completed.");
         }
     }
 
@@ -209,47 +189,32 @@ public class ImapHandlerTest {
     public void wrongStateCommandsReturnTaggedBadWithoutCorruptingSessionState() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK ");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK ");
 
             // NON_AUTHENTICATED: authenticated & selected commands must return tagged BAD
-            send(out, "a1 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 BAD ");
-            send(out, "a2 LIST \"\" \"*\"" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 BAD ");
-            send(out, "a3 FETCH 1 FLAGS" + CRLF);
-            assertThat(lastLine(in, "a3")).startsWith("a3 BAD ");
+            assertThat(client.lastLine("a1", "SELECT INBOX")).startsWith("a1 BAD ");
+            assertThat(client.lastLine("a2", "LIST \"\" \"*\"")).startsWith("a2 BAD ");
+            assertThat(client.lastLine("a3", "FETCH 1 FLAGS")).startsWith("a3 BAD ");
 
             // Transition to AUTHENTICATED
-            send(out, "a4 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a4")).startsWith("a4 OK ");
+            assertThat(client.lastLine("a4", "LOGIN foo@localhost pwd")).startsWith("a4 OK ");
 
             // AUTHENTICATED: non-auth and selected-only commands must return tagged BAD
-            send(out, "a5 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a5")).startsWith("a5 BAD ");
-            send(out, "a6 AUTHENTICATE XOAUTH2" + CRLF);
-            assertThat(lastLine(in, "a6")).startsWith("a6 BAD ");
-            send(out, "a7 CHECK" + CRLF);
-            assertThat(lastLine(in, "a7")).startsWith("a7 BAD ");
-            send(out, "a8 CLOSE" + CRLF);
-            assertThat(lastLine(in, "a8")).startsWith("a8 BAD ");
-            send(out, "a9 FETCH 1 FLAGS" + CRLF);
-            assertThat(lastLine(in, "a9")).startsWith("a9 BAD ");
+            assertThat(client.lastLine("a5", "LOGIN foo@localhost pwd")).startsWith("a5 BAD ");
+            assertThat(client.lastLine("a6", "AUTHENTICATE XOAUTH2")).startsWith("a6 BAD ");
+            assertThat(client.lastLine("a7", "CHECK")).startsWith("a7 BAD ");
+            assertThat(client.lastLine("a8", "CLOSE")).startsWith("a8 BAD ");
+            assertThat(client.lastLine("a9", "FETCH 1 FLAGS")).startsWith("a9 BAD ");
 
             // Transition to SELECTED (confirms auth state was preserved)
-            send(out, "a10 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a10")).startsWith("a10 OK ");
+            assertThat(client.lastLine("a10", "SELECT INBOX")).startsWith("a10 OK ");
 
             // SELECTED: non-auth commands must return tagged BAD without deselecting mailbox
-            send(out, "a11 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a11")).startsWith("a11 BAD ");
+            assertThat(client.lastLine("a11", "LOGIN foo@localhost pwd")).startsWith("a11 BAD ");
 
             // Selected mailbox must still be active
-            send(out, "a12 CLOSE" + CRLF);
-            assertThat(lastLine(in, "a12")).startsWith("a12 OK ");
+            assertThat(client.lastLine("a12", "CLOSE")).startsWith("a12 OK ");
         }
     }
 
@@ -260,37 +225,25 @@ public class ImapHandlerTest {
             greenMail.getSmtp().getServerSetup());
         greenMail.waitForIncomingEmail(1);
 
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK ");
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "a1")).startsWith("a1 OK ");
-            send(out, "a2 SELECT INBOX" + CRLF);
-            assertThat(lastLine(in, "a2")).startsWith("a2 OK ");
-            send(out, "a3 STORE 1 +FLAGS (\\Deleted)" + CRLF);
-            assertThat(lastLine(in, "a3")).startsWith("a3 OK ");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK ");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
+            assertThat(client.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK ");
+            assertThat(client.lastLine("a3", "STORE 1 +FLAGS (\\Deleted)")).startsWith("a3 OK ");
 
             // RFC 3501 §§6.1.3, 6.4.2: LOGOUT sends * BYE then tagged OK and does NOT expunge \Deleted
-            send(out, "a4 LOGOUT" + CRLF);
-            List<String> logoutLines = readUntilTag(in, "a4");
+            List<String> logoutLines = client.command("a4", "LOGOUT");
             assertThat(logoutLines).hasSize(2);
             assertThat(logoutLines.get(0)).startsWith("* BYE ");
             assertThat(logoutLines.get(1)).startsWith("a4 OK ");
-            assertThat(in.readLine()).isNull();
+            assertThat(client.readLine()).isNull();
         }
 
         // Verify the \Deleted message is still present on a new session
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK ");
-            send(out, "b1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(in, "b1")).startsWith("b1 OK ");
-            send(out, "b2 SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "b2")).contains("* 1 EXISTS");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK ");
+            assertThat(client.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK ");
+            assertThat(client.command("b2", "SELECT INBOX")).contains("* 1 EXISTS");
         }
     }
 
@@ -298,52 +251,37 @@ public class ImapHandlerTest {
     public void deletingSelectedMailboxSendsSingleByeWithoutConcurrentModification() throws Exception {
         greenMail.setUser("foo@localhost", "pwd");
 
-        try (Socket selectedSocket = connect();
-             OutputStream selectedOut = selectedSocket.getOutputStream();
-             BufferedReader selectedIn = reader(selectedSocket);
-             Socket otherSocket = connect();
-             OutputStream otherOut = otherSocket.getOutputStream();
-             BufferedReader otherIn = reader(otherSocket)) {
-            selectedSocket.setSoTimeout(5000);
-            otherSocket.setSoTimeout(5000);
+        try (ImapTestClient selectedClient = ImapTestClient.connect(greenMail.getImap());
+             ImapTestClient otherClient = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(selectedClient.readGreeting()).startsWith("* OK ");
+            assertThat(selectedClient.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
+            assertThat(selectedClient.lastLine("a2", "CREATE work")).startsWith("a2 OK ");
+            assertThat(selectedClient.lastLine("a3", "SELECT work")).startsWith("a3 OK ");
 
-            assertThat(selectedIn.readLine()).startsWith("* OK ");
-            send(selectedOut, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(selectedIn, "a1")).startsWith("a1 OK ");
-            send(selectedOut, "a2 CREATE work" + CRLF);
-            assertThat(lastLine(selectedIn, "a2")).startsWith("a2 OK ");
-            send(selectedOut, "a3 SELECT work" + CRLF);
-            assertThat(lastLine(selectedIn, "a3")).startsWith("a3 OK ");
+            assertThat(otherClient.readGreeting()).startsWith("* OK ");
+            assertThat(otherClient.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK ");
+            assertThat(otherClient.lastLine("b2", "DELETE work")).startsWith("b2 OK ");
 
-            assertThat(otherIn.readLine()).startsWith("* OK ");
-            send(otherOut, "b1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(lastLine(otherIn, "b1")).startsWith("b1 OK ");
-            send(otherOut, "b2 DELETE work" + CRLF);
-            assertThat(lastLine(otherIn, "b2")).startsWith("b2 OK ");
-
-            assertThat(selectedIn.readLine()).startsWith("* BYE Mailbox work has been deleted");
-            assertThat(selectedIn.readLine()).isNull();
+            assertThat(selectedClient.readLine()).startsWith("* BYE Mailbox work has been deleted");
+            assertThat(selectedClient.readLine()).isNull();
         }
     }
 
     @Test
     public void oversizedUnterminatedErrorLineClosesConnectionWithBye() throws Exception {
-        try (Socket socket = connect();
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK ");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK ");
 
             StringBuilder oversized = new StringBuilder(ImapRequestHandler.MAX_DRAIN_LINE_LENGTH + 128);
             oversized.append("a1 UNKNOWN ");
             for (int i = 0; i < ImapRequestHandler.MAX_DRAIN_LINE_LENGTH + 64; i++) {
                 oversized.append('x');
             }
-            send(out, oversized.toString());
+            client.sendRaw(oversized.toString());
 
-            assertThat(in.readLine()).startsWith("a1 BAD ");
-            assertThat(in.readLine()).startsWith("* BYE Command line too long");
-            assertThat(in.readLine()).isNull();
+            assertThat(client.readLine()).startsWith("a1 BAD ");
+            assertThat(client.readLine()).startsWith("* BYE Command line too long");
+            assertThat(client.readLine()).isNull();
         }
     }
 
@@ -351,27 +289,20 @@ public class ImapHandlerTest {
     public void truncatedCommandEofAndSocketTimeoutCloseCleanlyWithBye() throws Exception {
         // 1) Abrupt EOF mid-line must not leak or leave server unhealthy
         for (String truncated : new String[]{"a1", "a1 NOOP", "a1 LOGIN foo"}) {
-            try (Socket socket = connect();
-                 OutputStream out = socket.getOutputStream();
-                 BufferedReader in = reader(socket)) {
-                socket.setSoTimeout(5000);
-                assertThat(in.readLine()).startsWith("* OK ");
-                send(out, truncated);
-                socket.shutdownOutput();
-                while (in.readLine() != null) {
-                    // drain any response until clean close
-                }
+            try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+                assertThat(client.readGreeting()).startsWith("* OK ");
+                client.sendRaw(truncated);
+                client.shutdownOutput();
+                client.readAllLines();
             }
         }
 
         // 2) Autologout timeout between commands sends * BYE and closes (RFC 3501 §§5.4, 7.1.5)
         greenMail.getImap().setClientSocketTimeout(150);
-        try (Socket socket = connect();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            assertThat(in.readLine()).startsWith("* OK ");
-            assertThat(in.readLine()).startsWith("* BYE Autologout");
-            assertThat(in.readLine()).isNull();
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK ");
+            assertThat(client.readLine()).startsWith("* BYE Autologout");
+            assertThat(client.readLine()).isNull();
         } finally {
             greenMail.getImap().setClientSocketTimeout(30_000);
         }
@@ -405,35 +336,5 @@ public class ImapHandlerTest {
             new ImapSessionImpl(null, null, null, "127.0.0.1"));
         assertThat(keepOpenAfterEof).isFalse();
         assertThat(eofOut.toString(StandardCharsets.US_ASCII)).startsWith("a1 BAD ");
-    }
-
-    private Socket connect() throws IOException {
-        return new Socket(greenMail.getImap().getBindTo(), greenMail.getImap().getPort());
-    }
-
-    private static BufferedReader reader(Socket socket) throws IOException {
-        return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
-    }
-
-    private static void send(OutputStream out, String command) throws IOException {
-        out.write(command.getBytes(StandardCharsets.ISO_8859_1));
-        out.flush();
-    }
-
-    private static String lastLine(BufferedReader in, String tag) throws IOException {
-        List<String> lines = readUntilTag(in, tag);
-        return lines.get(lines.size() - 1);
-    }
-
-    private static List<String> readUntilTag(BufferedReader in, String tag) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-            if (line.startsWith(tag + " ")) {
-                break;
-            }
-        }
-        return lines;
     }
 }

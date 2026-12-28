@@ -1,5 +1,6 @@
 package com.icegreen.greenmail;
 
+import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Message;
@@ -12,10 +13,6 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.io.PrintWriter;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 
@@ -37,53 +34,24 @@ public class SmtpUtf8IT {
 
     @Test
     public void testSmtpUtf8() throws Exception {
-        String host = ServerSetupTest.SMTP.getBindAddress();
-        int port = ServerSetupTest.SMTP.getPort();
-
-        try (Socket socket = new Socket(host, port);
-             PrintWriter out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8);
-             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-
-            assertThat(in.readLine()).startsWith("220");
-
-            out.print("EHLO localhost\r\n");
-            out.flush();
-            boolean hasSmtpUtf8 = false;
-            String line;
-            while ((line = in.readLine()) != null) {
-                if (line.contains("250 SMTPUTF8")) {
-                    hasSmtpUtf8 = true;
-                }
-                if (line.startsWith("250 ")) {
-                    break;
-                }
-            }
-            assertThat(hasSmtpUtf8).isTrue();
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp(), StandardCharsets.UTF_8)) {
+            assertThat(client.readGreeting()).startsWith("220");
+            assertThat(client.ehlo("localhost")).anyMatch(line -> line.contains("250 SMTPUTF8"));
 
             String utf8Email = "tést@localhost";
-            out.print("MAIL FROM:<" + utf8Email + "> SMTPUTF8\r\n");
-            out.flush();
-            assertThat(in.readLine()).startsWith("250 OK");
+            assertThat(client.command("MAIL FROM:<" + utf8Email + "> SMTPUTF8")).startsWith("250 OK");
+            assertThat(client.command("RCPT TO:<" + utf8Email + ">")).startsWith("250 OK");
+            assertThat(client.command("DATA")).startsWith("354");
 
-            out.print("RCPT TO:<" + utf8Email + ">\r\n");
-            out.flush();
-            assertThat(in.readLine()).startsWith("250 OK");
+            assertThat(client.sendData(
+                "Subject: UTF-8 test\r\n"
+                    + "From: <" + utf8Email + ">\r\n"
+                    + "Content-Type: text/plain; charset=utf-8\r\n"
+                    + "\r\n"
+                    + "Content with UTF-8: tést"
+            )).startsWith("250 OK");
 
-            out.print("DATA\r\n");
-            out.flush();
-            assertThat(in.readLine()).startsWith("354");
-
-            out.print("Subject: UTF-8 test\r\n");
-            out.print("From: <" + utf8Email + ">\r\n");
-            out.print("Content-Type: text/plain; charset=utf-8\r\n");
-            out.print("\r\n");
-            out.print("Content with UTF-8: tést\r\n");
-            out.print(".\r\n");
-            out.flush();
-            assertThat(in.readLine()).startsWith("250 OK");
-
-            out.print("QUIT\r\n");
-            out.flush();
+            client.quit();
         }
 
         assertThat(greenMail.waitForIncomingEmail(1)).isTrue();

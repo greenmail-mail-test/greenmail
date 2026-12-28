@@ -7,6 +7,7 @@ import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.InMemoryStore;
+import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserImpl;
 import com.icegreen.greenmail.user.UserManager;
@@ -17,15 +18,10 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
@@ -45,91 +41,69 @@ public class LoginCommandTest {
         greenMail.setUser("user name@localhost", "p@ss \"word\" \\ (1)*%{}");
         greenMail.setUser("emptypass@localhost", "");
 
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
-
         // 1) Atom + case-insensitive command and username + bare LF tolerance
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            send(out, "a1 login FOO@LOCALHOST pwd\n");
-            assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            client.sendRaw("a1 login FOO@LOCALHOST pwd\n");
+            assertThat(client.readUntilTag("a1")).containsExactly("a1 OK LOGIN completed.");
         }
 
         // 2) ASTRING-CHAR ']' (RFC 3501 §9 resp-specials allowed unquoted in astring)
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            send(out, "a1 LOGIN user]1@localhost pass]1" + CRLF);
-            assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.command("a1", "LOGIN user]1@localhost pass]1"))
+                .containsExactly("a1 OK LOGIN completed.");
         }
 
         // 3) Quoted strings with spaces, escaped quotes/backslashes, and atom-specials
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            send(out, "a1 LOGIN \"user name@localhost\" \"p@ss \\\"word\\\" \\\\ (1)*%{}\"" + CRLF);
-            assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.command("a1", "LOGIN \"user name@localhost\" \"p@ss \\\"word\\\" \\\\ (1)*%{}\""))
+                .containsExactly("a1 OK LOGIN completed.");
         }
 
         // 4) Empty password via quoted string and LITERAL+
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            send(out, "a1 LOGIN emptypass@localhost \"\"" + CRLF);
-            assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.command("a1", "LOGIN emptypass@localhost \"\""))
+                .containsExactly("a1 OK LOGIN completed.");
         }
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            send(out, "a1 LOGIN emptypass@localhost {0+}" + CRLF + CRLF);
-            assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            client.sendRaw("a1 LOGIN emptypass@localhost {0+}" + CRLF + CRLF);
+            assertThat(client.readUntilTag("a1")).containsExactly("a1 OK LOGIN completed.");
         }
 
         // 5) Synchronizing literals ({n}) for both userid and password with spaces/specials
         String specialUser = "user name@localhost";
         String specialPass = "p@ss \"word\" \\ (1)*%{}";
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            in.readLine();
-            send(out, "a1 LOGIN {" + specialUser.length() + "}" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ OK");
-            send(out, specialUser + " {" + specialPass.length() + "}" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ OK");
-            send(out, specialPass + CRLF);
-            assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            client.sendLine("a1 LOGIN {" + specialUser.length() + "}");
+            assertThat(client.readLine()).isEqualTo("+ OK");
+            client.sendLine(specialUser + " {" + specialPass.length() + "}");
+            assertThat(client.readLine()).isEqualTo("+ OK");
+            client.sendLine(specialPass);
+            assertThat(client.readUntilTag("a1")).containsExactly("a1 OK LOGIN completed.");
         }
 
         // 6) Non-synchronizing literals (LITERAL+) with pipelined SELECT INBOX
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
-            send(out, "a1 LOGIN {" + specialUser.length() + "+}" + CRLF + specialUser
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            client.sendRaw("a1 LOGIN {" + specialUser.length() + "+}" + CRLF + specialUser
                 + " {" + specialPass.length() + "+}" + CRLF + specialPass + CRLF
                 + "a2 SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
-            assertThat(readUntilTag(in, "a2")).anyMatch(line -> line.startsWith("a2 OK [READ-WRITE]"));
+            assertThat(client.readUntilTag("a1")).containsExactly("a1 OK LOGIN completed.");
+            assertThat(client.readUntilTag("a2")).anyMatch(line -> line.startsWith("a2 OK [READ-WRITE]"));
         }
     }
 
     @Test
     public void loginFailuresReturnNoWithoutLeakingPasswordOrInjectingLinesAndStayNonAuthenticated() throws IOException {
         greenMail.setUser("alice@example.com", "alice-login", "SecretPass");
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
 
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
 
             String[][] failingCases = {
                 {"f1", "LOGIN alice-login WrongSecretPass" + CRLF},
@@ -145,8 +119,8 @@ public class LoginCommandTest {
 
             for (String[] tc : failingCases) {
                 String tag = tc[0];
-                send(out, tag + " " + tc[1]);
-                List<String> lines = readUntilTag(in, tag);
+                client.sendRaw(tag + " " + tc[1]);
+                List<String> lines = client.readUntilTag(tag);
                 assertThat(lines)
                     .as("Command '%s' should produce a single tagged NO line", tc[1].trim())
                     .hasSize(1);
@@ -157,23 +131,20 @@ public class LoginCommandTest {
             }
 
             // Failed pipelined LOGIN must leave session NON_AUTHENTICATED so subsequent SELECT returns BAD
-            send(out, "p1 LOGIN alice-login wrong" + CRLF + "p2 SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "p1")).hasSize(1).allMatch(line -> line.startsWith("p1 NO "));
-            assertThat(readUntilTag(in, "p2")).containsExactly("p2 BAD Command SELECT not valid in this state");
+            client.sendRaw("p1 LOGIN alice-login wrong" + CRLF + "p2 SELECT INBOX" + CRLF);
+            assertThat(client.readUntilTag("p1")).hasSize(1).allMatch(line -> line.startsWith("p1 NO "));
+            assertThat(client.readUntilTag("p2")).containsExactly("p2 BAD Command SELECT not valid in this state");
 
             // Connection remains usable and valid credentials succeed
-            send(out, "ok1 LOGIN alice-login SecretPass" + CRLF);
-            assertThat(readUntilTag(in, "ok1")).containsExactly("ok1 OK LOGIN completed.");
-            send(out, "ok2 SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "ok2")).anyMatch(line -> line.startsWith("ok2 OK [READ-WRITE]"));
+            assertThat(client.command("ok1", "LOGIN alice-login SecretPass"))
+                .containsExactly("ok1 OK LOGIN completed.");
+            assertThat(client.command("ok2", "SELECT INBOX")).anyMatch(line -> line.startsWith("ok2 OK [READ-WRITE]"));
         }
     }
 
     @Test
     public void rejectsMalformedSyntaxWithBadAndKeepsSessionSynchronized() throws IOException {
         greenMail.setUser("foo@localhost", "pwd");
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
 
         String[] malformedCommands = {
             // Missing arguments
@@ -214,16 +185,12 @@ public class LoginCommandTest {
             "LOGIN {70000}"
         };
 
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            in.readLine();
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
 
             for (int i = 0; i < malformedCommands.length; i++) {
                 String tag = "b" + i;
-                send(out, tag + " " + malformedCommands[i] + CRLF);
-                List<String> lines = readUntilTag(in, tag);
+                List<String> lines = client.command(tag, malformedCommands[i]);
                 assertThat(lines)
                     .as("Malformed command '%s' should return single tagged BAD without continuation",
                         malformedCommands[i])
@@ -232,92 +199,71 @@ public class LoginCommandTest {
             }
 
             // Synchronizing literal userid followed by missing password returns BAD and stays synchronized
-            send(out, "s1 LOGIN {13}" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ OK");
-            send(out, "foo@localhost" + CRLF);
-            assertThat(readUntilTag(in, "s1")).hasSize(1).allMatch(line -> line.startsWith("s1 BAD "));
+            client.sendLine("s1 LOGIN {13}");
+            assertThat(client.readLine()).isEqualTo("+ OK");
+            client.sendLine("foo@localhost");
+            assertThat(client.readUntilTag("s1")).hasSize(1).allMatch(line -> line.startsWith("s1 BAD "));
 
             // Session remains synchronized for valid LOGIN
-            send(out, "ok1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(readUntilTag(in, "ok1")).containsExactly("ok1 OK LOGIN completed.");
+            assertThat(client.command("ok1", "LOGIN foo@localhost pwd")).containsExactly("ok1 OK LOGIN completed.");
         }
     }
 
     @Test
     public void oversizedNonSynchronizingLiteralClosesWithByeAndMidLiteralEofClosesCleanly() throws IOException {
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
-
         // RFC 2088 §4: oversized LITERAL+ returns BAD, emits * BYE, and closes connection
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            in.readLine();
-            send(out, "a1 LOGIN {70000+}" + CRLF + "not-a-command" + CRLF);
-            assertThat(in.readLine()).startsWith("a1 BAD ");
-            assertThat(in.readLine()).startsWith("* BYE ");
-            assertThat(in.readLine()).isNull();
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            client.sendRaw("a1 LOGIN {70000+}" + CRLF + "not-a-command" + CRLF);
+            assertThat(client.readLine()).startsWith("a1 BAD ");
+            assertThat(client.readLine()).startsWith("* BYE ");
+            assertThat(client.readLine()).isNull();
         }
 
         // Client EOF while server awaits synchronizing literal closes cleanly without spurious BAD
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            socket.setSoTimeout(5000);
-            in.readLine();
-            send(out, "a1 LOGIN {13}" + CRLF);
-            assertThat(in.readLine()).isEqualTo("+ OK");
-            socket.shutdownOutput();
-            assertThat(in.readLine()).isNull();
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            client.sendLine("a1 LOGIN {13}");
+            assertThat(client.readLine()).isEqualTo("+ OK");
+            client.shutdownOutput();
+            assertThat(client.readLine()).isNull();
         }
     }
 
     @Test
     public void loginRejectedInAuthenticatedSelectedExamineAndViaUid() throws IOException {
         greenMail.setUser("foo@localhost", "pwd");
-        String host = greenMail.getImap().getBindTo();
-        int port = greenMail.getImap().getPort();
 
-        try (Socket socket = new Socket(host, port);
-             OutputStream out = socket.getOutputStream();
-             BufferedReader in = reader(socket)) {
-            in.readLine();
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
 
             // UID LOGIN in NON_AUTHENTICATED -> tagged BAD
-            send(out, "u0 UID LOGIN foo@localhost pwd" + CRLF);
-            assertThat(readUntilTag(in, "u0")).anyMatch(line -> line.startsWith("u0 BAD "));
+            assertThat(client.command("u0", "UID LOGIN foo@localhost pwd"))
+                .anyMatch(line -> line.startsWith("u0 BAD "));
 
             // Authenticate to enter AUTHENTICATED state
-            send(out, "a1 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
+            assertThat(client.command("a1", "LOGIN foo@localhost pwd")).containsExactly("a1 OK LOGIN completed.");
 
             // LOGIN rejected in AUTHENTICATED state without dropping auth
-            send(out, "a2 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(readUntilTag(in, "a2"))
+            assertThat(client.command("a2", "LOGIN foo@localhost pwd"))
                 .containsExactly("a2 BAD Command LOGIN not valid in this state");
 
             // SELECT INBOX -> SELECTED (read-write)
-            send(out, "a3 SELECT INBOX" + CRLF);
-            assertThat(readUntilTag(in, "a3")).anyMatch(line -> line.startsWith("a3 OK [READ-WRITE]"));
+            assertThat(client.command("a3", "SELECT INBOX")).anyMatch(line -> line.startsWith("a3 OK [READ-WRITE]"));
 
             // LOGIN and UID LOGIN rejected in SELECTED state
-            send(out, "a4 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(readUntilTag(in, "a4"))
+            assertThat(client.command("a4", "LOGIN foo@localhost pwd"))
                 .containsExactly("a4 BAD Command LOGIN not valid in this state");
-            send(out, "u1 UID LOGIN foo@localhost pwd" + CRLF);
-            assertThat(readUntilTag(in, "u1")).anyMatch(line -> line.startsWith("u1 BAD "));
+            assertThat(client.command("u1", "UID LOGIN foo@localhost pwd"))
+                .anyMatch(line -> line.startsWith("u1 BAD "));
 
             // EXAMINE INBOX -> SELECTED (read-only)
-            send(out, "a5 EXAMINE INBOX" + CRLF);
-            assertThat(readUntilTag(in, "a5")).anyMatch(line -> line.startsWith("a5 OK [READ-ONLY]"));
+            assertThat(client.command("a5", "EXAMINE INBOX")).anyMatch(line -> line.startsWith("a5 OK [READ-ONLY]"));
 
             // LOGIN rejected in EXAMINE state without dropping selection
-            send(out, "a6 LOGIN foo@localhost pwd" + CRLF);
-            assertThat(readUntilTag(in, "a6"))
+            assertThat(client.command("a6", "LOGIN foo@localhost pwd"))
                 .containsExactly("a6 BAD Command LOGIN not valid in this state");
-            send(out, "a7 NOOP" + CRLF);
-            assertThat(readUntilTag(in, "a7")).containsExactly("a7 OK NOOP completed.");
+            assertThat(client.command("a7", "NOOP")).containsExactly("a7 OK NOOP completed.");
         }
     }
 
@@ -326,52 +272,44 @@ public class LoginCommandTest {
         greenMail.getUserManager().setAuthRequired(false);
         try {
             greenMail.setUser("alice@example.com", "alice-login", "secret");
-            String host = greenMail.getImap().getBindTo();
-            int port = greenMail.getImap().getPort();
 
             // 1) Blank and CR/LF/NUL user ids must be rejected and must NOT auto-create users
-            try (Socket socket = new Socket(host, port);
-                 OutputStream out = socket.getOutputStream();
-                 BufferedReader in = reader(socket)) {
-                in.readLine();
-                send(out, "a1 LOGIN \"\" anypass" + CRLF);
-                assertThat(readUntilTag(in, "a1")).hasSize(1).allMatch(line -> line.startsWith("a1 NO "));
+            try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+                client.readGreeting();
+                assertThat(client.command("a1", "LOGIN \"\" anypass"))
+                    .hasSize(1).allMatch(line -> line.startsWith("a1 NO "));
 
-                send(out, "a2 LOGIN \"   \" anypass" + CRLF);
-                assertThat(readUntilTag(in, "a2")).hasSize(1).allMatch(line -> line.startsWith("a2 NO "));
+                assertThat(client.command("a2", "LOGIN \"   \" anypass"))
+                    .hasSize(1).allMatch(line -> line.startsWith("a2 NO "));
 
-                send(out, "a3 LOGIN {0+}" + CRLF + " anypass" + CRLF);
-                assertThat(readUntilTag(in, "a3")).hasSize(1).allMatch(line -> line.startsWith("a3 NO "));
+                client.sendRaw("a3 LOGIN {0+}" + CRLF + " anypass" + CRLF);
+                assertThat(client.readUntilTag("a3")).hasSize(1).allMatch(line -> line.startsWith("a3 NO "));
 
-                send(out, "a4 LOGIN {8+}" + CRLF + "foo\r\nbar anypass" + CRLF);
-                assertThat(readUntilTag(in, "a4")).hasSize(1).allMatch(line -> line.startsWith("a4 NO "));
+                client.sendRaw("a4 LOGIN {8+}" + CRLF + "foo\r\nbar anypass" + CRLF);
+                assertThat(client.readUntilTag("a4")).hasSize(1).allMatch(line -> line.startsWith("a4 NO "));
 
-                send(out, "a5 LOGIN {7+}" + CRLF + "foo\0bar anypass" + CRLF);
-                assertThat(readUntilTag(in, "a5")).hasSize(1).allMatch(line -> line.startsWith("a5 NO "));
+                client.sendRaw("a5 LOGIN {7+}" + CRLF + "foo\0bar anypass" + CRLF);
+                assertThat(client.readUntilTag("a5")).hasSize(1).allMatch(line -> line.startsWith("a5 NO "));
 
                 assertThat(greenMail.getUserManager().listUser()).hasSize(1);
             }
 
             // 2) Unknown user is auto-created and can immediately SELECT INBOX
-            try (Socket socket = new Socket(host, port);
-                 OutputStream out = socket.getOutputStream();
-                 BufferedReader in = reader(socket)) {
-                in.readLine();
-                send(out, "a1 LOGIN newuser@example.com anypass" + CRLF);
-                assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
-                send(out, "a2 SELECT INBOX" + CRLF);
-                assertThat(readUntilTag(in, "a2")).anyMatch(line -> line.startsWith("a2 OK [READ-WRITE]"));
+            try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+                client.readGreeting();
+                assertThat(client.command("a1", "LOGIN newuser@example.com anypass"))
+                    .containsExactly("a1 OK LOGIN completed.");
+                assertThat(client.command("a2", "SELECT INBOX"))
+                    .anyMatch(line -> line.startsWith("a2 OK [READ-WRITE]"));
             }
 
             // 3) Provisioned user with email != login resolves by email without setAuthenticated(null)
-            try (Socket socket = new Socket(host, port);
-                 OutputStream out = socket.getOutputStream();
-                 BufferedReader in = reader(socket)) {
-                in.readLine();
-                send(out, "a1 LOGIN alice@example.com wrongpass" + CRLF);
-                assertThat(readUntilTag(in, "a1")).containsExactly("a1 OK LOGIN completed.");
-                send(out, "a2 SELECT INBOX" + CRLF);
-                assertThat(readUntilTag(in, "a2")).anyMatch(line -> line.startsWith("a2 OK [READ-WRITE]"));
+            try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+                client.readGreeting();
+                assertThat(client.command("a1", "LOGIN alice@example.com wrongpass"))
+                    .containsExactly("a1 OK LOGIN completed.");
+                assertThat(client.command("a2", "SELECT INBOX"))
+                    .anyMatch(line -> line.startsWith("a2 OK [READ-WRITE]"));
             }
         } finally {
             greenMail.getUserManager().setAuthRequired(true);
@@ -448,26 +386,5 @@ public class LoginCommandTest {
         assertThat(out2.toString(StandardCharsets.ISO_8859_1)).startsWith("a2 NO ");
         assertThat(session2.getState()).isEqualTo(ImapSessionState.NON_AUTHENTICATED);
         assertThat(session2.getUser()).isNull();
-    }
-
-    private static BufferedReader reader(Socket socket) throws IOException {
-        return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
-    }
-
-    private static void send(OutputStream out, String data) throws IOException {
-        out.write(data.getBytes(StandardCharsets.ISO_8859_1));
-        out.flush();
-    }
-
-    private static List<String> readUntilTag(BufferedReader in, String tag) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String line;
-        while ((line = in.readLine()) != null) {
-            lines.add(line);
-            if (line.startsWith(tag + " ")) {
-                break;
-            }
-        }
-        return lines;
     }
 }
