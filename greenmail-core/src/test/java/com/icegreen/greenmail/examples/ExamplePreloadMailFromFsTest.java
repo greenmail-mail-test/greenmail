@@ -12,6 +12,7 @@ import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -28,6 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class ExamplePreloadMailFromFsTest {
     @Rule
     public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP);
+    @Rule
+    public final TemporaryFolder temporaryFolder = new TemporaryFolder();
     public static final String EML_FILE_NAME = ExamplePreloadMailFromFsTest.class.getSimpleName() + ".eml";
 
     @Test
@@ -41,7 +44,7 @@ public class ExamplePreloadMailFromFsTest {
         msg.setSubject("Hello");
         msg.setText("Test message saved as eml (electronic mail format, aka internet message format)");
 
-        final Path emlFile = Files.createTempDirectory("tmp").resolve(EML_FILE_NAME);
+        final Path emlFile = temporaryFolder.newFile(EML_FILE_NAME).toPath();
         try (FileOutputStream os = new FileOutputStream(emlFile.toString())) {
             msg.writeTo(os);
         }

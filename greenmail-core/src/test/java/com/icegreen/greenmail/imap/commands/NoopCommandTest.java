@@ -239,13 +239,13 @@ public class NoopCommandTest {
     @Test
     public void noopResetsInactivityAutologoutTimer() throws Exception {
         // RFC 3501 §§5.4, 6.1.2: periodic NOOP keeps connection alive past the autologout timeout
-        greenMail.getImap().setClientSocketTimeout(400);
+        greenMail.getImap().setClientSocketTimeout(600);
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(client.readGreeting()).startsWith("* OK");
 
-            // 5 NOOPs spaced 120ms apart (~600ms total > 400ms timeout) must all succeed
+            // 5 NOOPs spaced 150ms apart (~750ms total > 600ms timeout) must all succeed
             for (int i = 1; i <= 5; i++) {
-                Thread.sleep(120);
+                Thread.sleep(150);
                 String tag = "k" + i;
                 assertThat(client.command(tag, "NOOP")).containsExactly(tag + " OK NOOP completed.");
             }

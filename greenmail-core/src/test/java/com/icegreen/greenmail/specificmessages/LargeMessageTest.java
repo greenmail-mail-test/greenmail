@@ -11,7 +11,6 @@ import org.junit.Test;
 import jakarta.mail.BodyPart;
 import jakarta.mail.internet.MimeMultipart;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
 
@@ -68,7 +67,7 @@ public class LargeMessageTest {
             final BodyPart attachment = body.getBodyPart(1);
             assertThat(attachment.getContentType()).isEqualToIgnoringCase("application/blubb; name=file");
             InputStream attachmentStream = (InputStream) attachment.getContent();
-            byte[] bytes = toByteArray(attachmentStream);
+            byte[] bytes = attachmentStream.readAllBytes();
             assertThat(bytes).isEqualTo(createLargeByteArray());
         });
     }
@@ -85,26 +84,12 @@ public class LargeMessageTest {
 
             // Check content
             InputStream contentStream = (InputStream) message.getContent();
-            byte[] bytes = toByteArray(contentStream);
+            byte[] bytes = contentStream.readAllBytes();
             assertThat(bytes).isEqualTo(createLargeByteArray());
 
             // Dump complete mail message. This leads to a FETCH command without section or "len" specified.
             message.writeTo(new ByteArrayOutputStream());
         });
-    }
-
-    private byte[] toByteArray(InputStream contentStream) {
-        final ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-        final byte[] buf = new byte[1024];
-        int bytesRead;
-        try {
-            while (((bytesRead = contentStream.read(buf)) > 0)) {
-                byteArrayOutputStream.write(buf, 0, bytesRead);
-            }
-        } catch (IOException ex) {
-            throw new IllegalStateException(ex);
-        }
-        return byteArrayOutputStream.toByteArray();
     }
 
     /**
@@ -120,6 +105,6 @@ public class LargeMessageTest {
      * @return approx 100 kb String filled with the letter 'a'
      */
     private String createLargeString() {
-        return new String(new char[100000]).replace("\0", "a");
+        return "a".repeat(100_000);
     }
 }

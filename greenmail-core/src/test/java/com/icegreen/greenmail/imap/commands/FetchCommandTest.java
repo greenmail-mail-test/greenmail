@@ -17,6 +17,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -65,7 +66,7 @@ public class FetchCommandTest {
 
             List<String> received = FetchResponse
                 .getItems(ret, 1, BODY.class).stream()
-                .map(item -> new String(item.getByteArray().getNewBytes()))
+                .map(item -> new String(item.getByteArray().getNewBytes(), StandardCharsets.US_ASCII))
                 .collect(Collectors.toList());
 
             List<String> expected = new ArrayList<>();
@@ -101,7 +102,7 @@ public class FetchCommandTest {
 
             List<String> received = FetchResponse
                 .getItems(ret, 1, BODY.class).stream()
-                .map(item -> new String(item.getByteArray().getNewBytes()))
+                .map(item -> new String(item.getByteArray().getNewBytes(), StandardCharsets.US_ASCII))
                 .collect(Collectors.toList());
 
             assertThat(received).containsExactly("Part 3", "Part 1", "Part", "2");

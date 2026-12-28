@@ -26,6 +26,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -103,12 +108,13 @@ public class EncodingTest {
                 // QP-encoded
                 final BodyPart bodyPart0 = multipartReceived.getBodyPart(0);
                 assertThat(bodyPart0.getContentType()).isEqualTo("text/javascript; charset=utf-8");
-                assertThat(textQP.getContent()).isEqualTo(EncodingUtil.toString((InputStream) bodyPart0.getContent(), StandardCharsets.UTF_8));
+                assertThat(EncodingUtil.toString((InputStream) bodyPart0.getContent(), StandardCharsets.UTF_8))
+                    .isEqualTo(textQP.getContent());
 
                 // 8-BIT-encoded
                 final BodyPart bodyPart1 = multipartReceived.getBodyPart(1);
                 assertThat(bodyPart1.getContentType()).isEqualTo("text/html; charset=utf-8");
-                assertThat(bodyPart1.getContent()).isEqualTo(html.getContent()); // Fails
+                assertThat(bodyPart1.getContent()).isEqualTo(html.getContent());
 
                 final BodyPart bodyPart2 = multipartReceived.getBodyPart(2);
                 assertThat(bodyPart2.getContentType()).isEqualTo("text/plain; charset=utf-8");
@@ -138,7 +144,7 @@ public class EncodingTest {
     }
 
     @Test(timeout = 10000)
-    public void testTextPlainWithUTF8SenderAndReceiverAndGreenMailApi() throws MessagingException, IOException {
+    public void testTextPlainWithUTF8SenderAndReceiverAndGreenMailApi() throws Exception {
         // this intermediate `InternetAddress` is needed because of:
         // https://stackoverflow.com/questions/31859901/java-mail-sender-address-gets-non-ascii-chars-removed/31865820#31865820
         InternetAddress address = new InternetAddress("\"кирилица\" <to@localhost>");
@@ -155,11 +161,12 @@ public class EncodingTest {
 
         greenMail.setUser("to@localhost", "pwd");
 
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         try (final IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("to@localhost", "pwd");
             try (Folder inboxFolder = store.getFolder("INBOX")) {
                 inboxFolder.open(Folder.READ_ONLY);
-                Message[] messages = new Message[]{null};
+                AtomicReference<Message> addedMessage = new AtomicReference<>();
                 MessageCountListener listener = new MessageCountListener() {
                     @Override
                     public void messagesRemoved(MessageCountEvent e) {
@@ -167,28 +174,27 @@ public class EncodingTest {
 
                     @Override
                     public void messagesAdded(MessageCountEvent e) {
-                        messages[0] = e.getMessages()[0];
+                        addedMessage.set(e.getMessages()[0]);
                     }
                 };
                 inboxFolder.addMessageCountListener(listener);
-                new Thread(() -> {
-                    try {
-                        Thread.sleep(100);
-                    } catch (InterruptedException e1) {
-                        // Ignore
-                    }
-                    try {
-                        sendMessage(fromAddress, toAddress);
-                    } catch (MessagingException ex) {
-                        assertThat(false).isTrue();
-                    }
-                }).start();
+                Future<?> sendFuture = executor.submit(() -> {
+                    Thread.sleep(100);
+                    sendMessage(fromAddress, toAddress);
+                    return null;
+                });
                 ((IMAPFolder) inboxFolder).idle(true);
+                sendFuture.get(5, TimeUnit.SECONDS);
 
-                assertThat(messages[0].getFrom()[0]).hasToString(fromAddress.toString());
-                assertThat(Arrays.stream(messages[0].getAllRecipients()).map(Object::toString).toArray())
+                Message message = addedMessage.get();
+                assertThat(message).isNotNull();
+                assertThat(message.getFrom()[0]).hasToString(fromAddress.toString());
+                assertThat(Arrays.stream(message.getAllRecipients()).map(Object::toString).toArray())
                     .isEqualTo(new String[]{toAddress.toString()});
             }
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 

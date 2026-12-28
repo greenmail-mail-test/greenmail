@@ -23,6 +23,7 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
@@ -1533,7 +1534,7 @@ public class SMTPCommandTest {
         com.icegreen.greenmail.smtp.commands.DataCommand failingOnceData =
             new com.icegreen.greenmail.smtp.commands.DataCommand() {
                 @Override
-                protected MimeMessage parseMimeMessage(java.io.InputStream messageIs) {
+                protected MimeMessage parseMimeMessage(InputStream messageIs) {
                     if (parseAttempts.incrementAndGet() == 1) {
                         throw new IllegalArgumentException("simulated MIME parse error");
                     }

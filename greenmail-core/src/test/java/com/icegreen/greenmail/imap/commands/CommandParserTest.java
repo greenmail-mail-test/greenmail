@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class CommandParserTest {
     @Test
-    public void test() {
+    public void isCrOrLfIdentifiesLineBreakCharacters() {
         assertThat(CommandParser.isCrOrLf('\n')).isTrue();
         assertThat(CommandParser.isCrOrLf('\r')).isTrue();
         assertThat(CommandParser.isCrOrLf('\t')).isFalse();
@@ -48,20 +48,20 @@ public class CommandParserTest {
         assertThatThrownBy(() -> consumeQuoted("\"a\0b\"\r\n"))
             .isInstanceOf(ProtocolException.class);
 
-        String maxLen = repeat('a', CommandParser.MAX_TOKEN_LENGTH);
+        String maxLen = "a".repeat(CommandParser.MAX_TOKEN_LENGTH);
         assertThat(consumeQuoted('"' + maxLen + "\"\r\n")).hasSize(CommandParser.MAX_TOKEN_LENGTH);
 
-        String overLen = repeat('a', CommandParser.MAX_TOKEN_LENGTH + 1);
+        String overLen = "a".repeat(CommandParser.MAX_TOKEN_LENGTH + 1);
         assertThatThrownBy(() -> consumeQuoted('"' + overLen + "\"\r\n"))
             .isInstanceOf(ProtocolException.class);
     }
 
     @Test
     public void consumeWordAndAtomOnlyEnforceMaxTokenLength() throws ProtocolException {
-        String maxLen = repeat('a', CommandParser.MAX_TOKEN_LENGTH);
+        String maxLen = "a".repeat(CommandParser.MAX_TOKEN_LENGTH);
         assertThat(new CommandParser().atom(readerOf(maxLen + "\r\n"))).hasSize(CommandParser.MAX_TOKEN_LENGTH);
 
-        String overLen = repeat('a', CommandParser.MAX_TOKEN_LENGTH + 1);
+        String overLen = "a".repeat(CommandParser.MAX_TOKEN_LENGTH + 1);
         assertThatThrownBy(() -> new CommandParser().atom(readerOf(overLen + "\r\n")))
             .isInstanceOf(ProtocolException.class);
         assertThatThrownBy(() -> new CommandParser().atomOnly(readerOf(overLen + "\r\n")))
@@ -128,14 +128,6 @@ public class CommandParserTest {
             .isInstanceOf(ProtocolException.class);
         assertThatThrownBy(() -> parser.nstring(readerOf("\"a\"b\r\n")))
             .isInstanceOf(ProtocolException.class);
-    }
-
-    private static String repeat(char c, int count) {
-        StringBuilder sb = new StringBuilder(count);
-        for (int i = 0; i < count; i++) {
-            sb.append(c);
-        }
-        return sb.toString();
     }
 
     private static String consumeQuoted(String line) throws ProtocolException {
@@ -441,7 +433,7 @@ public class CommandParserTest {
 
     @Test
     public void consumeLongEnforcesMaxTokenLength() {
-        String tooManyDigits = repeat('1', CommandParser.MAX_TOKEN_LENGTH + 1);
+        String tooManyDigits = "1".repeat(CommandParser.MAX_TOKEN_LENGTH + 1);
         assertThatThrownBy(() -> consumeLong(tooManyDigits + "\r\n"))
             .isInstanceOf(ProtocolException.class);
     }

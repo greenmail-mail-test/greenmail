@@ -41,13 +41,14 @@ public class ConcurrentCloseIT {
         final GreenMail greenMail = new GreenMail(ServerSetupTest.SMTP);
         greenMail.setUser("test@localhost", "test@localhost");
         greenMail.start();
-        final SenderThread sendThread = new SenderThread();
+        final SenderThread sendThread = new SenderThread(greenMail);
         try {
             sendThread.start();
             assertThat(greenMail.waitForIncomingEmail(3000, 1)).isTrue();
             final MimeMessage[] emails = greenMail.getReceivedMessages();
             assertThat(emails).hasSize(1);
             sendThread.join(10000);
+            assertThat(sendThread.isAlive()).isFalse();
         } finally {
             greenMail.stop();
         }
@@ -58,12 +59,18 @@ public class ConcurrentCloseIT {
     }
 
     private static class SenderThread extends Thread {
-        RuntimeException exc;
+        private final GreenMail greenMail;
+        volatile RuntimeException exc;
 
+        SenderThread(GreenMail greenMail) {
+            this.greenMail = greenMail;
+        }
+
+        @Override
         public void run() {
             try {
                 GreenMailUtil.sendTextEmail("test@localhost", "from@localhost", "abc", "def",
-                    ServerSetupTest.SMTP);
+                    greenMail.getSmtp().getServerSetup());
             } catch (final Throwable e) {
                 exc = new IllegalStateException(e);
             }

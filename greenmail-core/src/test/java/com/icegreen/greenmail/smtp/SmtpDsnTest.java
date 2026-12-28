@@ -4,6 +4,7 @@ import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
+import jakarta.mail.Address;
 import jakarta.mail.BodyPart;
 import jakarta.mail.Message;
 import jakarta.mail.Multipart;
@@ -229,7 +230,7 @@ public class SmtpDsnTest {
     private static MimeMessage findMessageByRecipient(MimeMessage[] messages, String recipientEmail) throws Exception {
         for (MimeMessage msg : messages) {
             if (msg.getRecipients(Message.RecipientType.TO) != null) {
-                for (jakarta.mail.Address addr : msg.getRecipients(Message.RecipientType.TO)) {
+                for (Address addr : msg.getRecipients(Message.RecipientType.TO)) {
                     if (addr.toString().contains(recipientEmail)) {
                         return msg;
                     }

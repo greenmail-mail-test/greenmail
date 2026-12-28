@@ -11,8 +11,6 @@ import org.junit.Test;
 import java.io.IOException;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
 
 public class ExampleSendTest {
     @Rule
@@ -33,12 +31,14 @@ public class ExampleSendTest {
             GreenMailUtil.sendTextEmail(
                 "to@localhost", "from@localhost", "some subject", "Sent using available port detection",
                 greenMailWithDynamicPort.getSmtp().getServerSetup()); // Important: Pass dynamic port setup here
-            assertEquals("Sent using available port detection",
-                greenMailWithDynamicPort.getReceivedMessages()[0].getContent());
-            assertEquals("Unexpected default test port",
-                ServerSetupTest.SMTP.getPort(), greenMail.getSmtp().getPort());
-            assertNotEquals("Dynamic port must differ",
-                ServerSetupTest.SMTP.getPort(), greenMailWithDynamicPort.getSmtp().getPort());
+            assertThat(greenMailWithDynamicPort.getReceivedMessages()[0].getContent())
+                .isEqualTo("Sent using available port detection");
+            assertThat(greenMail.getSmtp().getPort())
+                .as("Unexpected default test port")
+                .isEqualTo(ServerSetupTest.SMTP.getPort());
+            assertThat(greenMailWithDynamicPort.getSmtp().getPort())
+                .as("Dynamic port must differ")
+                .isNotEqualTo(ServerSetupTest.SMTP.getPort());
         } finally {
             greenMailWithDynamicPort.stop();
         }

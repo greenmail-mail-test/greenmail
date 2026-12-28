@@ -16,7 +16,7 @@ public class SaslMessageTest {
     }
 
     @Test
-    public void testParseWithouthAuthzid() {
+    public void testParseWithoutAuthzid() {
         final SaslMessage saslMessage = SaslMessage.parse("\u0000authcid\u0000passwd");
         assertThat(saslMessage.getAuthzid()).isEmpty();
         assertThat(saslMessage.getAuthcid()).isEqualTo("authcid");

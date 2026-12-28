@@ -16,6 +16,7 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -432,7 +433,7 @@ public class ImapHostManagerImplTest {
         // Append a message, delete Parent (keeps \Noselect due to Parent.Child), then re-create
         long uid1 = upgraded.appendMessage(
             GreenMailUtil.newMimeMessage("From: a@localhost\r\nSubject: S1\r\n\r\nB1"),
-            new Flags(), new java.util.Date());
+            new Flags(), new Date());
         assertThat(uid1).isEqualTo(1L);
         long uidNextBeforeDelete = upgraded.getUIDNext();
 
@@ -446,7 +447,7 @@ public class ImapHostManagerImplTest {
         assertThat(recreated.getUIDNext()).isEqualTo(uidNextBeforeDelete);
         long uid2 = recreated.appendMessage(
             GreenMailUtil.newMimeMessage("From: a@localhost\r\nSubject: S2\r\n\r\nB2"),
-            new Flags(), new java.util.Date());
+            new Flags(), new Date());
         assertThat(uid2).isGreaterThan(uid1);
     }
 

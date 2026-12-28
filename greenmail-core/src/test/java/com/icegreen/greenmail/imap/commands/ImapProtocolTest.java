@@ -27,6 +27,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -92,7 +93,7 @@ public class ImapProtocolTest {
 
             RFC822SIZE size = fetchResponse.getItem(RFC822SIZE.class);
             assertThat(size).isNotNull();
-            assertThat(size.size > 0).isTrue();
+            assertThat(size.size).isPositive();
 
             UID uid = fetchResponse.getItem(UID.class);
             assertThat(uid.uid).isEqualTo(folder.getUID(folder.getMessage(1)));
@@ -117,7 +118,7 @@ public class ImapProtocolTest {
 
             BODY body = fetchResponse.getItem(BODY.class);
             assertThat(body.isHeader()).isTrue();
-            final String content = new String(body.getByteArray().getNewBytes());
+            final String content = new String(body.getByteArray().getNewBytes(), StandardCharsets.US_ASCII);
 
             UID uid = fetchResponse.getItem(UID.class);
             assertThat(uid.uid).isEqualTo(folder.getUID(folder.getMessage(1)));
@@ -159,7 +160,8 @@ public class ImapProtocolTest {
             assertThat(body.isHeader()).isTrue();
             final ByteArray byteArray = body.getByteArray();
             assertThat(byteArray.getCount()).isEqualTo(30);
-            assertThat(content.substring(10, 10 + 30)).isEqualTo(new String(byteArray.getNewBytes()));
+            assertThat(new String(byteArray.getNewBytes(), StandardCharsets.US_ASCII))
+                .isEqualTo(content.substring(10, 10 + 30));
 
             uid = fetchResponse.getItem(UID.class);
             assertThat(uid.uid).isEqualTo(folder.getUID(folder.getMessage(1)));
@@ -244,7 +246,8 @@ public class ImapProtocolTest {
                     protocol -> protocol.command("UID FETCH 1 (BODY.PEEK[TEXT]<0." + size + ">)", null));
                 assertThat(ret[ret.length - 1].isOK()).as("expected OK for size %s", size).isTrue();
                 BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
-                assertThat(new String(body.getByteArray().getNewBytes())).isEqualTo("Test message content0");
+                assertThat(new String(body.getByteArray().getNewBytes(), StandardCharsets.US_ASCII))
+                    .isEqualTo("Test message content0");
             }
         } finally {
             store.close();
@@ -262,7 +265,9 @@ public class ImapProtocolTest {
             Response[] ret = (Response[]) folder.doCommand(
                 protocol -> protocol.command("UID FETCH 1 (BODY.PEEK[HEADER.FIELDS.NOT (From)])", null));
             assertThat(ret[ret.length - 1].isOK()).isTrue();
-            String singleNot = new String(((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes());
+            String singleNot = new String(
+                ((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes(),
+                StandardCharsets.US_ASCII);
             assertThat(singleNot)
                 .doesNotContain("From:")
                 .contains("Subject:")
@@ -277,7 +282,9 @@ public class ImapProtocolTest {
                 ret = (Response[]) folder.doCommand(
                     protocol -> protocol.command("UID FETCH 1 (" + section + ")", null));
                 assertThat(ret[ret.length - 1].isOK()).as("expected OK for %s", section).isTrue();
-                String headers = new String(((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes());
+                String headers = new String(
+                    ((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes(),
+                    StandardCharsets.US_ASCII);
                 assertThat(headers)
                     .as("headers for %s", section)
                     .doesNotContain("From:")
@@ -294,7 +301,9 @@ public class ImapProtocolTest {
                 ret = (Response[]) folder.doCommand(
                     protocol -> protocol.command("UID FETCH 1 (" + section + ")", null));
                 assertThat(ret[ret.length - 1].isOK()).as("expected OK for %s", section).isTrue();
-                String headers = new String(((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes());
+                String headers = new String(
+                    ((FetchResponse) ret[0]).getItem(BODY.class).getByteArray().getNewBytes(),
+                    StandardCharsets.US_ASCII);
                 assertThat(headers)
                     .as("headers for %s", section)
                     .contains("From:")
@@ -359,7 +368,7 @@ public class ImapProtocolTest {
             byte[] partialSubjectBytes = fetchBodySectionBytes(
                 folder, uid, "BODY.PEEK[HEADER.FIELDS (Subject)]<0.20>");
             assertThat(partialSubjectBytes).hasSize(20);
-            assertThat(partialSubjectBytes).isEqualTo(java.util.Arrays.copyOf(expectedUtf8Bytes, 20));
+            assertThat(partialSubjectBytes).isEqualTo(Arrays.copyOf(expectedUtf8Bytes, 20));
         } finally {
             store.close();
         }
@@ -1034,7 +1043,9 @@ public class ImapProtocolTest {
             assertThat(multi).hasSize(3); // 2 FETCH responses + tagged OK
             assertThat(multi[2].isOK()).isTrue();
             assertThat(((FetchResponse) multi[0]).getItem(BODY.class).getByteArray()).isNull();
-            assertThat(new String(((FetchResponse) multi[1]).getItem(BODY.class).getByteArray().getNewBytes()))
+            assertThat(new String(
+                ((FetchResponse) multi[1]).getItem(BODY.class).getByteArray().getNewBytes(),
+                StandardCharsets.US_ASCII))
                 .isEqualTo("mp3 part 3");
         } finally {
             store.close();
@@ -1042,7 +1053,7 @@ public class ImapProtocolTest {
     }
 
     private String fetchBodySection(IMAPFolder folder, long uid, String section) throws MessagingException {
-        return new String(fetchBodySectionBytes(folder, uid, section));
+        return new String(fetchBodySectionBytes(folder, uid, section), StandardCharsets.US_ASCII);
     }
 
     private byte[] fetchBodySectionBytes(IMAPFolder folder, long uid, String section) throws MessagingException {
@@ -1229,7 +1240,7 @@ public class ImapProtocolTest {
             Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command("UID SEARCH UID 3:*", null));
             IMAPResponse response = (IMAPResponse) ret[0];
             assertThat(response.isBAD()).isFalse();
-            assertThat(msnListToUidString(uids, 3, 4, 5, 6, 7, 8, 9, 10)).isEqualTo(response.getRest());
+            assertThat(response.getRest()).isEqualTo(msnListToUidString(uids, 3, 4, 5, 6, 7, 8, 9, 10));
 
             ret = (Response[]) folder.doCommand(protocol -> protocol.command("UID SEARCH 1", null));
             response = (IMAPResponse) ret[0];
@@ -1245,13 +1256,13 @@ public class ImapProtocolTest {
             ret = (Response[]) folder.doCommand(protocol -> protocol.command("UID SEARCH 2:4", null));
             response = (IMAPResponse) ret[0];
             assertThat(response.isBAD()).isFalse();
-            assertThat(msnListToUidString(uids, 2, 3, 4)).isEqualTo(response.getRest());
+            assertThat(response.getRest()).isEqualTo(msnListToUidString(uids, 2, 3, 4));
             assertThat(ret[1].isOK()).isTrue();
 
             ret = (Response[]) folder.doCommand(protocol -> protocol.command("UID SEARCH 1,2:4,8", null));
             response = (IMAPResponse) ret[0];
             assertThat(response.isBAD()).isFalse();
-            assertThat(msnListToUidString(uids, 1, 2, 3, 4, 8)).isEqualTo(response.getRest());
+            assertThat(response.getRest()).isEqualTo(msnListToUidString(uids, 1, 2, 3, 4, 8));
             assertThat(ret[1].isOK()).isTrue();
         } finally {
             store.close();
@@ -1599,7 +1610,7 @@ public class ImapProtocolTest {
         IMAPResponse response = (IMAPResponse) ret[0];
         assertThat(response.isBAD()).isFalse();
         String number = response.getRest();
-        assertThat(expected).as("Failed for charset " + charset).isEqualTo(number);
+        assertThat(number).as("Failed for charset " + charset).isEqualTo(expected);
     }
 
     @Test

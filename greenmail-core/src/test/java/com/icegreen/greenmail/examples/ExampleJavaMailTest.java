@@ -36,27 +36,28 @@ public class ExampleJavaMailTest {
 
         // Alternative 1: Create session and store or ...
         Session imapSession = greenMail.getImap().createSession();
-        Store store = imapSession.getStore("imap");
-        store.connect("bar@example.com", "secret-pwd");
-        Folder inbox = store.getFolder("INBOX");
-        inbox.open(Folder.READ_ONLY);
-        Message msgReceived = inbox.getMessage(1);
-        assertThat(msgReceived.getSubject()).isEqualTo(msg.getSubject());
+        try (Store store = imapSession.getStore("imap")) {
+            store.connect("bar@example.com", "secret-pwd");
+            try (Folder inbox = store.getFolder("INBOX")) {
+                inbox.open(Folder.READ_ONLY);
+                Message msgReceived = inbox.getMessage(1);
+                assertThat(msgReceived.getSubject()).isEqualTo(msg.getSubject());
+            }
+        }
 
         // Alternative 2: ... let GreenMail create and configure a store:
-        IMAPStore imapStore = greenMail.getImap().createStore();
-        imapStore.connect("bar@example.com", "secret-pwd");
-        inbox = imapStore.getFolder("INBOX");
-        inbox.open(Folder.READ_ONLY);
-        msgReceived = inbox.getMessage(1);
-        assertThat(msgReceived.getSubject()).isEqualTo(msg.getSubject());
+        try (IMAPStore imapStore = greenMail.getImap().createStore()) {
+            imapStore.connect("bar@example.com", "secret-pwd");
+            try (Folder inbox = imapStore.getFolder("INBOX")) {
+                inbox.open(Folder.READ_ONLY);
+                Message msgReceived = inbox.getMessage(1);
+                assertThat(msgReceived.getSubject()).isEqualTo(msg.getSubject());
+            }
+        }
 
         // Alternative 3: ... directly fetch sent message using GreenMail API
         assertThat(greenMail.getReceivedMessagesForDomain("bar@example.com")).hasSize(1);
-        msgReceived = greenMail.getReceivedMessagesForDomain("bar@example.com")[0];
+        Message msgReceived = greenMail.getReceivedMessagesForDomain("bar@example.com")[0];
         assertThat(msgReceived.getSubject()).isEqualTo(msg.getSubject());
-
-        store.close();
-        imapStore.close();
     }
 }

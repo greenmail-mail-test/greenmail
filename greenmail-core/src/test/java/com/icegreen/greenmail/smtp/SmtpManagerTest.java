@@ -10,6 +10,7 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -66,7 +67,9 @@ public class SmtpManagerTest {
         AtomicReference<Throwable> sendError = new AtomicReference<>();
         Thread sender = new Thread(() -> {
             try {
-                senderReady.await();
+                if (!senderReady.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting for senderReady latch");
+                }
                 Thread.sleep(100);
                 GreenMailUtil.sendMimeMessage(message);
             } catch (Throwable t) {
@@ -76,15 +79,16 @@ public class SmtpManagerTest {
         sender.setDaemon(true);
         sender.start();
 
-        long start = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         senderReady.countDown();
         boolean arrived = greenMail.waitForIncomingEmail(5000, 3);
-        long elapsed = System.currentTimeMillis() - start;
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
         sender.join(5000);
+        assertThat(sender.isAlive()).isFalse();
         assertThat(sendError.get()).isNull();
         assertThat(arrived).isTrue();
-        assertThat(elapsed).isLessThan(4000L);
+        assertThat(elapsedMs).isLessThan(4000L);
         assertThat(greenMail.getReceivedMessages()).hasSize(3);
         assertThat(smtpManager.notifyList).isEmpty();
     }

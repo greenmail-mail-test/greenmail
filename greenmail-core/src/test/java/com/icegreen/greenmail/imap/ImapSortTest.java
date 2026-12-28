@@ -13,7 +13,7 @@ import jakarta.mail.*;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.*;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Created on 10/03/2016.
@@ -41,24 +41,24 @@ public class ImapSortTest {
             imapFolder.open(Folder.READ_WRITE);
 
             Message[] imapMessages = imapFolder.getMessages();
-            assertThat(null != imapMessages && imapMessages.length == 2).isTrue();
+            assertThat(imapMessages).hasSize(2);
             Message m0 = imapMessages[0];
             Message m1 = imapMessages[1];
             assertThat(m0.getFlags().contains(Flags.Flag.ANSWERED)).isTrue();
 
             imapMessages = imapFolder.getSortedMessages(new SortTerm[]{SortTerm.TO});
             assertThat(imapMessages).hasSize(2);
-            assertThat(m0).isSameAs(imapMessages[0]);
-            assertThat(m1).isSameAs(imapMessages[1]);
+            assertThat(imapMessages[0]).isSameAs(m0);
+            assertThat(imapMessages[1]).isSameAs(m1);
 
             imapMessages = imapFolder.getSortedMessages(new SortTerm[]{SortTerm.REVERSE, SortTerm.TO});
             assertThat(imapMessages).hasSize(2);
-            assertThat(m1).isSameAs(imapMessages[0]);
-            assertThat(m0).isSameAs(imapMessages[1]);
+            assertThat(imapMessages[0]).isSameAs(m1);
+            assertThat(imapMessages[1]).isSameAs(m0);
 
             imapMessages = imapFolder.getSortedMessages(new SortTerm[]{SortTerm.TO}, new FlagTerm(new Flags(Flags.Flag.ANSWERED), true));
             assertThat(imapMessages).hasSize(1);
-            assertThat(m0).isSameAs(imapMessages[0]);
+            assertThat(imapMessages[0]).isSameAs(m0);
 
         }
     }

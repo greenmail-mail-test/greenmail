@@ -474,7 +474,7 @@ void testSend() {
 
                 <h3 id="ex_send_simple" class="anchor">Testing your sending code (simple)</h3>
                 <pre><code class="language-java"><!-- @formatter:off -->
-/** [See code on GitHub](https://github.com/greenmail-mail-test/greenmail/tree/master/greenmail-core/src/test/java/com/icegreen/greenmail/examples/ExampleSendTest.java) */
+/** [See code on GitHub](https://github.com/greenmail-mail-test/greenmail/tree/master/greenmail-core/src/test/java/com/icegreen/greenmail/examples/ExampleSendNoRuleSimpleTest.java) */
 GreenMail greenMail = new GreenMail(); //uses test ports by default
 greenMail.start();
 GreenMailUtil.sendTextEmailTest("to@localhost", "from@localhost", "some subject",
@@ -493,8 +493,11 @@ try {
     GreenMailUtil.sendTextEmail(
         "to@localhost", "from@localhost", "some subject", "Sent using available port detection",
         greenMailWithDynamicPort.getSmtp().getServerSetup()); // Important: Pass dynamic port setup here
-    assertEquals("Sent using available port detection", greenMailWithDynamicPort.getReceivedMessages()[0].getContent());
-    assertNotEquals("Dynamic port must differ", ServerSetupTest.SMTP.getPort(), greenMailWithDynamicPort.getSmtp().getPort());
+    assertThat(greenMailWithDynamicPort.getReceivedMessages()[0].getContent())
+        .isEqualTo("Sent using available port detection");
+    assertThat(greenMailWithDynamicPort.getSmtp().getPort())
+        .as("Dynamic port must differ")
+        .isNotEqualTo(ServerSetupTest.SMTP.getPort());
 } finally {
     greenMailWithDynamicPort.stop();
 }
@@ -536,7 +539,7 @@ greenMail.stop();
 
                 <h3 id="ex_retrieve" class="anchor">Testing your retrieving code</h3>
                 <pre><code class="language-java"><!-- @formatter:off -->
-/** [See code on GitHub](https://github.com/greenmail-mail-test/greenmail/tree/master/greenmail-core/src/test/java/com/icegreen/greenmail/examples/ExampleReceiveTest.java) */
+/** [See code on GitHub](https://github.com/greenmail-mail-test/greenmail/tree/master/greenmail-core/src/test/java/com/icegreen/greenmail/examples/ExampleReceiveNoRuleTest.java) */
 //Start all email servers using non-default ports.
 GreenMail greenMail = new GreenMail(ServerSetupTest.ALL);
 greenMail.start();
@@ -577,26 +580,29 @@ public void testSendAndReceive() throws MessagingException, ... {
 
     // Alternative 1: Create session and store or ...
     Session imapSession = greenMail.getImap().createSession();
-    Store store = imapSession.getStore("imap");
-    store.connect("bar@example.com", "secret-pwd");
-    Folder inbox = store.getFolder("INBOX");
-    inbox.open(Folder.READ_ONLY);
-    Message msgReceived = inbox.getMessage(1);
-    assertEquals(msg.getSubject(), msgReceived.getSubject());
-    ...
+    try (Store store = imapSession.getStore("imap")) {
+        store.connect("bar@example.com", "secret-pwd");
+        try (Folder inbox = store.getFolder("INBOX")) {
+            inbox.open(Folder.READ_ONLY);
+            Message msgReceived = inbox.getMessage(1);
+            assertThat(msgReceived.getSubject()).isEqualTo(msg.getSubject());
+        }
+    }
 
     // Alternative 2: ... let GreenMail create and configure a store:
-    IMAPStore imapStore = greenMail.getImap().createStore();
-    imapStore.connect("bar@example.com", "secret-pwd");
-    inbox = imapStore.getFolder("INBOX");
-    inbox.open(Folder.READ_ONLY);
-    msgReceived = inbox.getMessage(1);
-    ...
+    try (IMAPStore imapStore = greenMail.getImap().createStore()) {
+        imapStore.connect("bar@example.com", "secret-pwd");
+        try (Folder inbox = imapStore.getFolder("INBOX")) {
+            inbox.open(Folder.READ_ONLY);
+            Message msgReceived = inbox.getMessage(1);
+            assertThat(msgReceived.getSubject()).isEqualTo(msg.getSubject());
+        }
+    }
 
     // Alternative 3: ... directly fetch sent message using GreenMail API
-    assertEquals(1, greenMail.getReceivedMessagesForDomain("bar@example.com").length);
-    msgReceived = greenMail.getReceivedMessagesForDomain("bar@example.com")[0];
-    ...
+    assertThat(greenMail.getReceivedMessagesForDomain("bar@example.com")).hasSize(1);
+    Message msgReceived = greenMail.getReceivedMessagesForDomain("bar@example.com")[0];
+    assertThat(msgReceived.getSubject()).isEqualTo(msg.getSubject());
 }
         </code></pre><!-- @formatter:on -->
 
@@ -1256,7 +1262,7 @@ docker run -t -i \
 
                 <h4>How can I use IMAP quotas?</h4>
                 <p>GreenMail supports IMAP quota. Quota capability can be toggled on and off. For details see <a
-                        href="https://github.com/greenmail-mail-test/greenmail/blob/master/greenmail-core/src/test/java/com/icegreen/greenmail/test/ImapServerTest.java">
+                        href="https://github.com/greenmail-mail-test/greenmail/blob/master/greenmail-core/src/test/java/com/icegreen/greenmail/imap/ImapServerTest.java">
                     ImapServerTest.java</a> quota test</p>
 
                 <h4>How can I create or delete a mail user?</h4>

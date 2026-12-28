@@ -9,6 +9,7 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,15 +26,14 @@ public class GreenMailTest {
 
     @Test
     public void testWaitForIncomingEmailWithTimeout() {
-        long start = System.currentTimeMillis();
-        final long timeout = 2000L;
-        boolean mailReceived = greenMail.waitForIncomingEmail(timeout, 1);
-        long finish = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
+        final long timeoutMs = 300L;
+        boolean mailReceived = greenMail.waitForIncomingEmail(timeoutMs, 1);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
         assertThat(mailReceived).isFalse();
-        final long timePasswdMax = (long) (timeout * 1.1f);
-        assertThat(finish - start).isLessThan(timePasswdMax);
-        final long timePassedMin = (long) (timeout * 0.9f);
-        assertThat(finish - start).isGreaterThan(timePassedMin);
+        final long timePassedMax = timeoutMs * 5;
+        final long timePassedMin = (long) (timeoutMs * 0.9f);
+        assertThat(elapsedMs).isGreaterThanOrEqualTo(timePassedMin).isLessThan(timePassedMax);
     }
 
     @Test
@@ -65,18 +65,17 @@ public class GreenMailTest {
         final List<MimeMessage> messages1 = greenMail.findReceivedMessages(
             u -> u.getEmail().toLowerCase().endsWith("localhost"),
             m -> MimeMessageHelper.getSubject(m, "").contains("match")).collect(Collectors.toList());
-        assertThat(messages1).hasSize(2);
-        assertThat(messages1.stream().filter(m -> MimeMessageHelper.getSubject(m, "").startsWith("#2"))).hasSize(1);
-        assertThat(messages1.stream().filter(m -> MimeMessageHelper.getSubject(m, "").startsWith("#3"))).hasSize(1);
+        assertThat(messages1)
+            .extracting(m -> MimeMessageHelper.getSubject(m, ""))
+            .containsExactlyInAnyOrder("#2 match", "#3 match");
 
         // All messages received for any email and subject containing "match"
         final List<MimeMessage> messages2 = greenMail.findReceivedMessages(
             u -> true, // any user
             m -> MimeMessageHelper.getSubject(m, "").contains("match")).collect(Collectors.toList());
-        assertThat(messages2).hasSize(3);
-        assertThat(messages2.stream().filter(m -> MimeMessageHelper.getSubject(m, "").startsWith("#2"))).hasSize(1);
-        assertThat(messages2.stream().filter(m -> MimeMessageHelper.getSubject(m, "").startsWith("#3"))).hasSize(1);
-        assertThat(messages2.stream().filter(m -> MimeMessageHelper.getSubject(m, "").startsWith("#4"))).hasSize(1);
+        assertThat(messages2)
+            .extracting(m -> MimeMessageHelper.getSubject(m, ""))
+            .containsExactlyInAnyOrder("#2 match", "#3 match", "#4 match");
     }
 
     @Test

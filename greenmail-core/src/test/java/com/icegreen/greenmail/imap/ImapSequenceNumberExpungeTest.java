@@ -6,6 +6,7 @@ import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.FetchProfile;
+import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.Store;
@@ -63,7 +64,7 @@ public class ImapSequenceNumberExpungeTest {
                     Folder folderB = storeB.getFolder("INBOX");
                     folderB.open(Folder.READ_WRITE);
                     try {
-                        folderB.getMessage(1).setFlag(jakarta.mail.Flags.Flag.DELETED, true);
+                        folderB.getMessage(1).setFlag(Flags.Flag.DELETED, true);
                         folderB.close(true);
                     } finally {
                         if (folderB.isOpen()) {
@@ -120,7 +121,7 @@ public class ImapSequenceNumberExpungeTest {
                     Folder folderB = storeB.getFolder("INBOX");
                     folderB.open(Folder.READ_WRITE);
                     try {
-                        folderB.getMessage(1).setFlag(jakarta.mail.Flags.Flag.DELETED, true);
+                        folderB.getMessage(1).setFlag(Flags.Flag.DELETED, true);
                         folderB.close(true);
                     } finally {
                         if (folderB.isOpen()) {

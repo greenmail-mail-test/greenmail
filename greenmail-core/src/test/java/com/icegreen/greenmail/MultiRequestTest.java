@@ -7,18 +7,23 @@ package com.icegreen.greenmail;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.server.AbstractServer;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.Retriever;
+import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Test multiple senders and receivers using all available protocols
@@ -29,120 +34,74 @@ public class MultiRequestTest {
     @Rule
     public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.ALL);
 
-    //~ INNER CLASSES -----------------------------------------------
-    private static class SenderThread extends Thread {
-        String to;
-        int count;
-        boolean finished = false;
-
-        SenderThread(String to, int count, ThreadGroup threadGroup) {
-            super(threadGroup, SenderThread.class.getName() + ':' + to);
-            this.to = to;
-            this.count = count;
-        }
-
-        public void run() {
-            for (int i = 0; i < count; i++) {
-                GreenMailUtil.sendTextEmailTest(to, "from@localhost", "subject", "body");
-            }
-            finished = true;
-        }
-    }
-
-    private static class RetrieverThread extends Thread {
-        String to;
-        volatile int count;
-        private final int expectedCount;
-        private final AbstractServer server;
-
-        RetrieverThread(String to, AbstractServer server, ThreadGroup group, int expectedCount) {
-            super(group, RetrieverThread.class.getName());
-            this.to = to;
-            this.server = server;
-            this.expectedCount = expectedCount;
-        }
-
-        public void run() {
-            // Try several times, as message might not have been sent yet
-            // If message is not sent after timeout period we abort
-            int timeout = 10000;//ms
-            int increment = timeout / 50;
-            for (int time = 0; time < timeout; time += increment) {
-                try (Retriever r = new Retriever(server)) {
-                    count = r.getMessages(to, to).length;
-                    if (count == expectedCount) {
-                        return;
-                    }
-                } catch (Exception e) {
-                    log.debug("Error retrieving messages, retrying", e);
-                }
-                try {
-                    sleep(increment);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-            }
-        }
-
-        public int getCount() {
-            return count;
-        }
-    }
-    //~ END INNER CLASSES -----------------------------------------------
-
     @Test
-    public void test20Senders() {
+    public void test20Senders() throws Exception {
         final int num = 20;
         addUsers(num);
-        startSenderThreads(num);
-        final int tot = (num * (num + 1) / 2);
-        assertThat(greenMail.waitForIncomingEmail(15000, tot)).isTrue();
-        // No more mails can arrive now
-        assertThat(greenMail.waitForIncomingEmail(1000, tot + 1)).isFalse();
+        ExecutorService senders = Executors.newFixedThreadPool(num);
+        try {
+            List<Future<?>> senderFutures = submitSenders(senders, num);
+            final int tot = (num * (num + 1) / 2);
+            assertThat(greenMail.waitForIncomingEmail(15000, tot)).isTrue();
+            awaitAll(senderFutures, 15, TimeUnit.SECONDS);
+            // No more mails can arrive now
+            assertThat(greenMail.waitForIncomingEmail(1000, tot + 1)).isFalse();
+        } finally {
+            shutdownAndAwait(senders);
+        }
     }
 
     @Test
-    public void test20Senders20x4Retrievers() throws InterruptedException {
+    public void test20Senders20x4Retrievers() throws Exception {
         final int num = 20;
         addUsers(num);
-        startSenderThreads(num);
+        ExecutorService senders = Executors.newFixedThreadPool(num);
+        ExecutorService retrievers = Executors.newFixedThreadPool(num * 4);
+        try {
+            List<Future<?>> senderFutures = submitSenders(senders, num);
 
-        // Now wait for senders to finish and mails to arrive
-        final int sentMessages = (num * (num + 1) / 2);
-        assertThat(greenMail.waitForIncomingEmail(15000, sentMessages)).isTrue();
+            // Now wait for senders to finish and mails to arrive
+            final int sentMessages = (num * (num + 1) / 2);
+            assertThat(greenMail.waitForIncomingEmail(15000, sentMessages)).isTrue();
+            awaitAll(senderFutures, 15, TimeUnit.SECONDS);
 
-        // Then start receivers
-        ThreadGroup group = new ThreadGroup(RetrieverThread.class.getName());
-        List<RetrieverThread> retrieverThreads = new ArrayList<>();
-        startRetrieverThreads(num, group, retrieverThreads);
-        waitForThreadGroup(group, 20000);
+            // Then start receivers
+            List<Future<Integer>> retrieverFutures = submitRetrievers(retrievers, num);
 
-        // Every message is received four times since there are four receivers for every mail account
-        checkRetrieverThreadsMessagesArrived(sentMessages * 4, retrieverThreads);
+            // Every message is received four times since there are four receivers for every mail account
+            assertThat(sumRetrievedCounts(retrieverFutures, 20, TimeUnit.SECONDS)).isEqualTo(sentMessages * 4);
 
-        // But the total number of messages sent is still the same as above
-        assertThat(greenMail.waitForIncomingEmail(5000, sentMessages)).isTrue();
+            // But the total number of messages sent is still the same as above
+            assertThat(greenMail.waitForIncomingEmail(5000, sentMessages)).isTrue();
+        } finally {
+            shutdownAndAwait(retrievers);
+            shutdownAndAwait(senders);
+        }
     }
 
     @Test
-    public void test20Senders20x4RetrieversAtTheSameTime() throws InterruptedException {
+    public void test20Senders20x4RetrieversAtTheSameTime() throws Exception {
         final int num = 20;
         addUsers(num);
-        startSenderThreads(num);
+        ExecutorService senders = Executors.newFixedThreadPool(num);
+        ExecutorService retrievers = Executors.newFixedThreadPool(num * 4);
+        try {
+            List<Future<?>> senderFutures = submitSenders(senders, num);
 
-        // Start receivers at the same time senders are also started
-        List<RetrieverThread> retrieverThreads = new ArrayList<>();
-        ThreadGroup group = new ThreadGroup(RetrieverThread.class.getName());
-        startRetrieverThreads(num, group, retrieverThreads);
-        waitForThreadGroup(group, 30000);
+            // Start receivers at the same time senders are also started
+            List<Future<Integer>> retrieverFutures = submitRetrievers(retrievers, num);
 
-        final int sentMessages = (num * (num + 1) / 2);
-        // Every message is received four times since there are four receivers for every mail account
-        checkRetrieverThreadsMessagesArrived(sentMessages * 4, retrieverThreads);
+            final int sentMessages = (num * (num + 1) / 2);
+            awaitAll(senderFutures, 30, TimeUnit.SECONDS);
+            // Every message is received four times since there are four receivers for every mail account
+            assertThat(sumRetrievedCounts(retrieverFutures, 30, TimeUnit.SECONDS)).isEqualTo(sentMessages * 4);
 
-        // Correct number of received messages
-        assertThat(greenMail.waitForIncomingEmail(5000, sentMessages)).isTrue();
+            // Correct number of received messages
+            assertThat(greenMail.waitForIncomingEmail(5000, sentMessages)).isTrue();
+        } finally {
+            shutdownAndAwait(retrievers);
+            shutdownAndAwait(senders);
+        }
     }
 
     /**
@@ -158,81 +117,92 @@ public class MultiRequestTest {
     }
 
     /**
-     * Start n threads that send messages to the addresses to1, to2, to3, ... Every account
+     * Submit n tasks that send messages to the addresses to1, to2, to3, ... Every account
      * receives the same number of messages as the suffix number suggests (to3 gets 3 messages)
      *
-     * @param n Number of accounts to fill
+     * @param executor Executor to run sender tasks on
+     * @param n        Number of accounts to fill
+     * @return Futures for all submitted sender tasks
      */
-    private void startSenderThreads(int n) {
-        ThreadGroup senders = new ThreadGroup("SenderThreads") {
-            @Override
-            public void uncaughtException(final Thread t, final Throwable e) {
-                log.error("Exception in thread \"{}\"", t.getName(), e);
-            }
+    private List<Future<?>> submitSenders(ExecutorService executor, int n) {
+        ServerSetup smtpSetup = greenMail.getSmtp().getServerSetup();
+        List<Future<?>> futures = new ArrayList<>(n);
+        for (int i = 1; i <= n; i++) {
+            final String to = "to" + i;
+            final int count = i;
+            futures.add(executor.submit(() -> {
+                for (int j = 0; j < count; j++) {
+                    GreenMailUtil.sendTextEmail(to, "from@localhost", "subject", "body", smtpSetup);
+                }
+            }));
+        }
+        return futures;
+    }
+
+    /**
+     * Submit receiver tasks that retrieve messages via IMAP, IMAPS, POP3, POP3S.
+     *
+     * @param executor Executor to run retriever tasks on
+     * @param n        Number of accounts per protocol
+     * @return Futures returning retrieved message counts
+     */
+    private List<Future<Integer>> submitRetrievers(ExecutorService executor, int n) {
+        AbstractServer[] servers = {
+            greenMail.getPop3(),
+            greenMail.getImap(),
+            greenMail.getPop3s(),
+            greenMail.getImaps()
         };
-        for (int i = 1; i <= n; i++) {
-            SenderThread s = new SenderThread("to" + i, i, senders);
-            s.start();
+        List<Future<Integer>> futures = new ArrayList<>(n * servers.length);
+        for (AbstractServer server : servers) {
+            for (int i = 1; i <= n; i++) {
+                final String to = "to" + i;
+                final int expectedCount = i;
+                futures.add(executor.submit(() -> retrieveUntilExpected(to, server, expectedCount)));
+            }
         }
+        return futures;
     }
 
-    /**
-     * Start the receiver threads under the given thread group. the threads retrieve messages via IMAP, IMAPS,
-     * POP, POPS
-     *
-     * @param n                Number of threads to start
-     * @param group            Thread group to add to
-     * @param retrieverThreads List of threads that the threads are added to
-     */
-    private void startRetrieverThreads(int n, ThreadGroup group, List<RetrieverThread> retrieverThreads) {
-        for (int i = 1; i <= n; i++) {
-            RetrieverThread r = new RetrieverThread("to" + i, greenMail.getPop3(), group, i);
-            retrieverThreads.add(r);
-            r.start();
-        }
-        for (int i = 1; i <= n; i++) {
-            RetrieverThread r = new RetrieverThread("to" + i, greenMail.getImap(), group, i);
-            retrieverThreads.add(r);
-            r.start();
-        }
-        for (int i = 1; i <= n; i++) {
-            RetrieverThread r = new RetrieverThread("to" + i, greenMail.getPop3s(), group, i);
-            retrieverThreads.add(r);
-            r.start();
-        }
-        for (int i = 1; i <= n; i++) {
-            RetrieverThread r = new RetrieverThread("to" + i, greenMail.getImaps(), group, i);
-            retrieverThreads.add(r);
-            r.start();
-        }
-    }
-
-    /**
-     * Wait for the thread group to finish for timeout milliseconds
-     *
-     * @param group   Thread group
-     * @param timeout Timeout in milliseconds
-     * @throws InterruptedException Thrown if interrupted
-     */
-    private void waitForThreadGroup(ThreadGroup group, int timeout) throws InterruptedException {
-        long t = System.currentTimeMillis();
-        while (group.activeCount() != 0 && (System.currentTimeMillis() - t) < timeout) {
+    private int retrieveUntilExpected(String to, AbstractServer server, int expectedCount) throws InterruptedException {
+        // Try several times, as message might not have been sent yet
+        // If message is not sent after timeout period we abort
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        int count = 0;
+        while (System.nanoTime() < deadlineNanos) {
+            try (Retriever r = new Retriever(server)) {
+                count = r.getMessages(to, to).length;
+                if (count == expectedCount) {
+                    return count;
+                }
+            } catch (Exception e) {
+                log.debug("Error retrieving messages, retrying", e);
+            }
             Thread.sleep(200);
         }
+        return count;
     }
 
-    /**
-     * Checks that the retriever threads received the correct number of messages
-     *
-     * @param receivedMessages Number of messages that should have been received
-     * @param retrieverThreads List of threads
-     */
-    private void checkRetrieverThreadsMessagesArrived(int receivedMessages, List<RetrieverThread> retrieverThreads) {
-        // Check that correct number of messages has arrived
-        int sum = 0;
-        for (RetrieverThread retrieverThread : retrieverThreads) {
-            sum += retrieverThread.getCount();
+    private void awaitAll(List<Future<?>> futures, long timeout, TimeUnit unit) throws Exception {
+        long deadlineNanos = System.nanoTime() + unit.toNanos(timeout);
+        for (Future<?> future : futures) {
+            long remainingNanos = Math.max(1L, deadlineNanos - System.nanoTime());
+            future.get(remainingNanos, TimeUnit.NANOSECONDS);
         }
-        assertThat(sum).isEqualTo(receivedMessages);
+    }
+
+    private int sumRetrievedCounts(List<Future<Integer>> futures, long timeout, TimeUnit unit) throws Exception {
+        long deadlineNanos = System.nanoTime() + unit.toNanos(timeout);
+        int sum = 0;
+        for (Future<Integer> future : futures) {
+            long remainingNanos = Math.max(1L, deadlineNanos - System.nanoTime());
+            sum += future.get(remainingNanos, TimeUnit.NANOSECONDS);
+        }
+        return sum;
+    }
+
+    private void shutdownAndAwait(ExecutorService executor) throws InterruptedException {
+        executor.shutdownNow();
+        assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
     }
 }
