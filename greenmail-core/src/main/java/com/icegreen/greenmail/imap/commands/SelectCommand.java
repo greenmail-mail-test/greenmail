@@ -11,7 +11,7 @@ import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 
 /**
- * Handles processing for the SELECT imap command.
+ * Handles processing for the SELECT (RFC 3501 §6.3.1) and EXAMINE (RFC 3501 §6.3.2) IMAP commands.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -24,7 +24,11 @@ class SelectCommand extends AuthenticatedStateCommand {
     }
 
     SelectCommand(String name) {
-        super(name, null);
+        super(name, ARGS);
+    }
+
+    protected boolean isReadOnly() {
+        return false;
     }
 
     @Override
@@ -37,24 +41,53 @@ class SelectCommand extends AuthenticatedStateCommand {
 
         session.deselect();
 
-        final boolean isExamine = this instanceof ExamineCommand;
-        try {
-            selectMailbox(mailboxName, session, isExamine);
-        } catch (FolderException ex) {
-            response.commandFailed(this, "No such mailbox");
+        if (session.getState() == ImapSessionState.LOGOUT) {
             return;
         }
 
-        ImapSessionFolder mailbox = session.getSelected();
-        response.flagsResponse(mailbox.getAvailableFlags());
-        response.existsResponse(mailbox.getMessageCount());
-        final boolean resetRecent = !isExamine;
-        response.recentResponse(mailbox.getRecentCount(resetRecent));
-        response.okResponse("UIDVALIDITY " + mailbox.getUidValidity(), "UIDs valid");
-        response.okResponse("UIDNEXT " + mailbox.getUIDNext(), "Predicted next UID");
+        MailFolder folder = getMailbox(mailboxName, session, false);
+        if (folder == null) {
+            if (session.getState() == ImapSessionState.LOGOUT) {
+                return;
+            }
+            response.commandFailed(this, "No such mailbox");
+            return;
+        }
+        if (!folder.isSelectable()) {
+            response.commandFailed(this, "Mailbox is not selectable");
+            return;
+        }
 
-        int firstUnseen = mailbox.getFirstUnseen();
-        if (firstUnseen > 0) {
+        final boolean readOnly = isReadOnly();
+        session.setSelected(folder, readOnly);
+
+        ImapSessionFolder mailbox = session.getSelected();
+        if (mailbox == null || session.getState() == ImapSessionState.LOGOUT) {
+            return;
+        }
+
+        // Capture a consistent initial view: read RECENT and UNSEEN before client-visible EXISTS
+        // so concurrent arrivals never cause RECENT > EXISTS or UNSEEN > EXISTS, and concurrent
+        // expunges remain aligned with subsequent untagged EXPUNGE responses.
+        final boolean resetRecent = !readOnly;
+        final int recentCount = folder.getRecentCount(resetRecent);
+        final int firstUnseen = mailbox.adjustMsnForExpunged(folder.getFirstUnseen());
+        final int existsCount = mailbox.getVisibleMessageCount();
+        final long uidValidity = folder.getUidValidity();
+        final long uidNext = folder.getUIDNext();
+
+        // Abort quietly if a concurrent forced close or mailbox deletion already logged the session out.
+        if (session.getSelected() != mailbox || session.getState() == ImapSessionState.LOGOUT) {
+            return;
+        }
+
+        response.flagsResponse(folder.getAvailableFlags());
+        response.existsResponse(existsCount);
+        response.recentResponse(recentCount);
+        response.okResponse("UIDVALIDITY " + uidValidity, "UIDs valid");
+        response.okResponse("UIDNEXT " + uidNext, "Predicted next UID");
+
+        if (firstUnseen > 0 && firstUnseen <= existsCount) {
             response.okResponse("UNSEEN " + firstUnseen,
                     "Message " + firstUnseen + " is the first unseen");
         } else {
@@ -68,17 +101,6 @@ class SelectCommand extends AuthenticatedStateCommand {
         } else {
             response.commandComplete(this, "READ-WRITE");
         }
-    }
-
-    private boolean selectMailbox(String mailboxName, ImapSession session, boolean readOnly) throws FolderException {
-        MailFolder folder = getMailbox(mailboxName, session, true);
-
-        if (!folder.isSelectable()) {
-            throw new FolderException("Non selectable mailbox " + mailboxName);
-        }
-
-        session.setSelected(folder, readOnly);
-        return readOnly;
     }
 }
 

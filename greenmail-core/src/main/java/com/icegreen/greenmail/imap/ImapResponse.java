@@ -23,6 +23,7 @@ public class ImapResponse implements ImapConstants {
     private static final String DEFAULT_BAD_TEXT = "Protocol error";
     private static final String DEFAULT_BYE_TEXT = "Connection closing";
     private static final String PERMANENT_FLAGS_TEXT = "Flags permitted.";
+    private static final String NO_PERMANENT_FLAGS_TEXT = "No permanent flags permitted.";
 
     private final OutputStream output;
     private final InternetPrintWriter writer;
@@ -375,6 +376,8 @@ public class ImapResponse implements ImapConstants {
     }
 
     public void permanentFlagsResponse(Flags flags) {
-        okResponse("PERMANENTFLAGS " + MessageFlags.format(flags), PERMANENT_FLAGS_TEXT);
+        String formatted = MessageFlags.format(flags);
+        String text = "()".equals(formatted) ? NO_PERMANENT_FLAGS_TEXT : PERMANENT_FLAGS_TEXT;
+        okResponse("PERMANENTFLAGS " + formatted, text);
     }
 }

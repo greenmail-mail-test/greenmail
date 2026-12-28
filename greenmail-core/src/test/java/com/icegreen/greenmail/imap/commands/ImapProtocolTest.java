@@ -1632,17 +1632,25 @@ public class ImapProtocolTest {
         store.connect("foo2@localhost", "pwd");
         try {
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-            folder.open(Folder.READ_ONLY);
+            folder.open(Folder.READ_WRITE);
 
-            final IMAPFolder.ProtocolCommand selectInbox = protocol -> protocol.command("EXAMINE INBOX", null);
-
-            // Search empty
+            final IMAPFolder.ProtocolCommand selectInbox = protocol -> protocol.command("SELECT INBOX", null);
             Response[] ret = (Response[]) folder.doCommand(selectInbox);
             IMAPResponse response = (IMAPResponse) ret[0];
             assertThat(response.isBAD()).isFalse();
             assertThat(response).hasToString("* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen)");
             assertThat(ret).satisfiesOnlyOnce(r -> assertThat(r).
                 hasToString("* OK [PERMANENTFLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen \\*)] Flags permitted.")
+            );
+
+            // RFC 3501 §§6.3.2, 7.1: EXAMINE selects read-only, so PERMANENTFLAGS must be empty.
+            final IMAPFolder.ProtocolCommand examineInbox = protocol -> protocol.command("EXAMINE INBOX", null);
+            Response[] examineRet = (Response[]) folder.doCommand(examineInbox);
+            IMAPResponse examineResponse = (IMAPResponse) examineRet[0];
+            assertThat(examineResponse.isBAD()).isFalse();
+            assertThat(examineResponse).hasToString("* FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen)");
+            assertThat(examineRet).satisfiesOnlyOnce(r -> assertThat(r).
+                hasToString("* OK [PERMANENTFLAGS ()] No permanent flags permitted.")
             );
         } finally {
             store.close();
@@ -1666,7 +1674,7 @@ public class ImapProtocolTest {
             assertThat(setRet[1].isOK()).isTrue();
 
             folder.close(true);
-            folder.open(Folder.READ_ONLY);
+            folder.open(Folder.READ_WRITE);
 
             permanentFlags = folder.getPermanentFlags();
             assertThat(permanentFlags.contains("MyKeyword")).isTrue();
@@ -1692,7 +1700,7 @@ public class ImapProtocolTest {
 
             folder.appendMessages(new Message[]{message});
             folder.close(true);
-            folder.open(Folder.READ_ONLY);
+            folder.open(Folder.READ_WRITE);
 
             permanentFlags = folder.getPermanentFlags();
             assertThat(permanentFlags.contains("MyKeyword")).isTrue();
@@ -1724,7 +1732,7 @@ public class ImapProtocolTest {
             assertThat(folder.getMessage(1).getFlags().contains("MyKeyword")).isFalse();
             // Requires re-open to refresh folder permanent flags
             folder.close();
-            folder.open(Folder.READ_ONLY);
+            folder.open(Folder.READ_WRITE);
 
             // The folder's permanentFlags should still contain "MyKeyword" even after removal
             assertThat(folder.getPermanentFlags().contains("MyKeyword")).isTrue();

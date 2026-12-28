@@ -136,12 +136,20 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public Flags getAvailableFlags() {
-        return DEFAULT_FLAGS;
+        // RFC 3501 §§6.3.1, 7.2.6: FLAGS includes system flags and defined user keywords,
+        // excluding the \* permanent-flags wildcard (Flags.Flag.USER).
+        synchronized (permanentFlags) {
+            Flags available = new Flags(permanentFlags);
+            available.remove(Flags.Flag.USER);
+            return available;
+        }
     }
 
     @Override
     public Flags getPermanentFlags() {
-        return permanentFlags;
+        synchronized (permanentFlags) {
+            return new Flags(permanentFlags);
+        }
     }
 
     @Override
@@ -274,10 +282,12 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     private void recordUserFlags(Flags flags) {
         if (flags != null) {
             final String[] userFlags = flags.getUserFlags();
-            if (userFlags != null) {
-                for (String userFlag : userFlags) {
-                    if (userFlag != null && !userFlag.isEmpty() && !permanentFlags.contains(userFlag)) {
-                        permanentFlags.add(userFlag);
+            if (userFlags != null && userFlags.length > 0) {
+                synchronized (permanentFlags) {
+                    for (String userFlag : userFlags) {
+                        if (userFlag != null && !userFlag.isEmpty() && !permanentFlags.contains(userFlag)) {
+                            permanentFlags.add(userFlag);
+                        }
                     }
                 }
             }
