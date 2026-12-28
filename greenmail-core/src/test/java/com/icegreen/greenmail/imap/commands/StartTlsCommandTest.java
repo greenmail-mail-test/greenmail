@@ -4,6 +4,7 @@ import com.icegreen.greenmail.imap.ImapHandler;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
+import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.util.DummySSLSocketFactory;
 import com.icegreen.greenmail.util.ServerSetup;
@@ -206,6 +207,212 @@ public class StartTlsCommandTest {
         assertThat(closed).isTrue();
     }
 
+    @Test
+    public void startTlsRejectsTrailingWhitespaceTabStrayCrAndLiteralWithoutUpgrading() throws IOException {
+        try (RawImapClient client = new RawImapClient(
+                greenMail.getImap().getBindTo(), greenMail.getImap().getPort())) {
+            assertThat(client.readLine()).startsWith("* OK");
+
+            List<String> trailingSpace = client.command("a1", "STARTTLS ");
+            assertThat(trailingSpace).hasSize(1);
+            assertThat(trailingSpace.get(0)).startsWith("a1 BAD ");
+
+            List<String> trailingTab = client.command("a2", "STARTTLS\t");
+            assertThat(trailingTab).hasSize(1);
+            assertThat(trailingTab.get(0)).startsWith("a2 BAD ");
+
+            List<String> strayCr = client.command("a3", "STARTTLS\rfoo");
+            assertThat(strayCr).hasSize(1);
+            assertThat(strayCr.get(0)).startsWith("a3 BAD ");
+
+            List<String> literalArg = client.command("a4", "STARTTLS {3}");
+            assertThat(literalArg).hasSize(1);
+            assertThat(literalArg.get(0)).startsWith("a4 BAD ");
+
+            // Still plaintext and synchronized; valid STARTTLS still succeeds afterwards
+            List<String> noop = client.command("a5", "NOOP");
+            assertThat(noop.get(noop.size() - 1)).startsWith("a5 OK ");
+
+            List<String> startTls = client.command("a6", "STARTTLS");
+            assertThat(startTls).containsExactly("a6 OK BEGIN STARTTLS");
+            client.upgradeToTls();
+
+            List<String> tlsNoop = client.command("a7", "NOOP");
+            assertThat(tlsNoop.get(tlsNoop.size() - 1)).startsWith("a7 OK ");
+        }
+    }
+
+    @Test
+    public void startTlsRejectsUidPrefixExamineStateAndLogoutState() throws IOException {
+        StartTlsCommand cmd = new StartTlsCommand();
+        assertThat(cmd.validForState(ImapSessionState.NON_AUTHENTICATED)).isTrue();
+        assertThat(cmd.validForState(ImapSessionState.AUTHENTICATED)).isFalse();
+        assertThat(cmd.validForState(ImapSessionState.SELECTED)).isFalse();
+        assertThat(cmd.validForState(ImapSessionState.LOGOUT)).isFalse();
+
+        greenMail.setUser("foo@localhost", "pwd");
+        try (RawImapClient client = new RawImapClient(
+                greenMail.getImap().getBindTo(), greenMail.getImap().getPort())) {
+            assertThat(client.readLine()).startsWith("* OK");
+
+            List<String> nonAuthUid = client.command("a1", "UID STARTTLS");
+            assertThat(nonAuthUid).hasSize(1);
+            assertThat(nonAuthUid.get(0)).startsWith("a1 BAD ");
+
+            List<String> login = client.command("a2", "LOGIN foo@localhost pwd");
+            assertThat(login.get(login.size() - 1)).startsWith("a2 OK ");
+
+            List<String> examine = client.command("a3", "EXAMINE INBOX");
+            assertThat(examine.get(examine.size() - 1)).startsWith("a3 OK ");
+
+            List<String> examineStartTls = client.command("a4", "STARTTLS");
+            assertThat(examineStartTls).hasSize(1);
+            assertThat(examineStartTls.get(0)).startsWith("a4 BAD ");
+
+            List<String> selectedUid = client.command("a5", "UID STARTTLS");
+            assertThat(selectedUid).hasSize(1);
+            assertThat(selectedUid.get(0)).startsWith("a5 BAD ");
+
+            // Mailbox remains selected
+            List<String> close = client.command("a6", "CLOSE");
+            assertThat(close.get(close.size() - 1)).startsWith("a6 OK ");
+        }
+    }
+
+    @Test
+    public void startTlsRejectsPipelinedPlaintextCommandsAndClosesConnection() throws IOException {
+        try (RawImapClient client = new RawImapClient(
+                greenMail.getImap().getBindTo(), greenMail.getImap().getPort())) {
+            assertThat(client.readLine()).startsWith("* OK");
+
+            // RFC 3501 §6.2.1: client MUST NOT send commands after STARTTLS before receiving OK
+            client.sendRaw("a1 STARTTLS" + CRLF + "a2 NOOP" + CRLF);
+
+            assertThat(client.readLine()).isEqualTo("a1 BAD Pipelining after STARTTLS is not allowed");
+            assertThat(client.readLine()).isEqualTo("* BYE Pipelining after STARTTLS is not allowed");
+            // Connection must be closed without executing the pipelined a2 NOOP
+            assertThat(client.readLine()).isNull();
+        }
+    }
+
+    @Test
+    public void startTlsAllowsPipeliningWhenAlreadySecureOverImaps() throws IOException {
+        Socket sslSocket = DummySSLSocketFactory.getDefault().createSocket(
+            greenMail.getImaps().getBindTo(), greenMail.getImaps().getPort());
+        try (RawImapClient client = new RawImapClient(sslSocket)) {
+            assertThat(client.readLine()).startsWith("* OK");
+
+            client.sendRaw("a1 STARTTLS" + CRLF + "a2 NOOP" + CRLF);
+
+            assertThat(client.readLine()).isEqualTo("a1 BAD TLS already active");
+            assertThat(client.readLine()).startsWith("a2 OK ");
+        }
+    }
+
+    @Test
+    public void startTlsClosesCleanlyWhenClientSendsPlaintextInsteadOfTlsHandshake() throws IOException {
+        try (RawImapClient client = new RawImapClient(
+                greenMail.getImap().getBindTo(), greenMail.getImap().getPort())) {
+            assertThat(client.readLine()).startsWith("* OK");
+
+            List<String> startTls = client.command("a1", "STARTTLS");
+            assertThat(startTls).containsExactly("a1 OK BEGIN STARTTLS");
+
+            // Send plaintext instead of a TLS ClientHello
+            client.sendRaw("a2 NOOP" + CRLF);
+
+            // Server must fail the TLS handshake and close without executing a2 NOOP
+            List<String> remaining = new ArrayList<>();
+            try {
+                String line;
+                while ((line = client.readLine()) != null) {
+                    remaining.add(line);
+                }
+            } catch (IOException expected) {
+                // Connection reset after server TLS alert / close
+            }
+            assertThat(remaining).noneMatch(line -> line.startsWith("a2 "));
+        }
+    }
+
+    @Test
+    public void startTlsClosesCleanlyOnHandshakeTimeoutWithoutSpuriousBye() throws IOException {
+        greenMail.getImap().setClientSocketTimeout(250);
+        try (RawImapClient client = new RawImapClient(
+                greenMail.getImap().getBindTo(), greenMail.getImap().getPort())) {
+            assertThat(client.readLine()).startsWith("* OK");
+
+            List<String> startTls = client.command("a1", "STARTTLS");
+            assertThat(startTls).containsExactly("a1 OK BEGIN STARTTLS");
+
+            // Do not initiate TLS handshake; server must time out cleanly and close without writing plaintext * BYE
+            // (JSSE may emit a binary TLS alert record starting with 0x15 before closing the socket).
+            long startNanos = System.nanoTime();
+            ByteArrayOutputStream trailing = new ByteArrayOutputStream();
+            int b;
+            while ((b = client.readByte()) != -1) {
+                trailing.write(b);
+            }
+            long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+
+            assertThat(elapsedMs).isLessThan(1000L);
+            byte[] bytes = trailing.toByteArray();
+            if (bytes.length > 0) {
+                // TLS alert record content type is 0x15 (21), never plaintext "* BYE"
+                assertThat(bytes[0]).isEqualTo((byte) 0x15);
+            }
+            assertThat(new String(bytes, StandardCharsets.US_ASCII)).doesNotContain("* BYE");
+        }
+    }
+
+    @Test
+    public void startTlsHandlesNullHandlerAndWriteErrorGracefully() {
+        // Null handler -> tagged BAD without NPE
+        ImapSessionImpl nullHandlerSession = new ImapSessionImpl(null, null, null, "127.0.0.1");
+        ByteArrayOutputStream nullOut = new ByteArrayOutputStream();
+        ImapRequestLineReader nullReq = new ImapRequestLineReader(
+            new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), nullOut);
+        ImapResponse nullResp = new ImapResponse(nullOut);
+        nullResp.setTag("A1");
+
+        new StartTlsCommand().process(nullReq, nullResp, nullHandlerSession);
+
+        assertThat(nullOut.toString(StandardCharsets.US_ASCII))
+            .isEqualTo("A1 BAD STARTTLS not available" + CRLF);
+
+        // Write error on OK response -> close connection without attempting TLS upgrade
+        AtomicBoolean upgraded = new AtomicBoolean(false);
+        AtomicBoolean closed = new AtomicBoolean(false);
+        ImapHandler handler = new ImapHandler(null, null, new Socket(), ServerSetupTest.IMAP) {
+            @Override
+            public void upgradeConnectionToSsl() {
+                upgraded.set(true);
+            }
+
+            @Override
+            public void close() {
+                closed.set(true);
+                super.close();
+            }
+        };
+        OutputStream brokenOut = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("Broken pipe");
+            }
+        };
+        ImapSessionImpl session = new ImapSessionImpl(null, null, handler, "127.0.0.1");
+        ImapRequestLineReader req = new ImapRequestLineReader(
+            new ByteArrayInputStream(CRLF.getBytes(StandardCharsets.US_ASCII)), brokenOut);
+        ImapResponse resp = new ImapResponse(brokenOut);
+        resp.setTag("A2");
+
+        new StartTlsCommand().process(req, resp, session);
+
+        assertThat(upgraded).isFalse();
+        assertThat(closed).isTrue();
+    }
+
     private static final class RawImapClient implements AutoCloseable {
         private Socket socket;
         private InputStream in;
@@ -233,6 +440,11 @@ public class StartTlsCommandTest {
             this.out = sslSocket.getOutputStream();
         }
 
+        void sendRaw(String raw) throws IOException {
+            out.write(raw.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+        }
+
         List<String> command(String tag, String cmd) throws IOException {
             out.write((tag + " " + cmd + CRLF).getBytes(StandardCharsets.US_ASCII));
             out.flush();
@@ -245,6 +457,10 @@ public class StartTlsCommandTest {
                 }
             }
             return lines;
+        }
+
+        int readByte() throws IOException {
+            return in.read();
         }
 
         /**

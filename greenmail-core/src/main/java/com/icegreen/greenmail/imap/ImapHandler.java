@@ -15,6 +15,7 @@ import com.icegreen.greenmail.util.LoggingOutputStream;
 import com.icegreen.greenmail.util.ServerSetup;
 
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSocket;
 import java.io.*;
 import java.net.Socket;
 import java.net.SocketException;
@@ -96,8 +97,21 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
     }
 
     public void upgradeConnectionToSsl() throws IOException {
+        final SSLSocket sslSocket;
         synchronized (closeMonitor) {
-            super.upgradeToSsl(); // AbstractSocketProtocolHandler.upgradeToSsl
+            sslSocket = (SSLSocket) super.upgradeToSsl(); // AbstractSocketProtocolHandler.upgradeToSsl
+            // Clear stream/response references while the TLS handshake runs so concurrent
+            // forced closes close the socket instead of writing * BYE before handshake completes.
+            ins = null;
+            outs = null;
+            response = null;
+        }
+        // Perform the TLS handshake outside closeMonitor so close()/shutdown can interrupt it.
+        sslSocket.startHandshake();
+        synchronized (closeMonitor) {
+            if (isQuitting() || socket != sslSocket || sslSocket.isClosed()) {
+                throw new SocketException("Socket is closed");
+            }
             ins = prepareInputStream();
             outs = prepareOutputStream();
             response = new ImapResponse(outs);
