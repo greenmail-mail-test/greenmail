@@ -65,22 +65,23 @@ public class Rfc822MessageTest {
 
         try (final IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");
-            Folder inboxFolder = store.getFolder("INBOX");
-            inboxFolder.open(Folder.READ_WRITE);
-            Message[] messages = inboxFolder.getMessages();
-            MimeMessage msg = (MimeMessage) messages[0];
-            assertThat(msg.getContentType()).startsWith("multipart/mixed");
-            Multipart multipartReceived = (Multipart) msg.getContent();
-            assertThat(multipartReceived.getContentType()).startsWith("multipart/mixed");
-            MimeBodyPart mimeBodyPartReceived = (MimeBodyPart) multipartReceived.getBodyPart(0);
-            assertThat(mimeBodyPartReceived.getContentType().toLowerCase()).startsWith("message/rfc822");
+            try (Folder inboxFolder = store.getFolder("INBOX")) {
+                inboxFolder.open(Folder.READ_WRITE);
+                Message[] messages = inboxFolder.getMessages();
+                MimeMessage msg = (MimeMessage) messages[0];
+                assertThat(msg.getContentType()).startsWith("multipart/mixed");
+                Multipart multipartReceived = (Multipart) msg.getContent();
+                assertThat(multipartReceived.getContentType()).startsWith("multipart/mixed");
+                MimeBodyPart mimeBodyPartReceived = (MimeBodyPart) multipartReceived.getBodyPart(0);
+                assertThat(mimeBodyPartReceived.getContentType().toLowerCase()).startsWith("message/rfc822");
 
-            MimeMessage msgAttached = (MimeMessage) mimeBodyPartReceived.getContent();
-            assertThat(msgAttached.getContentType().toLowerCase()).startsWith("text/plain");
-            assertThat(msgAttached.getRecipients(Message.RecipientType.TO)).isEqualTo(msgToBeForwarded.getRecipients(Message.RecipientType.TO));
-            assertThat(msgAttached.getFrom()).isEqualTo(msgToBeForwarded.getFrom());
-            assertThat(msgAttached.getSubject()).isEqualTo(msgToBeForwarded.getSubject());
-            assertThat(msgAttached.getContent()).isEqualTo(msgToBeForwarded.getContent());
+                MimeMessage msgAttached = (MimeMessage) mimeBodyPartReceived.getContent();
+                assertThat(msgAttached.getContentType().toLowerCase()).startsWith("text/plain");
+                assertThat(msgAttached.getRecipients(Message.RecipientType.TO)).isEqualTo(msgToBeForwarded.getRecipients(Message.RecipientType.TO));
+                assertThat(msgAttached.getFrom()).isEqualTo(msgToBeForwarded.getFrom());
+                assertThat(msgAttached.getSubject()).isEqualTo(msgToBeForwarded.getSubject());
+                assertThat(msgAttached.getContent()).isEqualTo(msgToBeForwarded.getContent());
+            }
         }
     }
 }

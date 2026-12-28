@@ -32,7 +32,7 @@ public class LargeMessageTest {
         GreenMailUtil.sendAttachmentEmail(to, "from@localhost", "Subject", createLargeString(),
             createLargeByteArray(), "application/blubb", "file", "descr",
             greenMail.getSmtp().getServerSetup());
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         retrieveAndCheck(greenMail.getPop3(), to);
         retrieveAndCheck(greenMail.getImap(), to);
@@ -43,7 +43,7 @@ public class LargeMessageTest {
         String to = "to@localhost";
         GreenMailUtil.sendMessageBody(to, "from@localhost", "Subject", createLargeByteArray(), "application/blubb",
             greenMail.getSmtp().getServerSetup());
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         retrieveAndCheckBody(greenMail.getPop3(), to);
         retrieveAndCheckBody(greenMail.getImap(), to);

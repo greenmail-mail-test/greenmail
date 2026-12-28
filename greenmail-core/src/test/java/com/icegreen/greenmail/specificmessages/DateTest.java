@@ -35,7 +35,7 @@ public class DateTest {
         mail.setSentDate(sentDate);
         GreenMailUtil.sendMimeMessage(mail);
 
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         retrieveAndCheck(greenMail.getPop3(), to, sentDate, false);
         retrieveAndCheck(greenMail.getImap(), to, sentDate, true);

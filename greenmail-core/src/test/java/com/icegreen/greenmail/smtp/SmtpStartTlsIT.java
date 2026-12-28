@@ -31,12 +31,12 @@ public class SmtpStartTlsIT {
         Session session = Session.getInstance(props);
         MimeMessage msg = GreenMailUtil.createTextEmail("foo@localhost", "bar@localhost", "test subject", "test body", greenMail.getSmtp().getServerSetup());
 
-        Transport transport = session.getTransport("smtp");
-        transport.connect("foo@localhost", "password");
-        transport.sendMessage(msg, msg.getAllRecipients());
-        transport.close();
+        try (Transport transport = session.getTransport("smtp")) {
+            transport.connect("foo@localhost", "password");
+            transport.sendMessage(msg, msg.getAllRecipients());
+        }
 
-        greenMail.waitForIncomingEmail(1);
+        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
         MimeMessage[] receivedMessages = greenMail.getReceivedMessages();
         assertThat(receivedMessages).hasSize(1);
         assertThat(receivedMessages[0].getSubject()).isEqualTo("test subject");

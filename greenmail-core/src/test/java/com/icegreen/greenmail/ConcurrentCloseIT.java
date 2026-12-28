@@ -44,7 +44,7 @@ public class ConcurrentCloseIT {
         final SenderThread sendThread = new SenderThread();
         try {
             sendThread.start();
-            greenMail.waitForIncomingEmail(3000, 1);
+            assertThat(greenMail.waitForIncomingEmail(3000, 1)).isTrue();
             final MimeMessage[] emails = greenMail.getReceivedMessages();
             assertThat(emails).hasSize(1);
             sendThread.join(10000);

@@ -72,6 +72,12 @@ public class PropertiesBasedGreenMailConfigurationBuilderTest {
 
         assertThat(config).isNotNull();
         assertThat(config.isSieveIgnoreDetailEnabled()).isFalse();
+
+        props = createPropertiesFor(PropertiesBasedGreenMailConfigurationBuilder.GREENMAIL_SIEVE_IGNORE_DETAIL, "true");
+        config = new PropertiesBasedGreenMailConfigurationBuilder().build(props);
+
+        assertThat(config).isNotNull();
+        assertThat(config.isSieveIgnoreDetailEnabled()).isTrue();
     }
 
     @Test

@@ -1603,16 +1603,12 @@ public class ImapProtocolTest {
     }
 
     @Test
-    public void testUidSearchAll() throws MessagingException {
+    public void testUidSearchAllWithEmptyResult() throws MessagingException {
         greenMail.setUser("foo2@localhost", "pwd");
         store.connect("foo2@localhost", "pwd");
         try {
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
             folder.open(Folder.READ_ONLY);
-
-            GreenMailUtil.createTextEmail("foo2@localhost", "foo@localhost",
-                "some subject", "some content",
-                greenMail.getSmtp().getServerSetup());
 
             final IMAPFolder.ProtocolCommand uid_search_all = protocol -> protocol.command("UID SEARCH ALL", null);
 

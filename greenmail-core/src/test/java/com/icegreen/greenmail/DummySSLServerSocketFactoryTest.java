@@ -17,10 +17,13 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -34,14 +37,25 @@ import java.util.Date;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class DummySSLServerSocketFactoryTest {
+    private static boolean addedBouncyCastleProvider;
+
+    @Rule
+    public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
     @BeforeClass
     public static void setUp() {
-        Security.addProvider(new BouncyCastleProvider());
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+            Security.addProvider(new BouncyCastleProvider());
+            addedBouncyCastleProvider = true;
+        }
     }
 
     @AfterClass
     public static void tearDown() {
-        Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
+        if (addedBouncyCastleProvider) {
+            Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
+            addedBouncyCastleProvider = false;
+        }
     }
 
     @After
@@ -104,13 +118,13 @@ public class DummySSLServerSocketFactoryTest {
             new Certificate[]{cert});
 
         // Save to file
-        final String filename = "testLoadKeyStoreViaSystemProperty." + testKs.getType();
-        try (FileOutputStream fos = new FileOutputStream(filename)) {
+        final File keystoreFile = temporaryFolder.newFile("testLoadKeyStoreViaSystemProperty." + testKs.getType());
+        try (FileOutputStream fos = new FileOutputStream(keystoreFile)) {
             testKs.store(fos, storePassword.toCharArray());
         }
 
         try {
-            System.setProperty(DummySSLServerSocketFactory.GREENMAIL_KEYSTORE_FILE_PROPERTY, filename);
+            System.setProperty(DummySSLServerSocketFactory.GREENMAIL_KEYSTORE_FILE_PROPERTY, keystoreFile.getAbsolutePath());
             System.setProperty(DummySSLServerSocketFactory.GREENMAIL_KEYSTORE_PASSWORD_PROPERTY, storePassword);
             if (null != keyPassword) {
                 System.setProperty(DummySSLServerSocketFactory.GREENMAIL_KEY_PASSWORD_PROPERTY, keyPassword);
@@ -123,6 +137,7 @@ public class DummySSLServerSocketFactoryTest {
         } finally {
             System.clearProperty(DummySSLServerSocketFactory.GREENMAIL_KEYSTORE_FILE_PROPERTY);
             System.clearProperty(DummySSLServerSocketFactory.GREENMAIL_KEYSTORE_PASSWORD_PROPERTY);
+            System.clearProperty(DummySSLServerSocketFactory.GREENMAIL_KEY_PASSWORD_PROPERTY);
         }
     }
 

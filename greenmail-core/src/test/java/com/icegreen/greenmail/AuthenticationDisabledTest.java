@@ -38,7 +38,7 @@ public class AuthenticationDisabledTest {
         assertThat(emails[0].getSubject()).isEqualTo(subject);
         assertThat(emails[0].getContent()).isEqualTo(body);
 
-        greenMail.waitForIncomingEmail(5000, 1);
+        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         try (Retriever retriever = new Retriever(greenMail.getImap())) {
             Message[] messages = retriever.getMessages(to);
@@ -52,8 +52,6 @@ public class AuthenticationDisabledTest {
     public void testReceiveWithAuthDisabled() {
         final String to = "to@localhost";
 
-        greenMail.waitForIncomingEmail(500, 1);
-
         try (Retriever retriever = new Retriever(greenMail.getImap())) {
             Message[] messages = retriever.getMessages(to);
             assertThat(messages).isEmpty();
@@ -64,8 +62,6 @@ public class AuthenticationDisabledTest {
     public void testReceiveWithAuthDisabledAndProvisionedUser() {
         final String to = "to@localhost";
         greenMail.setUser(to, to, "secret");
-
-        greenMail.waitForIncomingEmail(500, 1);
 
         try (Retriever retriever = new Retriever(greenMail.getImap())) {
             Message[] messages = retriever.getMessages(to);

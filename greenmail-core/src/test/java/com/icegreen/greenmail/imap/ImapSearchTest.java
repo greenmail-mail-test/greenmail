@@ -29,8 +29,8 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
-import static junit.framework.TestCase.fail;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * @author Wael Chatila
@@ -161,7 +161,7 @@ public class ImapSearchTest {
             assertThat(m3).isSameAs(imapMessages[1]);
 
             // OrTerm : no matching
-            imapMessages = imapFolder.search(new AndTerm(new SubjectTerm("nothing"), new SubjectTerm("nil")));
+            imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("nothing"), new SubjectTerm("nil")));
             assertThat(imapMessages).isEmpty();
 
             //Search AndTerm - Search Subject which contains test0Search AND test1Search
@@ -393,15 +393,10 @@ public class ImapSearchTest {
         testDateTerm(imapFolder, new ReceivedDateTerm(ComparisonTerm.LE, getSampleDate(2)), m[4]);
     }
 
-    // Test an unsupported search term for exception. Should be ignored.
     @Test
-    public void testUnsupportedSearchWarnsButDoesNotThrowException() {
-        try {
-            SearchKey.valueOf("SENTDATE");
-            fail("Expected IAE for unimplemented search");
-        } catch (IllegalArgumentException ex) {
-            // Expected
-        }
+    public void testUnsupportedSearchThrowsIllegalArgumentException() {
+        assertThatThrownBy(() -> SearchKey.valueOf("SENTDATE"))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     private Date getSampleDate(int day) {

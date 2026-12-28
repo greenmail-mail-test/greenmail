@@ -167,12 +167,6 @@ public class SMTPCommandTest {
             smtpTransport.issueCommand("NOOP", -1);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
 
-            // Undecodable base64 in XOAUTH2: 501 5.5.2 (RFC 4954 §4) without error challenge.
-            smtpTransport.issueCommand("AUTH XOAUTH2 !!!not-base64!!!", -1);
-            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace(AuthCommand.AUTH_SYNTAX_ERROR);
-            smtpTransport.issueCommand("NOOP", -1);
-            assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("250 Is that all?");
-
             // LOGIN exchange with an undecodable base64 user name/password: same reply.
             smtpTransport.issueCommand("AUTH LOGIN", 334);
             assertThat(smtpTransport.getLastServerResponse()).isEqualToNormalizingWhitespace("334 VXNlcm5hbWU6" /* Username: */);

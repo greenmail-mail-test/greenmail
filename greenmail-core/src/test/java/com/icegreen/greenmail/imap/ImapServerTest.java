@@ -174,11 +174,11 @@ public class ImapServerTest {
                  assertThat(quotas[0].resources).isNotNull();
                  assertThat(quotas[0].resources).hasSize(2);
                  assertThat(quotas[0].quotaRoot).isEqualTo(testQuota.quotaRoot);
-                 assertThat(testQuota.resources[0].name).isEqualTo("STORAGE");
-                 assertThat(testQuota.resources[0].limit).isEqualTo(quotas[0].resources[0].limit);
+                 assertThat(quotas[0].resources[0].name).isEqualTo("STORAGE");
+                 assertThat(quotas[0].resources[0].limit).isEqualTo(testQuota.resources[0].limit);
                  assertThat(quotas[0].resources[0].usage).isEqualTo(12L);
-                 assertThat(testQuota.resources[1].name).isEqualTo("MESSAGES");
-                 assertThat(testQuota.resources[1].limit).isEqualTo(quotas[0].resources[1].limit);
+                 assertThat(quotas[0].resources[1].name).isEqualTo("MESSAGES");
+                 assertThat(quotas[0].resources[1].limit).isEqualTo(testQuota.resources[1].limit);
                  assertThat(quotas[0].resources[1].usage).isEqualTo(1L);
 
                  quotas = store.getQuota("");
@@ -542,7 +542,7 @@ public class ImapServerTest {
             assertThat(messages).hasSize(1);
             Message message = messages[0];
 
-            assert inboxFolder instanceof UIDFolder;
+            assertThat(inboxFolder).isInstanceOf(UIDFolder.class);
             UIDFolder uidFolder = (UIDFolder) inboxFolder;
             long uid = uidFolder.getUID(message);
             assertThat(uidFolder.getMessageByUID(uid)).isEqualTo(message);
@@ -659,7 +659,7 @@ public class ImapServerTest {
             assertThat(messages).hasSize(2);
             Message message = messages[1];
 
-            assert inboxFolder instanceof UIDFolder;
+            assertThat(inboxFolder).isInstanceOf(UIDFolder.class);
             UIDFolder uidFolder = (UIDFolder) inboxFolder;
             long uid = uidFolder.getUID(message);
             assertThat(uidFolder.getMessageByUID(uid)).isEqualTo(message);
@@ -800,11 +800,7 @@ public class ImapServerTest {
 
             // Check that valid token works
             store.connect(user.getLogin(), user.getPassword());
-            try {
-                assertThat(store.getFolder("INBOX")).isNotNull();
-            } finally {
-                store.close();
-            }
+            assertThat(store.getFolder("INBOX")).isNotNull();
         }
     }
 }

@@ -57,43 +57,48 @@ public class ImapSequenceNumberExpungeTest {
             user.deliver(GreenMailUtil.createTextEmail("a@localhost", "b@localhost",
                 "message " + n, "body " + n, greenMail.getSmtp().getServerSetup()));
         }
-        greenMail.waitForIncomingEmail(1000, 10);
+        assertThat(greenMail.waitForIncomingEmail(1000, 10)).isTrue();
 
         Properties props = new Properties();
         Session session = Session.getInstance(props);
         int port = greenMail.getImap().getPort();
 
         // Session A: open folder and fetch messages by UID range 6-10
-        Store storeA = session.getStore("imap");
-        storeA.connect("127.0.0.1", port, "a", "secret");
-        IMAPFolder folderA = (IMAPFolder) storeA.getFolder("INBOX");
-        folderA.open(Folder.READ_WRITE);
+        try (Store storeA = session.getStore("imap")) {
+            storeA.connect("127.0.0.1", port, "a", "secret");
+            try (IMAPFolder folderA = (IMAPFolder) storeA.getFolder("INBOX")) {
+                folderA.open(Folder.READ_WRITE);
 
-        // Session B: expunge message 1
-        Store storeB = session.getStore("imap");
-        storeB.connect("127.0.0.1", port, "a", "secret");
-        Folder folderB = storeB.getFolder("INBOX");
-        folderB.open(Folder.READ_WRITE);
-        folderB.getMessage(1).setFlag(jakarta.mail.Flags.Flag.DELETED, true);
-        folderB.close(true);
+                // Session B: expunge message 1
+                try (Store storeB = session.getStore("imap")) {
+                    storeB.connect("127.0.0.1", port, "a", "secret");
+                    Folder folderB = storeB.getFolder("INBOX");
+                    folderB.open(Folder.READ_WRITE);
+                    try {
+                        folderB.getMessage(1).setFlag(jakarta.mail.Flags.Flag.DELETED, true);
+                        folderB.close(true);
+                    } finally {
+                        if (folderB.isOpen()) {
+                            folderB.close(false);
+                        }
+                    }
+                }
 
-        // Session A: fetch by UID range 6-10
-        Message[] messages = folderA.getMessagesByUID(6, 10);
+                // Session A: fetch by UID range 6-10
+                Message[] messages = folderA.getMessagesByUID(6, 10);
 
-        // Each message should retain its original UID-to-subject mapping
-        // UID 6 -> "message 6", UID 7 -> "message 7", etc.
-        for (int i = 0; i < messages.length; i++) {
-            long uid = folderA.getUID(messages[i]);
-            String subject = messages[i].getSubject();
-            int expectedUid = 6 + i;
-            assertThat(subject)
-                .as("UID %d should map to 'message %d', but got '%s'", uid, expectedUid, subject)
-                .isEqualTo("message " + expectedUid);
+                // Each message should retain its original UID-to-subject mapping
+                // UID 6 -> "message 6", UID 7 -> "message 7", etc.
+                for (int i = 0; i < messages.length; i++) {
+                    long uid = folderA.getUID(messages[i]);
+                    String subject = messages[i].getSubject();
+                    int expectedUid = 6 + i;
+                    assertThat(subject)
+                        .as("UID %d should map to 'message %d', but got '%s'", uid, expectedUid, subject)
+                        .isEqualTo("message " + expectedUid);
+                }
+            }
         }
-
-        folderA.close(false);
-        storeA.close();
-        storeB.close();
     }
 
     /**
@@ -113,48 +118,53 @@ public class ImapSequenceNumberExpungeTest {
             user.deliver(GreenMailUtil.createTextEmail("a@localhost", "b@localhost",
                 "message " + n, "body " + n, greenMail.getSmtp().getServerSetup()));
         }
-        greenMail.waitForIncomingEmail(1000, 10);
+        assertThat(greenMail.waitForIncomingEmail(1000, 10)).isTrue();
 
         Properties props = new Properties();
         Session session = Session.getInstance(props);
         int port = greenMail.getImap().getPort();
 
         // Session A: open folder
-        Store storeA = session.getStore("imap");
-        storeA.connect("127.0.0.1", port, "a", "secret");
-        IMAPFolder folderA = (IMAPFolder) storeA.getFolder("INBOX");
-        folderA.open(Folder.READ_WRITE);
+        try (Store storeA = session.getStore("imap")) {
+            storeA.connect("127.0.0.1", port, "a", "secret");
+            try (IMAPFolder folderA = (IMAPFolder) storeA.getFolder("INBOX")) {
+                folderA.open(Folder.READ_WRITE);
 
-        // Session B: expunge message 1
-        Store storeB = session.getStore("imap");
-        storeB.connect("127.0.0.1", port, "a", "secret");
-        Folder folderB = storeB.getFolder("INBOX");
-        folderB.open(Folder.READ_WRITE);
-        folderB.getMessage(1).setFlag(jakarta.mail.Flags.Flag.DELETED, true);
-        folderB.close(true);
+                // Session B: expunge message 1
+                try (Store storeB = session.getStore("imap")) {
+                    storeB.connect("127.0.0.1", port, "a", "secret");
+                    Folder folderB = storeB.getFolder("INBOX");
+                    folderB.open(Folder.READ_WRITE);
+                    try {
+                        folderB.getMessage(1).setFlag(jakarta.mail.Flags.Flag.DELETED, true);
+                        folderB.close(true);
+                    } finally {
+                        if (folderB.isOpen()) {
+                            folderB.close(false);
+                        }
+                    }
+                }
 
-        // Session A: fetch with UID profile to trigger UID FETCH
-        FetchProfile fp = new FetchProfile();
-        fp.add(FetchProfile.Item.ENVELOPE);
-        fp.add(UIDFolder.FetchProfileItem.UID);
+                // Session A: fetch with UID profile to trigger UID FETCH
+                FetchProfile fp = new FetchProfile();
+                fp.add(FetchProfile.Item.ENVELOPE);
+                fp.add(UIDFolder.FetchProfileItem.UID);
 
-        // First fetch a range to trigger the renumbering issue
-        Message[] range = folderA.getMessagesByUID(6, 10);
-        folderA.fetch(range, fp);
+                // First fetch a range to trigger the renumbering issue
+                Message[] range = folderA.getMessagesByUID(6, 10);
+                folderA.fetch(range, fp);
 
-        // Now getMessagesByUID(1, 10) triggers UID FETCH 1:10 (UID)
-        // which sends FETCH lines in new numbers, then * 1 EXPUNGE
-        folderA.getMessagesByUID(1, 10);
+                // Now getMessagesByUID(1, 10) triggers UID FETCH 1:10 (UID)
+                // which sends FETCH lines in new numbers, then * 1 EXPUNGE
+                folderA.getMessagesByUID(1, 10);
 
-        // getMessageByUID(6) should return "message 6", not "message 5"
-        Message m = folderA.getMessageByUID(6);
-        assertThat(m.getSubject())
-            .as("getMessageByUID(6) should return 'message 6', not 'message 5'")
-            .isEqualTo("message 6");
-
-        folderA.close(false);
-        storeA.close();
-        storeB.close();
+                // getMessageByUID(6) should return "message 6", not "message 5"
+                Message m = folderA.getMessageByUID(6);
+                assertThat(m.getSubject())
+                    .as("getMessageByUID(6) should return 'message 6', not 'message 5'")
+                    .isEqualTo("message 6");
+            }
+        }
     }
 
     /**
@@ -170,7 +180,7 @@ public class ImapSequenceNumberExpungeTest {
             user.deliver(GreenMailUtil.createTextEmail("a@localhost", "b@localhost",
                 "message " + n, "body " + n, greenMail.getSmtp().getServerSetup()));
         }
-        greenMail.waitForIncomingEmail(1000, 4);
+        assertThat(greenMail.waitForIncomingEmail(1000, 4)).isTrue();
 
         String host = greenMail.getImap().getBindTo();
         int port = greenMail.getImap().getPort();
