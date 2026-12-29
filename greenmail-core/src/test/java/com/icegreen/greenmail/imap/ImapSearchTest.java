@@ -305,7 +305,7 @@ public class ImapSearchTest {
 
         try (Store store = greenMail.getImap().createStore()) {
             store.connect("to1@localhost", "pwd");
-            Folder inbox = store.getFolder("INBOX");
+            IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
             inbox.open(Folder.READ_ONLY);
             Message[] m = inbox.getMessages();
             Date day = getSampleDate(5);
@@ -316,6 +316,10 @@ public class ImapSearchTest {
                 .as("SENTSINCE").containsExactlyInAnyOrder(m[0], m[2]);
             softly.assertThat(inbox.search(new SentDateTerm(ComparisonTerm.LT, day)))
                 .as("SENTBEFORE").containsExactly(m[1]);
+            assertSearchResponse(softly, inbox, "SENTON 5-Jan-2010", "* SEARCH 1 3");
+            assertSearchResponse(softly, inbox, "SENTSINCE 5-Jan-2010", "* SEARCH 1 3");
+            assertSearchResponse(softly, inbox, "SENTBEFORE 5-Jan-2010", "* SEARCH 2");
+            assertSearchResponse(softly, inbox, "NOT SENTON 5-Jan-2010", "* SEARCH 2");
             softly.assertAll();
         }
     }
