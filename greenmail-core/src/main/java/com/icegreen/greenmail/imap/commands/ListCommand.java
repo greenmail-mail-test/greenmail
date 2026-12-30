@@ -6,19 +6,21 @@
  */
 package com.icegreen.greenmail.imap.commands;
 
+import com.icegreen.greenmail.imap.ImapHostManager;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.user.GreenMailUser;
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxDecoder; // NOSONAR
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxEncoder; // NOSONAR
 
 import java.util.Collection;
 
 /**
- * Handles processing for the LIST imap command.
+ * Handles processing for the {@code LIST} IMAP command (RFC 3501 §§6.3.8, 7.2.2).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -26,14 +28,14 @@ class ListCommand extends AuthenticatedStateCommand {
     public static final String NAME = "LIST";
     public static final String ARGS = "<reference-name> <mailbox-name-with-wildcards>";
 
-    private ListCommandParser listParser = new ListCommandParser();
+    private static final ListCommandParser LIST_PARSER = new ListCommandParser();
 
     ListCommand() {
         super(NAME, ARGS);
     }
 
     ListCommand(String name) {
-        super(name, null);
+        super(name, ARGS);
     }
 
     /**
@@ -44,16 +46,24 @@ class ListCommand extends AuthenticatedStateCommand {
                              ImapResponse response,
                              ImapSession session)
             throws ProtocolException, FolderException {
-        String referenceName = listParser.mailbox(request);
-        String mailboxPattern = listParser.listMailbox(request);
-        listParser.endLine(request);
+        String rawReferenceName = LIST_PARSER.rawMailbox(request);
+        String rawMailboxPattern = LIST_PARSER.rawListMailbox(request);
+        LIST_PARSER.endLine(request);
 
-        if (mailboxPattern.isEmpty()) {
+        ImapHostManager host = getHost(session);
+        GreenMailUser user = session.getUser();
+        if (user == null) {
+            throw new FolderException("No authenticated user");
+        }
+        char hierarchyDelimiter = host.getHierarchyDelimiter();
+        String referenceName = decodeMailboxName(rawReferenceName);
+
+        if (rawMailboxPattern.isEmpty()) {
             // RFC 3501 §6.3.8: An empty mailbox name argument is a special request to
             // return the hierarchy delimiter and the root name of the reference argument.
             String rootName = "";
             if (referenceName.startsWith(NAMESPACE_PREFIX)) {
-                int firstDelimiter = referenceName.indexOf(HIERARCHY_DELIMITER_CHAR);
+                int firstDelimiter = referenceName.indexOf(hierarchyDelimiter);
                 String referenceRoot = firstDelimiter == -1
                         ? referenceName
                         : referenceName.substring(0, firstDelimiter);
@@ -62,18 +72,17 @@ class ListCommand extends AuthenticatedStateCommand {
                 }
             }
 
-            StringBuilder message = new StringBuilder("(\\Noselect) \"");
-            message.append(session.getHost().getHierarchyDelimiter());
-            message.append("\" ");
-            if (rootName.isEmpty()) {
-                message.append("\"\"");
-            } else {
-                message.append('\"')
-                        .append(CommandParser.escapeQuotedSpecials(BASE64MailboxEncoder.encode(rootName)))
-                        .append('\"');
-            }
-            response.commandResponse(this, message.toString());
+            response.commandResponse(this, formatListResponse(false, hierarchyDelimiter, rootName));
 
+            session.unsolicitedResponses(response);
+            response.commandComplete(this);
+            return;
+        }
+
+        String mailboxPattern = BASE64MailboxDecoder.decode(rawMailboxPattern);
+        if (mailboxPattern.isEmpty()) {
+            // Non-empty malformed modified UTF-7 (e.g. "&") decoded to empty:
+            // never misinterpret as the empty-pattern hierarchy inquiry.
             session.unsolicitedResponses(response);
             response.commandComplete(this);
             return;
@@ -86,8 +95,14 @@ class ListCommand extends AuthenticatedStateCommand {
         // reference name.
         if (mailboxPattern.charAt(0) == NAMESPACE_PREFIX_CHAR) {
             searchPattern = mailboxPattern;
+        } else if (!rawReferenceName.isEmpty() && referenceName.isEmpty()) {
+            // Non-empty malformed modified UTF-7 reference decoded to empty:
+            // do not silently fall back to an empty reference matching all mailboxes.
+            session.unsolicitedResponses(response);
+            response.commandComplete(this);
+            return;
         } else {
-            searchPattern = combineSearchTerms(referenceName, mailboxPattern);
+            searchPattern = combineSearchTerms(referenceName, mailboxPattern, hierarchyDelimiter);
         }
 
         // If the search pattern is relative, need to remove user prefix from results.
@@ -95,35 +110,20 @@ class ListCommand extends AuthenticatedStateCommand {
 
         Collection<MailFolder> mailboxes = doList(session, searchPattern);
 
-        String personalNamespace = USER_NAMESPACE + HIERARCHY_DELIMITER_CHAR +
-                session.getUser().getQualifiedMailboxName();
-        int prefixLength = personalNamespace.length();
+        String personalNamespace = USER_NAMESPACE + hierarchyDelimiter + user.getQualifiedMailboxName();
+        String personalPrefix = personalNamespace + hierarchyDelimiter;
 
         for (final MailFolder folder : mailboxes) {
-            StringBuilder message = new StringBuilder("(");
-            if (!folder.isSelectable()) {
-                message.append("\\Noselect");
-            }
-            message.append(") \"");
-            message.append(HIERARCHY_DELIMITER_CHAR);
-            message.append("\" ");
-
             String mailboxName = folder.getFullName();
             if (removeUserPrefix) {
-                if (mailboxName.length() <= prefixLength) {
+                if (mailboxName.regionMatches(true, 0, personalPrefix, 0, personalPrefix.length())) {
+                    mailboxName = mailboxName.substring(personalPrefix.length());
+                } else if (mailboxName.equalsIgnoreCase(personalNamespace)) {
                     mailboxName = "";
-                } else {
-                    mailboxName = mailboxName.substring(prefixLength + 1);
                 }
             }
 
-            if (mailboxName.isEmpty()) {
-                message.append("\"\"");
-            } else {
-                message.append('\"').append(CommandParser.escapeQuotedSpecials(BASE64MailboxEncoder.encode(mailboxName))).append('\"');
-            }
-
-            response.commandResponse(this, message.toString());
+            response.commandResponse(this, formatListResponse(folder.isSelectable(), hierarchyDelimiter, mailboxName));
         }
 
         session.unsolicitedResponses(response);
@@ -131,53 +131,81 @@ class ListCommand extends AuthenticatedStateCommand {
     }
 
     protected Collection<MailFolder> doList(ImapSession session, String searchPattern) throws FolderException {
-        return session.getHost().listMailboxes(session.getUser(), searchPattern);
+        return getHost(session).listMailboxes(session.getUser(), searchPattern);
     }
 
-    private String combineSearchTerms(String referenceName, String mailboxMatch) {
-
-        // Otherwise, combine the referenceName and mailbox name.
-        StringBuilder buffer = new StringBuilder(mailboxMatch);
-
-        // Make sure the 2 strings are joined by only one HIERARCHY_DELIMITER_CHAR
-        if (referenceName.endsWith(HIERARCHY_DELIMITER)) {
-            if (buffer.charAt(0) == HIERARCHY_DELIMITER_CHAR) {
-                buffer.deleteCharAt(0);
-            }
-        } else {
-            if ((buffer.charAt(0) != HIERARCHY_DELIMITER_CHAR) && (!referenceName.isEmpty())) {
-                buffer.insert(0, HIERARCHY_DELIMITER_CHAR);
-            }
+    private static String decodeMailboxName(String raw) {
+        if (raw.equalsIgnoreCase(INBOX_NAME)) {
+            return INBOX_NAME;
         }
+        return BASE64MailboxDecoder.decode(raw);
+    }
 
-        buffer.insert(0, referenceName);
-        return buffer.toString();
+    private static String formatListResponse(boolean selectable, char hierarchyDelimiter, String mailboxName) {
+        StringBuilder message = new StringBuilder("(");
+        if (!selectable) {
+            message.append("\\Noselect");
+        }
+        message.append(") \"");
+        message.append(CommandParser.escapeQuotedSpecials(String.valueOf(hierarchyDelimiter)));
+        message.append("\" ");
+        if (mailboxName.isEmpty()) {
+            message.append("\"\"");
+        } else {
+            message.append('"')
+                    .append(CommandParser.escapeQuotedSpecials(BASE64MailboxEncoder.encode(mailboxName)))
+                    .append('"');
+        }
+        return message.toString();
+    }
+
+    private static String combineSearchTerms(String referenceName, String mailboxMatch, char hierarchyDelimiter) {
+        if (referenceName.isEmpty()) {
+            return mailboxMatch;
+        }
+        boolean refEndsWithDelimiter = referenceName.charAt(referenceName.length() - 1) == hierarchyDelimiter;
+        boolean matchStartsWithDelimiter = mailboxMatch.charAt(0) == hierarchyDelimiter;
+        if (refEndsWithDelimiter && matchStartsWithDelimiter) {
+            return referenceName + mailboxMatch.substring(1);
+        }
+        if (!refEndsWithDelimiter && !matchStartsWithDelimiter) {
+            return referenceName + hierarchyDelimiter + mailboxMatch;
+        }
+        return referenceName + mailboxMatch;
     }
 
     private static class ListCommandParser extends CommandParser {
+        private final CharacterValidator listCharValidator = new ListCharValidator();
+
         /**
-         * Reads an argument of type "list_mailbox" from the request, which is
-         * the second argument for a LIST or LSUB command. Valid values are a "string"
-         * argument, an "atom" with wildcard characters.
-         *
-         * @return An argument of type "list_mailbox"
+         * Reads the raw {@code mailbox} reference argument before modified UTF-7 decoding.
          */
-        public String listMailbox(ImapRequestLineReader request) throws ProtocolException {
+        public String rawMailbox(ImapRequestLineReader request) throws ProtocolException {
+            return astring(request);
+        }
+
+        /**
+         * Reads the raw {@code list-mailbox} pattern argument (RFC 3501 §9:
+         * {@code 1*list-char / string}) before modified UTF-7 decoding.
+         *
+         * @return raw {@code list-mailbox} argument
+         */
+        public String rawListMailbox(ImapRequestLineReader request) throws ProtocolException {
             char next = request.nextWordChar();
-            String name;
             switch (next) {
-                case '"':
-                    name = consumeQuoted(request);
+                case '"': {
+                    String name = consumeQuoted(request);
                     validateQuotedOrLiteralDelimiter(request);
-                    break;
-                case '{':
-                    name = consumeLiteral(request);
+                    return name;
+                }
+                case '{': {
+                    String name = consumeLiteral(request);
                     validateQuotedOrLiteralDelimiter(request);
-                    break;
+                    return name;
+                }
                 default:
-                    name = consumeWord(request, new ListCharValidator());
+                    return consumeWord(request, listCharValidator);
             }
-            return BASE64MailboxDecoder.decode(name);
         }
 
         private class ListCharValidator extends AstringCharValidator {
