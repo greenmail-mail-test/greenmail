@@ -13,6 +13,7 @@ import jakarta.mail.BodyPart;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Multipart;
 import jakarta.mail.Part;
+import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -237,6 +238,12 @@ public class UserManager {
             } else if (part.getContent() instanceof Multipart) {
                 stripAttachmentParts((Multipart) part.getContent());
             }
+        }
+        if (multipart.getCount() == 0) {
+            // RFC 2046 5.1 requires at least one body part, and an empty multipart can not be written
+            BodyPart emptyText = new MimeBodyPart();
+            emptyText.setText("");
+            multipart.addBodyPart(emptyText);
         }
     }
 
