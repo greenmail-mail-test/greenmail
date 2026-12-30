@@ -79,10 +79,11 @@ class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         session.unsolicitedResponses(response);
         // RFC 4315 §3: COPYUID uid-sets must be non-empty; omit COPYUID when no messages were copied.
+        ImapCommand responseCmd = responseCommand(useUids);
         if (uidsFilteredByIdSet.isEmpty()) {
-            response.commandComplete(this);
+            response.commandComplete(responseCmd);
         } else {
-            response.commandComplete(this, generateCopyUidResponseCode(toFolder, uidsFilteredByIdSet, uidsAfterAction));
+            response.commandComplete(responseCmd, generateCopyUidResponseCode(toFolder, uidsFilteredByIdSet, uidsAfterAction));
         }
     }
 

@@ -12,9 +12,9 @@ import jakarta.mail.search.SearchTerm;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
+import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
-import com.icegreen.greenmail.store.MailFolder;
 
 /**
  * Handles processing for the SEARCH imap command.
@@ -51,7 +51,8 @@ class SearchCommand extends SelectedStateCommand implements UidEnabledCommand {
             searchTerm = searchParser.searchTerm(request);
         } catch (UnsupportedCharsetException e) {
             // Not supported => return "NO [BADCHARSET]" (RFC 3501 §6.4.4)
-            response.commandFailed(this, "BADCHARSET", "Search command does not support charset " + e.getMessage());
+            response.commandFailed(responseCommand(useUids), "BADCHARSET",
+                    "Search command does not support charset " + e.getMessage());
             return;
         } catch (IllegalArgumentException ex) {
             // Not support => return "BAD"
@@ -61,33 +62,33 @@ class SearchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         if (null == searchTerm) {
             log.warn("Ignoring unsupported search command");
-            response.commandComplete(this);
+            response.commandComplete(responseCommand(useUids));
             return;
         }
 
         searchParser.endLine(request);
 
-        MailFolder folder = session.getSelected();
-        long[] uids = folder.search(searchTerm);
+        ImapSessionFolder folder = session.getSelected();
+        if (folder == null || folder.getUnderlyingFolder() == null) {
+            if (!isSessionClosing(session)) {
+                response.commandFailed(responseCommand(useUids), "No mailbox selected.");
+            }
+            return;
+        }
+        long[] matchedIds = folder.search(searchTerm, useUids);
         StringBuilder idList = new StringBuilder();
-        for (int i = 0; i < uids.length; i++) {
+        for (int i = 0; i < matchedIds.length; i++) {
             if (i > 0) {
                 idList.append(SP);
             }
-            long uid = uids[i];
-            if (useUids) {
-                idList.append(uid);
-            } else {
-                int msn = folder.getMsn(uid);
-                idList.append(msn);
-            }
+            idList.append(matchedIds[i]);
         }
 
         response.commandResponse(this, idList.toString());
 
         boolean omitExpunged = !useUids;
         session.unsolicitedResponses(response, omitExpunged);
-        response.commandComplete(this);
+        response.commandComplete(responseCommand(useUids));
     }
 
 }

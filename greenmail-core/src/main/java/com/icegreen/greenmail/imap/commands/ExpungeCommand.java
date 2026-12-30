@@ -9,12 +9,14 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
+import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 
 /**
- * Handles processing for the EXPUNGE imap command.
+ * Handles processing for the EXPUNGE imap command
+ * (<a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.3">RFC 3501 §6.4.3</a>).
  * <p>
  * Supports also <a href="https://www.rfc-editor.org/rfc/rfc4315#section-2.1">UID EXPUNGE</a> of UIDPLUS extension.
  *
@@ -22,9 +24,16 @@ import com.icegreen.greenmail.store.MailFolder;
  */
 public class ExpungeCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "EXPUNGE";
+    public static final String ARGS = null;
+    private static final String UID_ARGS = "<sequence-set>";
 
     ExpungeCommand() {
-        super(NAME, "<message-set>");
+        super(NAME, ARGS);
+    }
+
+    @Override
+    protected String getUidArgSyntax() {
+        return UID_ARGS;
     }
 
     /**
@@ -49,25 +58,40 @@ public class ExpungeCommand extends SelectedStateCommand implements UidEnabledCo
             idSet = parser.parseIdRange(request);
         }
         parser.endLine(request);
-
-        if (session.getSelected().isReadonly()) {
-            response.commandFailed(this, "Mailbox selected read only.");
+        if (isSessionClosing(session)) {
             return;
         }
 
-        MailFolder folder = session.getSelected();
+        ImapCommand responseCmd = responseCommand(useUids);
+        ImapSessionFolder selected = session.getSelected();
+        MailFolder backingFolder = selected != null ? selected.getUnderlyingFolder() : null;
+        if (selected == null || backingFolder == null) {
+            if (!isSessionClosing(session)) {
+                response.commandFailed(responseCmd, "No mailbox selected.");
+            }
+            return;
+        }
+
+        if (selected.isReadonly()) {
+            response.commandFailed(responseCmd, "Mailbox selected read only.");
+            return;
+        }
+
         if (log.isDebugEnabled() && useUids) {
-            log.debug("Expunging messages matching uids {} from {}", IdRange.idRangesToString(idSet) ,folder.getFullName());
+            log.debug("Expunging messages matching uids {} from {}",
+                    IdRange.idRangesToString(idSet), backingFolder.getFullName());
         }
 
         if (useUids) {
-            folder.expunge(idSet);
+            backingFolder.expunge(idSet);
         } else {
-            folder.expunge();
+            backingFolder.expunge();
         }
 
-        session.unsolicitedResponses(response);
-        response.commandComplete(this);
+        if (!isSessionClosing(session)) {
+            session.unsolicitedResponses(response);
+            response.commandComplete(responseCmd);
+        }
     }
 }
 

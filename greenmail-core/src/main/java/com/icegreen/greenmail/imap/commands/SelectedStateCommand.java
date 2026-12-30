@@ -6,6 +6,7 @@
  */
 package com.icegreen.greenmail.imap.commands;
 
+import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.imap.ProtocolException;
@@ -30,13 +31,28 @@ abstract class SelectedStateCommand extends CommandTemplate {
         return state == ImapSessionState.SELECTED;
     }
 
+    /**
+     * Returns the command identity for tagged completion/failure responses: {@code this} for
+     * plain invocation, or a {@code UID <name>} wrapper when invoked via {@link UidCommand}.
+     */
+    protected final ImapCommand responseCommand(boolean useUids) {
+        return useUids ? UidCommand.uidNamed(this) : this;
+    }
+
+    /**
+     * Returns the argument syntax when invoked via {@link UidCommand} (defaults to {@link #getArgSyntax()}).
+     */
+    protected String getUidArgSyntax() {
+        return getArgSyntax();
+    }
+
+    protected boolean isSessionClosing(ImapSession session) {
+        return session.getState() == ImapSessionState.LOGOUT
+                || (session.getHandler() != null && session.getHandler().isQuitting());
+    }
+
     protected boolean includes(IdRange[] idSet, long id) {
-        for (IdRange idRange : idSet) {
-            if (idRange.includes(id)) {
-                return true;
-            }
-        }
-        return false;
+        return IdRange.containsUid(idSet, id, false);
     }
 
     /**
@@ -44,7 +60,7 @@ abstract class SelectedStateCommand extends CommandTemplate {
      * as per <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8">rfc3501#section-6.4.8</a>
      */
     protected boolean includes(IdRange[] idSet, long id, boolean isLastMessage) {
-        return includes(idSet, id) || (isLastMessage && includes(idSet, IdRange.VALUE_WILDCARD));
+        return IdRange.containsUid(idSet, id, isLastMessage);
     }
 
     /**
@@ -54,7 +70,7 @@ abstract class SelectedStateCommand extends CommandTemplate {
      * ({@code nz-number}) must be rejected with a tagged {@code BAD} response.
      */
     protected void validateMsnSequenceSet(IdRange[] idSet, ImapSessionFolder mailbox) throws ProtocolException {
-        int visibleMessageCount = mailbox.getVisibleMessageCount();
+        int visibleMessageCount = mailbox != null ? mailbox.getVisibleMessageCount() : 0;
         if (visibleMessageCount == 0) {
             throw new ProtocolException("Message sequence set is invalid for an empty mailbox");
         }
