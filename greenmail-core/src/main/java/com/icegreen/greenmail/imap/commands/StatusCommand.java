@@ -12,16 +12,17 @@ import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.user.GreenMailUser;
 import org.eclipse.angus.mail.imap.protocol.BASE64MailboxEncoder; // NOSONAR
 
 /**
- * Handles processing for the STATUS imap command.
+ * Handles processing for the {@code STATUS} IMAP command (RFC 3501 §§6.3.10, 7.2.4).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
 class StatusCommand extends AuthenticatedStateCommand {
     public static final String NAME = "STATUS";
-    public static final String ARGS = "<mailbox> ( <status-data-item>+ )";
+    public static final String ARGS = "<mailbox> (<status-data-item>+)";
 
     private static final String MESSAGES = "MESSAGES";
     private static final String RECENT = "RECENT";
@@ -29,7 +30,7 @@ class StatusCommand extends AuthenticatedStateCommand {
     private static final String UIDVALIDITY = "UIDVALIDITY";
     private static final String UNSEEN = "UNSEEN";
 
-    private StatusCommandParser statusParser = new StatusCommandParser();
+    private static final StatusCommandParser STATUS_PARSER = new StatusCommandParser();
 
     StatusCommand() {
         super(NAME, ARGS);
@@ -43,60 +44,57 @@ class StatusCommand extends AuthenticatedStateCommand {
                              ImapResponse response,
                              ImapSession session)
             throws ProtocolException, FolderException {
-        String mailboxName = statusParser.mailbox(request);
-        StatusDataItems statusDataItems = statusParser.statusDataItems(request);
-        statusParser.endLine(request);
+        String mailboxName = STATUS_PARSER.mailbox(request);
+        StatusDataItems statusDataItems = STATUS_PARSER.statusDataItems(request);
+        STATUS_PARSER.endLine(request);
 
-        MailFolder folder;
-        try {
-            folder = getMailbox(mailboxName, session, true);
-        } catch (FolderException ex) {
+        GreenMailUser user = session.getUser();
+        if (user == null) {
+            throw new FolderException("No authenticated user");
+        }
+
+        MailFolder folder = getHost(session).getFolder(user, mailboxName, false);
+        if (folder == null) {
             response.commandFailed(this, "No such mailbox");
             return;
         }
+        if (!folder.isSelectable()) {
+            // RFC 3501 §§6.3.10, 7.2.2: \Noselect names are hierarchy placeholders, not selectable mailboxes.
+            response.commandFailed(this, "Mailbox is not selectable");
+            return;
+        }
+
+        // Read RECENT and UNSEEN before MESSAGES so concurrent arrivals cannot produce
+        // impossible RECENT > MESSAGES or UNSEEN > MESSAGES values; never reset \Recent.
+        int recentCount = statusDataItems.recent ? folder.getRecentCount(false) : 0;
+        int unseenCount = statusDataItems.unseen ? folder.getUnseenCount() : 0;
+        int messageCount = statusDataItems.messages ? folder.getMessageCount() : 0;
+        long uidNext = statusDataItems.uidNext ? folder.getUIDNext() : 0L;
+        long uidValidity = statusDataItems.uidValidity ? folder.getUidValidity() : 0L;
 
         StringBuilder buffer = new StringBuilder();
-        buffer.append('\"').append(CommandParser.escapeQuotedSpecials(BASE64MailboxEncoder.encode(mailboxName))).append('\"');
-        buffer.append(SP);
-        buffer.append('(');
+        buffer.append('"')
+                .append(CommandParser.escapeQuotedSpecials(BASE64MailboxEncoder.encode(mailboxName)))
+                .append('"')
+                .append(SP)
+                .append('(');
 
         if (statusDataItems.messages) {
-            buffer.append(MESSAGES);
-            buffer.append(SP);
-            buffer.append(folder.getMessageCount());
-            buffer.append(SP);
+            appendStatusItem(buffer, MESSAGES, messageCount);
         }
-
         if (statusDataItems.recent) {
-            buffer.append(RECENT);
-            buffer.append(SP);
-            buffer.append(folder.getRecentCount(false));
-            buffer.append(SP);
+            appendStatusItem(buffer, RECENT, recentCount);
         }
-
         if (statusDataItems.uidNext) {
-            buffer.append(UIDNEXT);
-            buffer.append(SP);
-            buffer.append(folder.getUIDNext());
-            buffer.append(SP);
+            appendStatusItem(buffer, UIDNEXT, uidNext);
         }
-
         if (statusDataItems.uidValidity) {
-            buffer.append(UIDVALIDITY);
-            buffer.append(SP);
-            buffer.append(folder.getUidValidity());
-            buffer.append(SP);
+            appendStatusItem(buffer, UIDVALIDITY, uidValidity);
+        }
+        if (statusDataItems.unseen) {
+            appendStatusItem(buffer, UNSEEN, unseenCount);
         }
 
-        if (statusDataItems.unseen) {
-            buffer.append(UNSEEN);
-            buffer.append(SP);
-            buffer.append(folder.getUnseenCount());
-            buffer.append(SP);
-        }
-        if (buffer.charAt(buffer.length() - 1) == ' ') {
-            buffer.setLength(buffer.length() - 1);
-        }
         buffer.append(')');
         response.commandResponse(this, buffer.toString());
 
@@ -104,25 +102,79 @@ class StatusCommand extends AuthenticatedStateCommand {
         response.commandComplete(this);
     }
 
+    private static void appendStatusItem(StringBuilder buffer, String name, long value) {
+        if (buffer.charAt(buffer.length() - 1) != '(') {
+            buffer.append(SP);
+        }
+        buffer.append(name).append(SP).append(value);
+    }
+
     private static class StatusCommandParser extends CommandParser {
+        private final CharacterValidator atomCharValidator = new AtomCharValidator();
+
+        /**
+         * Reads the parenthesized RFC 3501 §9 {@code "(" status-att *(SP status-att) ")"} list.
+         */
         StatusDataItems statusDataItems(ImapRequestLineReader request)
                 throws ProtocolException {
             StatusDataItems items = new StatusDataItems();
 
             request.nextWordChar();
             consumeChar(request, '(');
-            CharacterValidator validator = new NoopCharValidator();
-            String nextWord = consumeWord(request, validator);
-            while (!nextWord.endsWith(")")) {
-                addItem(nextWord, items);
-                nextWord = consumeWord(request, validator);
-            }
-            // Got the closing ")", may be attached to a word.
-            if (nextWord.length() > 1) {
-                addItem(nextWord.substring(0, nextWord.length() - 1), items);
+
+            char next = request.nextChar();
+            if (next == ')') {
+                throw new ProtocolException("Status data item list must not be empty");
             }
 
-            return items;
+            while (true) {
+                if (isCrOrLf(next)) {
+                    throw new ProtocolException("Unterminated status data item list");
+                }
+                if (next == ' ') {
+                    throw new ProtocolException("Unexpected space in status data item list");
+                }
+
+                String item = consumeStatusItem(request);
+                addItem(item, items);
+
+                next = request.nextChar();
+                if (next == ')') {
+                    request.consume();
+                    return items;
+                }
+                if (isCrOrLf(next)) {
+                    throw new ProtocolException("Unterminated status data item list");
+                }
+                if (next != ' ') {
+                    throw new ProtocolException("Expected space or ')' in status data item list, found: '" + next + '\'');
+                }
+                request.consume();
+                next = request.nextChar();
+                if (next == ')') {
+                    throw new ProtocolException("Unexpected space before ')' in status data item list");
+                }
+            }
+        }
+
+        private String consumeStatusItem(ImapRequestLineReader request) throws ProtocolException {
+            StringBuilder item = new StringBuilder();
+            char next = request.nextChar();
+            while (next != ' ' && next != ')' && !isCrOrLf(next)) {
+                if (!atomCharValidator.isValid(next)) {
+                    throw new ProtocolException("Invalid character in status item: '" + next + '\'');
+                }
+                if (item.length() >= MAX_TOKEN_LENGTH) {
+                    throw new ProtocolException("Status item exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+                }
+                item.append(next);
+                request.consume();
+                next = request.nextChar();
+            }
+            if (item.length() == 0) {
+                throw new ProtocolException("Empty status item");
+            }
+            return item.toString();
         }
 
         private void addItem(String nextWord, StatusDataItems items)
