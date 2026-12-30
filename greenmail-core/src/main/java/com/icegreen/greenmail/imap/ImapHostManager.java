@@ -172,75 +172,36 @@ public interface ImapHostManager {
             throws FolderException, AuthorizationException;
 
     /**
-     * Returns a collection of mailboxes on this host. The specified
-     * user must have at least lookup rights for each mailbox returned.
-     * If the subscribedOnly flag is set, only mailboxes to which the
-     * specified user is currently subscribed should be returned.
-     * Implementations that may export circular hierarchies SHOULD restrict the
-     * levels of hierarchy returned. The depth suggested by rfc 2683 is 20
-     * hierarchy levels.
-     * <p>The reference name must be non-empty. If the mailbox name is empty,
-     * implementations must not throw either exception but must return a single
-     * String (described below) if the reference name specifies a local mailbox
-     * accessible to the user and a one-character String containing the
-     * hierarchy delimiter of the referenced namespace, otherwise.
-     * <p>Each String returned should be a space separated triple of name
-     * attributes, hierarchy delimiter and full mailbox name.   The mailbox
-     * name should include the namespace and be relative to the specified user.
-     * <p> RFC comments: Implementations SHOULD return quickly. They SHOULD
-     * NOT go to excess trouble to calculate\Marked or \Unmarked status.
-     * <p>JAMES comment: By elimination, implementations should usually include
-     * \Noinferiors or \Noselect, if appropriate. Also, if the reference name
-     * and mailbox name resolve to a single local mailbox, implementations
-     * should establish all attributes.
+     * Returns the mailboxes accessible to {@code user} matching {@code mailboxPattern}
+     * (RFC 3501 §6.3.8), supporting {@code *} and {@code %} wildcards.
      *
-     * @param user           User making the request
-     * @param mailboxPattern String name of a mailbox possible including a
-     *                       wildcard.
-     * @return Collection of mailboxes matching the pattern.
+     * @param user           User making the request.
+     * @param mailboxPattern Mailbox name pattern (relative to the user's personal namespace
+     *                       or qualified within it), optionally containing wildcards.
+     * @return Collection of matching mailboxes, or an empty collection if none match or the
+     *         pattern falls outside the user's accessible namespace.
      * @throws com.icegreen.greenmail.store.FolderException
-     *          if the referenceName is not local or if
-     *          referenceName and mailbox name resolve to a single mailbox which does
-     *          not exist locally.
+     *          if an error occurs while querying the underlying store.
      */
     Collection<MailFolder> listMailboxes(GreenMailUser user,
                              String mailboxPattern)
             throws FolderException;
 
     /**
-     * Returns a collection of mailboxes on this host. The specified
-     * user must have at least lookup rights for each mailbox returned.
-     * If the subscribedOnly flag is set, only mailboxes to which the
-     * specified user is currently subscribed should be returned.
-     * Implementations that may export circular hierarchies SHOULD restrict the
-     * levels of hierarchy returned. The depth suggested by rfc 2683 is 20
-     * hierarchy levels.
-     * <p>The reference name must be non-empty. If the mailbox name is empty,
-     * implementations must not throw either exception but must return a single
-     * String (described below) if the reference name specifies a local mailbox
-     * accessible to the user and a one-character String containing the
-     * hierarchy delimiter of the referenced namespace, otherwise.
-     * <p>Each String returned should be a space separated triple of name
-     * attributes, hierarchy delimiter and full mailbox name.   The mailbox
-     * name should include the namespace and be relative to the specified user.
-     * <p> RFC comments: Implementations SHOULD return quickly. They SHOULD
-     * NOT go to excess trouble to calculate\Marked or \Unmarked status.
-     * <p>JAMES comment: By elimination, implementations should usually include
-     * \Noinferiors or \Noselect, if appropriate. Also, if the reference name
-     * and mailbox name resolve to a single local mailbox, implementations
-     * should establish all attributes.
-     * <p> Note that servers cannot unilaterally remove mailboxes from the
-     * subscribed list. A request that attempts to list a deleted, but subscribed,
-     * mailbox must return that mailbox with the \Noselect attribute.
+     * Returns the subscribed mailboxes accessible to {@code user} matching {@code mailboxPattern}
+     * (RFC 3501 §6.3.9), supporting {@code *} and {@code %} wildcards.
+     * <p>Servers do not unilaterally remove mailboxes from the subscribed list: deleted or
+     * renamed subscribed mailboxes and unsubscribed hierarchy ancestors matched by a trailing
+     * {@code %} wildcard are returned as non-selectable ({@code \Noselect}) folders.
      *
-     * @param user           User making the request
-     * @param mailboxPattern String name of a mailbox possible including a
-     *                       wildcard.
-     * @return Collection of mailboxes matching the pattern.
+     * @param user           User making the request.
+     * @param mailboxPattern Mailbox name pattern (relative to the user's personal namespace
+     *                       or qualified within it), optionally containing wildcards.
+     * @return Collection of matching subscribed mailboxes (or non-selectable placeholders),
+     *         or an empty collection if none match or the pattern falls outside the user's
+     *         accessible namespace.
      * @throws com.icegreen.greenmail.store.FolderException
-     *          if the referenceName is not local or if
-     *          referenceName and mailbox name resolve to a single mailbox which does
-     *          not exist locally.
+     *          if an error occurs while querying the underlying store.
      */
     Collection<MailFolder> listSubscribedMailboxes(GreenMailUser user,
                                                    String mailboxPattern)

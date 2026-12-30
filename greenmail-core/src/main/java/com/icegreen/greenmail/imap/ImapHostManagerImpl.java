@@ -433,17 +433,21 @@ public class ImapHostManagerImpl
      * Comparison is case-insensitive, matching {@link InMemoryStore}'s mailbox lookup semantics.
      */
     public static boolean matchesMailboxPattern(String name, String pattern) {
+        if (name == null || pattern == null) {
+            return false;
+        }
         int nameLen = name.length();
         int patternLen = pattern.length();
         boolean[] dp = new boolean[nameLen + 1];
+        boolean[] next = new boolean[nameLen + 1];
         dp[0] = true;
 
         for (int p = 0; p < patternLen; p++) {
             char pc = pattern.charAt(p);
-            if (pc == '*' && p > 0 && pattern.charAt(p - 1) == '*') {
+            if ((pc == '*' || pc == '%') && p > 0 && pattern.charAt(p - 1) == pc) {
                 continue;
             }
-            boolean[] next = new boolean[nameLen + 1];
+            Arrays.fill(next, false);
             if (pc == '*') {
                 boolean seenMatch = false;
                 for (int n = 0; n <= nameLen; n++) {
@@ -465,13 +469,19 @@ public class ImapHostManagerImpl
                 }
             } else {
                 char lowerPc = Character.toLowerCase(pc);
+                char upperPc = Character.toUpperCase(pc);
                 for (int n = 0; n < nameLen; n++) {
-                    if (dp[n] && Character.toLowerCase(name.charAt(n)) == lowerPc) {
-                        next[n + 1] = true;
+                    if (dp[n]) {
+                        char nc = name.charAt(n);
+                        if (nc == pc || Character.toLowerCase(nc) == lowerPc || Character.toUpperCase(nc) == upperPc) {
+                            next[n + 1] = true;
+                        }
                     }
                 }
             }
+            boolean[] swap = dp;
             dp = next;
+            next = swap;
         }
         return dp[nameLen];
     }

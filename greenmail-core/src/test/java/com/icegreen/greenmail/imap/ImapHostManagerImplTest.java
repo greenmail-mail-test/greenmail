@@ -698,4 +698,17 @@ public class ImapHostManagerImplTest {
         assertThat(host.listSubscribedMailboxes(alice, "*")).isEmpty();
         assertThat(bobPrefix).isNotEqualTo(alicePrefix);
     }
+
+    @Test
+    public void matchesMailboxPatternHandlesNullsConsecutiveWildcardsAndCaseFolding() {
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern(null, "*")).isFalse();
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern("INBOX", null)).isFalse();
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern(null, null)).isFalse();
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern("", "")).isTrue();
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern("Foo", "")).isFalse();
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern("Foo", "%%%%")).isTrue();
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern("Foo.Bar", "%%%%")).isFalse();
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern("Foo.Bar", "****")).isTrue();
+        assertThat(ImapHostManagerImpl.matchesMailboxPattern("Foo.Bar", "f%%.b%%")).isTrue();
+    }
 }

@@ -13,6 +13,8 @@ import com.icegreen.greenmail.store.MailFolder;
 import java.util.Collection;
 
 /**
+ * Handles processing for the {@code LSUB} IMAP command (RFC 3501 §§6.3.9, 7.2.3).
+ *
  * @author Darrell DeBoer <darrell@apache.org>
  */
 class LsubCommand extends ListCommand {
@@ -25,6 +27,6 @@ class LsubCommand extends ListCommand {
     @Override
     protected Collection<MailFolder> doList(ImapSession session, String searchPattern)
             throws FolderException {
-        return session.getHost().listSubscribedMailboxes(session.getUser(), searchPattern);
+        return getHost(session).listSubscribedMailboxes(session.getUser(), searchPattern);
     }
 }
