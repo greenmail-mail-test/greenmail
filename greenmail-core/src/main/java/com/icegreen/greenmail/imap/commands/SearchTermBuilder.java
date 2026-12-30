@@ -4,11 +4,16 @@ import com.icegreen.greenmail.store.StoredMessage;
 import jakarta.mail.Flags;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
+import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.HeaderTokenizer;
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeUtility;
 import jakarta.mail.internet.ParseException;
 import jakarta.mail.search.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.io.UnsupportedEncodingException;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
@@ -61,10 +66,10 @@ public abstract class SearchTermBuilder {
                 builder = createFlagSearchTermBuilder("ANSWERED", true);
                 break;
             case BCC:
-                builder = createRecipientSearchTermBuilder(Message.RecipientType.BCC);
+                builder = createAddressFieldTermBuilder("Bcc");
                 break;
             case CC:
-                builder = createRecipientSearchTermBuilder(Message.RecipientType.CC);
+                builder = createAddressFieldTermBuilder("Cc");
                 break;
             case DELETED:
                 builder = createFlagSearchTermBuilder("DELETED", true);
@@ -76,7 +81,7 @@ public abstract class SearchTermBuilder {
                 builder = createFlagSearchTermBuilder("FLAGGED", true);
                 break;
             case FROM:
-                builder = createFromSearchTermBuilder();
+                builder = createAddressFieldTermBuilder("From");
                 break;
             case NEW:
                 builder = createSearchTermBuilder(
@@ -102,7 +107,7 @@ public abstract class SearchTermBuilder {
                 builder = createTextSearchTermBuilder();
                 break;
             case TO:
-                builder = createRecipientSearchTermBuilder(Message.RecipientType.TO);
+                builder = createAddressFieldTermBuilder("To");
                 break;
             case UID:
                 builder = createUidTermBuilder();
@@ -287,11 +292,11 @@ public abstract class SearchTermBuilder {
         };
     }
 
-    private static SearchTermBuilder createRecipientSearchTermBuilder(final Message.RecipientType type) {
+    private static SearchTermBuilder createAddressFieldTermBuilder(final String headerName) {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                return new RecipientStringTerm(type, getParameters().get(0));
+                return new AddressFieldTerm(headerName, getParameters().get(0));
             }
         };
     }
@@ -311,23 +316,14 @@ public abstract class SearchTermBuilder {
             public SearchTerm build() {
                 String query = getParameters().get(0);
                 SearchTerm[] terms = {
-                  new RecipientStringTerm(Message.RecipientType.TO, query),
-                  new RecipientStringTerm(Message.RecipientType.CC, query),
-                  new RecipientStringTerm(Message.RecipientType.BCC, query),
-                  new FromStringTerm(query),
+                  new AddressFieldTerm("To", query),
+                  new AddressFieldTerm("Cc", query),
+                  new AddressFieldTerm("Bcc", query),
+                  new AddressFieldTerm("From", query),
                   new SubjectTerm(query),
                   new BodyTerm(query)
                 };
                 return new OrTerm(terms);
-            }
-        };
-    }
-
-    private static SearchTermBuilder createFromSearchTermBuilder() {
-        return new SearchTermBuilder() {
-            @Override
-            public SearchTerm build() {
-                return new FromStringTerm(getParameters().get(0));
             }
         };
     }
@@ -574,6 +570,200 @@ public abstract class SearchTermBuilder {
         @Override
         public String toString() {
             return "SentDayTerm{comparison=" + comparison + ", day=" + day + '}';
+        }
+    }
+
+    /**
+     * Case-insensitive substring matcher for IMAP address search keys ({@code FROM}, {@code TO},
+     * {@code CC}, {@code BCC}) per RFC 3501 §6.4.4.
+     * <p>
+     * Unlike {@link FromStringTerm} and {@link RecipientStringTerm}, this matches against the
+     * target header directly (avoiding {@link Message#getFrom()}'s {@code Sender} fallback and
+     * handling unparseable headers gracefully) while also normalizing RFC 2047 encoded words,
+     * quoted display names, and angle-bracketed addresses.
+     */
+    private static final class AddressFieldTerm extends SearchTerm {
+        private static final long serialVersionUID = 1L;
+
+        private final String headerName;
+        private final String pattern;
+        private final String decodedPattern;
+        private final String normalizedPattern;
+        private final String angleBracketedAddress;
+
+        AddressFieldTerm(String headerName, String pattern) {
+            this.headerName = Objects.requireNonNull(headerName, "headerName");
+            this.pattern = Objects.requireNonNull(pattern, "pattern");
+            this.decodedPattern = decodeHeaderText(pattern);
+            this.normalizedPattern = parseNormalizedAddress(pattern);
+            this.angleBracketedAddress = parseAngleBracketedAddress(pattern);
+        }
+
+        @Override
+        public boolean match(Message message) {
+            String[] headers;
+            try {
+                headers = message.getHeader(headerName);
+            } catch (MessagingException e) {
+                return false;
+            }
+            if (headers == null || headers.length == 0) {
+                return false;
+            }
+            for (String header : headers) {
+                if (header != null && matchHeader(header)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean matchHeader(String header) {
+            String unfolded = MimeUtility.unfold(header);
+            if (containsIgnoreCase(unfolded, pattern)) {
+                return true;
+            }
+
+            String decoded = decodeHeaderText(unfolded);
+            if (!decoded.equals(unfolded) && containsIgnoreCase(decoded, pattern)) {
+                return true;
+            }
+            if (!decodedPattern.equals(pattern) && containsIgnoreCase(decoded, decodedPattern)) {
+                return true;
+            }
+
+            InternetAddress[] addresses;
+            try {
+                addresses = InternetAddress.parseHeader(unfolded, false);
+            } catch (AddressException e) {
+                return false;
+            }
+            for (InternetAddress ia : addresses) {
+                if (matchAddress(ia)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean matchAddress(InternetAddress ia) {
+            String personal = ia.getPersonal();
+            String address = ia.getAddress();
+
+            if (personal != null) {
+                if (matchesPatternOrDecoded(personal)) {
+                    return true;
+                }
+                if (address != null) {
+                    String displayAndAddress = personal + " <" + address + '>';
+                    if (matchesPatternOrDecoded(displayAndAddress)) {
+                        return true;
+                    }
+                    if (normalizedPattern != null && containsIgnoreCase(displayAndAddress, normalizedPattern)) {
+                        return true;
+                    }
+                }
+                String unicode = ia.toUnicodeString();
+                if (unicode != null && matchesPatternOrDecoded(unicode)) {
+                    return true;
+                }
+            }
+
+            if (address != null) {
+                if (containsIgnoreCase(address, pattern)) {
+                    return true;
+                }
+                if (angleBracketedAddress != null && address.equalsIgnoreCase(angleBracketedAddress)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean matchesPatternOrDecoded(String candidate) {
+            return containsIgnoreCase(candidate, pattern)
+                || (!decodedPattern.equals(pattern) && containsIgnoreCase(candidate, decodedPattern));
+        }
+
+        private static String decodeHeaderText(String value) {
+            if (value.indexOf("=?") < 0) {
+                return value;
+            }
+            try {
+                return MimeUtility.decodeText(value);
+            } catch (UnsupportedEncodingException e) {
+                return value;
+            }
+        }
+
+        private static String parseNormalizedAddress(String value) {
+            if (value.isEmpty() || value.indexOf('<') < 0 || value.indexOf('>') < 0) {
+                return null;
+            }
+            try {
+                InternetAddress[] parsed = InternetAddress.parseHeader(value, true);
+                if (parsed.length == 1) {
+                    String personal = parsed[0].getPersonal();
+                    String address = parsed[0].getAddress();
+                    if (personal != null && address != null) {
+                        return personal + " <" + address + '>';
+                    }
+                }
+            } catch (AddressException ignored) {
+                // Not a single formatted RFC 5322 address; plain substring matching applies.
+            }
+            return null;
+        }
+
+        private static String parseAngleBracketedAddress(String value) {
+            if (value.length() <= 2 || value.charAt(0) != '<' || value.charAt(value.length() - 1) != '>') {
+                return null;
+            }
+            try {
+                InternetAddress[] parsed = InternetAddress.parseHeader(value, true);
+                if (parsed.length == 1 && parsed[0].getPersonal() == null && parsed[0].getAddress() != null) {
+                    return parsed[0].getAddress();
+                }
+            } catch (AddressException ignored) {
+                // Not a single angle-bracketed address.
+            }
+            return null;
+        }
+
+        private static boolean containsIgnoreCase(String text, String needle) {
+            int needleLen = needle.length();
+            if (needleLen == 0) {
+                return true;
+            }
+            int maxStart = text.length() - needleLen;
+            for (int i = 0; i <= maxStart; i++) {
+                if (text.regionMatches(true, i, needle, 0, needleLen)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof AddressFieldTerm)) {
+                return false;
+            }
+            AddressFieldTerm other = (AddressFieldTerm) o;
+            return headerName.equalsIgnoreCase(other.headerName) && pattern.equalsIgnoreCase(other.pattern);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(headerName.toLowerCase(Locale.ROOT), pattern.toLowerCase(Locale.ROOT));
+        }
+
+        @Override
+        public String toString() {
+            return "AddressFieldTerm{headerName='" + headerName + "', pattern='" + pattern + "'}";
         }
     }
 

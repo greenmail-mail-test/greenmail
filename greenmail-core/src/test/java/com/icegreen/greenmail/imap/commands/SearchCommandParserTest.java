@@ -2,7 +2,6 @@ package com.icegreen.greenmail.imap.commands;
 
 import com.icegreen.greenmail.imap.ProtocolException;
 import jakarta.mail.Flags;
-import jakarta.mail.Message;
 import jakarta.mail.search.*;
 import org.junit.Test;
 
@@ -57,8 +56,8 @@ public class SearchCommandParserTest {
         SearchTerm expectedTerm = new AndTerm(new SearchTerm[]{
             new SubjectTerm("Greenmail"),
             new OrTerm(
-                new RecipientStringTerm(Message.RecipientType.TO, "to@localhost"),
-                new FromStringTerm("from@localhost")
+                SearchTermBuilder.create(SearchKey.TO).addParameter("to@localhost").build(),
+                SearchTermBuilder.create(SearchKey.FROM).addParameter("from@localhost").build()
             ),
             SearchTermBuilder.create(SearchKey.ALL).build()});
 
@@ -157,7 +156,8 @@ public class SearchCommandParserTest {
         assertThat(parse("(SMALLER 100)")).isEqualTo(new SizeTerm(ComparisonTerm.LT, 100));
         assertThat(parse("(SUBJECT foo)")).isEqualTo(new SubjectTerm("foo"));
         assertThat(parse("(SUBJECT \"a)b\")")).isEqualTo(new SubjectTerm("a)b"));
-        assertThat(parse("(FROM smith)")).isEqualTo(new FromStringTerm("smith"));
+        assertThat(parse("(FROM smith)")).isEqualTo(
+            SearchTermBuilder.create(SearchKey.FROM).addParameter("smith").build());
         assertThat(parse("(HEADER Message-ID <abc@def>)")).isEqualTo(new HeaderTerm("Message-ID", "<abc@def>"));
         assertThat(parse("(SINCE 01-Jan-2010)")).isInstanceOf(ReceivedDateTerm.class);
         assertThat(parse("(SINCE \"01-Jan-2010\")")).isInstanceOf(ReceivedDateTerm.class);
