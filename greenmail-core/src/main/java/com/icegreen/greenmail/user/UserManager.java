@@ -219,9 +219,14 @@ public class UserManager {
         try {
             Object content = message.getContent();
             if (content instanceof Multipart) {
+                String messageId = message.getMessageID();
                 stripAttachmentParts((Multipart) content);
                 message.setContent((Multipart) content);
                 message.saveChanges();
+                if (messageId != null) {
+                    // saveChanges() replaces the sender's Message-ID with a generated one
+                    message.setHeader("Message-ID", messageId);
+                }
             }
         } catch (IOException e) {
             throw new MessagingException("Failed to strip attachments from message", e);

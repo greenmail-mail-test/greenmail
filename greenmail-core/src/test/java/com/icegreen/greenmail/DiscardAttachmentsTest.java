@@ -72,6 +72,38 @@ public class DiscardAttachmentsTest {
     }
 
     @Test
+    public void messageIdIsPreservedForAllRecipients() throws MessagingException {
+        String messageId = "<sent-by-client@example.com>";
+        MimeMessage message = GreenMailUtil.newMimeMessage(
+            "From: " + FROM + "\r\n" +
+                "To: " + TO + ", to2@example.com\r\n" +
+                "Message-ID: " + messageId + "\r\n" +
+                "MIME-Version: 1.0\r\n" +
+                "Content-Type: multipart/mixed; boundary=\"b1\"\r\n" +
+                "\r\n" +
+                "--b1\r\n" +
+                "Content-Type: text/plain\r\n" +
+                "\r\n" +
+                "body text\r\n" +
+                "--b1\r\n" +
+                "Content-Type: application/octet-stream\r\n" +
+                "Content-Disposition: attachment; filename=\"file.bin\"\r\n" +
+                "\r\n" +
+                "data\r\n" +
+                "--b1--\r\n");
+        try (var transport = greenMail.getSmtp().createSession().getTransport("smtp")) {
+            transport.connect();
+            // Unlike Transport.send(), sendMessage() leaves the Message-ID as it is
+            transport.sendMessage(message, message.getAllRecipients());
+        }
+
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(2);
+        assertThat(received[0].getMessageID()).isEqualTo(messageId);
+        assertThat(received[1].getMessageID()).isEqualTo(messageId);
+    }
+
+    @Test
     public void multipleAttachmentsAreAllDiscarded() throws MessagingException, IOException {
         MailTestSupport.sendMultipartMessageWithAttachments(
             greenMail.getSmtp().createSession(), FROM, TO, "multi-attachment", "body",
