@@ -241,5 +241,7 @@ public class ImapSessionFolderTest {
         };
         assertThatCode(() -> selected.addListener(listener)).doesNotThrowAnyException();
         assertThatCode(() -> selected.removeListener(listener)).doesNotThrowAnyException();
+        assertThatCode(() -> selected.expunge()).doesNotThrowAnyException();
+        assertThatCode(() -> selected.expunge(null)).doesNotThrowAnyException();
     }
 }

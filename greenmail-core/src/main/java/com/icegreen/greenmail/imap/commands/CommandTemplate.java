@@ -59,11 +59,11 @@ abstract class CommandTemplate
             doProcess(request, response, session);
         } catch (FolderException e) {
             log.warn("Error processing command", e);
-            response.commandFailed(this, e.getResponseCode(), e.getMessage());
+            response.commandFailed(getResponseCommand(), e.getResponseCode(), e.getMessage());
         } catch (AuthorizationException e) {
             log.warn("Error processing command due to authentication", e);
             String msg = "Authorization error: Lacking permissions to perform requested operation.";
-            response.commandFailed(this, msg);
+            response.commandFailed(getResponseCommand(), msg);
         } catch (ProtocolException e) {
             if (e.getCause() instanceof SocketTimeoutException) {
                 if (session.getHandler() == null || !session.getHandler().isQuitting()) {
@@ -113,6 +113,15 @@ abstract class CommandTemplate
                                       ImapResponse response,
                                       ImapSession session)
             throws ProtocolException, FolderException, AuthorizationException;
+
+    /**
+     * Returns the command identity used when formatting tagged {@code NO} responses from
+     * exceptions caught by {@link #process}. Wrapper commands such as {@link UidCommand}
+     * override this to report {@code UID <subcommand>}.
+     */
+    protected ImapCommand getResponseCommand() {
+        return this;
+    }
 
     /**
      * Provides a message which describes the expected format and arguments

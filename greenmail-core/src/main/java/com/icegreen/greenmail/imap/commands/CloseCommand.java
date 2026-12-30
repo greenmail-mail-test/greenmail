@@ -9,20 +9,23 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
+import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 
 /**
- * Handles processing for the CLOSE imap command.
+ * Handles processing for the CLOSE imap command
+ * (<a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.2">RFC 3501 §6.4.2</a>).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
 class CloseCommand extends SelectedStateCommand {
     public static final String NAME = "CLOSE";
+    public static final String ARGS = null;
 
     CloseCommand() {
-        super(NAME, null);
+        super(NAME, ARGS);
     }
 
     /**
@@ -34,16 +37,36 @@ class CloseCommand extends SelectedStateCommand {
                              ImapSession session)
             throws ProtocolException, FolderException {
         parser.endLine(request);
+        if (isSessionClosing(session)) {
+            return;
+        }
 
-        if (!session.getSelected().isReadonly()) {
-            MailFolder folder = session.getSelected();
-            folder.expunge();
+        ImapSessionFolder selected = session.getSelected();
+        if (selected == null) {
+            if (!isSessionClosing(session)) {
+                response.commandFailed(this, "No mailbox selected.");
+            }
+            return;
+        }
+
+        MailFolder backingFolder = selected.getUnderlyingFolder();
+        if (backingFolder == null) {
+            if (!isSessionClosing(session)) {
+                session.deselect();
+                response.commandFailed(this, "No mailbox selected.");
+            }
+            return;
+        }
+
+        if (!selected.isReadonly()) {
+            backingFolder.expunge();
         }
         session.deselect();
 
-        // Don't send unsolicited responses on close.
-        session.unsolicitedResponses(response);
-        response.commandComplete(this);
+        // RFC 3501 §6.4.2: No untagged EXPUNGE (or other mailbox) responses are sent on CLOSE.
+        if (!isSessionClosing(session)) {
+            response.commandComplete(this);
+        }
     }
 }
 

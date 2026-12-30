@@ -87,7 +87,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         boolean omitExpunged = !useUids;
         session.unsolicitedResponses(response, omitExpunged);
-        response.commandComplete(this);
+        response.commandComplete(responseCommand(useUids));
     }
 
     private String outputMessage(FetchRequest fetch, StoredMessage message,

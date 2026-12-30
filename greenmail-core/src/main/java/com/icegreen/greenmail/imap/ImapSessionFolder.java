@@ -31,6 +31,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     private final Object pendingUpdatesLock = new Object();
     private boolean sizeChanged;
     private int pendingExistsCount = -1;
+    private long expungeRevision;
     private final List<Integer> expungedMsns = new LinkedList<>();
     private final Map<Integer, FlagUpdate> modifiedFlags = new TreeMap<>();
 
@@ -106,6 +107,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
             }
             this.expungedMsns.clear();
             if (expungedMsnsArray.length > 0) {
+                this.expungeRevision++;
                 this.pendingExistsCount = -1;
                 if (!modifiedFlags.isEmpty()) {
                     renumberModifiedFlagsAfterExpunges(expungedMsnsArray);
@@ -172,6 +174,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
                     expunged[i] = this.expungedMsns.get(i);
                 }
                 this.expungedMsns.clear();
+                this.expungeRevision++;
                 remainingExpungedCount = 0;
             }
             return new PendingUpdates(hadSizeChange, existsCount, flagUpdates, expunged, remainingExpungedCount);
@@ -197,6 +200,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
                     expunged[i] = this.expungedMsns.get(i);
                 }
                 this.expungedMsns.clear();
+                this.expungeRevision++;
                 // Reset cached pre-expunge EXISTS count so a later unsolicitedResponses()
                 // recomputes EXISTS against the post-expunge mailbox size.
                 this.pendingExistsCount = -1;
@@ -209,6 +213,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     public void expunged(int msn) {
         synchronized (pendingUpdatesLock) {
             expungedMsns.add(msn);
+            expungeRevision++;
         }
     }
 
@@ -315,15 +320,22 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
         if (absoluteMsn <= 0) {
             return absoluteMsn;
         }
+        synchronized (pendingUpdatesLock) {
+            return adjustMsnForExpunged(absoluteMsn, expungedMsns);
+        }
+    }
+
+    private static int adjustMsnForExpunged(int absoluteMsn, List<Integer> expungedSnapshot) {
+        if (absoluteMsn <= 0 || expungedSnapshot.isEmpty()) {
+            return absoluteMsn;
+        }
         int correctedMsn = absoluteMsn;
         // Loop through the expunged list backwards, inverting each expunge in reverse
         // chronological order (m' >= e -> m' + 1).
-        synchronized (pendingUpdatesLock) {
-            for (int i = expungedMsns.size() - 1; i >= 0; i--) {
-                int expunged = expungedMsns.get(i);
-                if (expunged <= correctedMsn) {
-                    correctedMsn++;
-                }
+        for (int i = expungedSnapshot.size() - 1; i >= 0; i--) {
+            int expunged = expungedSnapshot.get(i);
+            if (expunged <= correctedMsn) {
+                correctedMsn++;
             }
         }
         return correctedMsn;
@@ -366,32 +378,70 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public void expunge() throws FolderException {
-        folder.expunge();
+        MailFolder currentFolder = folder;
+        if (currentFolder != null) {
+            currentFolder.expunge();
+        }
     }
 
     @Override
     public void expunge(IdRange[] idRanges) {
-        folder.expunge(idRanges);
+        MailFolder currentFolder = folder;
+        if (currentFolder != null) {
+            currentFolder.expunge(idRanges);
+        }
     }
 
     @Override
     public long[] search(SearchTerm searchTerm) {
-        List<StoredMessage> messages = folder.getMessages();
-        List<StoredMessage> matchedMessages = new ArrayList<>();
-        for (int i = 0; i < messages.size(); i++) {
-            StoredMessage mailMessage = messages.get(i);
-            int adjustedMsn = adjustMsnForExpunged(i + 1);
-            boolean isLastMessage = i == messages.size() - 1;
-            if (mailMessage.match(searchTerm, adjustedMsn, isLastMessage)) {
-                matchedMessages.add(mailMessage);
+        return search(searchTerm, true);
+    }
+
+    /**
+     * Evaluates {@code searchTerm} against a consistent snapshot of the backing folder and this
+     * session's pending expunges, returning either UIDs ({@code useUids == true}) or client-visible
+     * pre-EXPUNGE MSNs ({@code useUids == false}) in a single pass so concurrent expunges cannot
+     * invalidate matched UID-to-MSN lookups.
+     */
+    public long[] search(SearchTerm searchTerm, boolean useUids) {
+        MailFolder currentFolder = folder;
+        if (currentFolder == null) {
+            return new long[0];
+        }
+
+        List<StoredMessage> messages = Collections.emptyList();
+        List<Integer> expungedSnapshot = Collections.emptyList();
+        // Capture the folder snapshot and pending expunged MSNs at a consistent revision so
+        // concurrent expunges cannot shift MSNs out from under the snapshot.
+        for (int attempt = 0; attempt < 32; attempt++) {
+            long revBefore;
+            synchronized (pendingUpdatesLock) {
+                revBefore = expungeRevision;
+                expungedSnapshot = expungedMsns.isEmpty() ? Collections.emptyList() : new ArrayList<>(expungedMsns);
+            }
+            messages = currentFolder.getMessages();
+            synchronized (pendingUpdatesLock) {
+                if (revBefore == expungeRevision) {
+                    break;
+                }
             }
         }
 
-        long[] matchedUids = new long[matchedMessages.size()];
-        for (int i = 0; i < matchedUids.length; i++) {
-            matchedUids[i] = matchedMessages.get(i).getUid();
+        List<Long> matchedIds = new ArrayList<>();
+        for (int i = 0; i < messages.size(); i++) {
+            StoredMessage mailMessage = messages.get(i);
+            int adjustedMsn = adjustMsnForExpunged(i + 1, expungedSnapshot);
+            boolean isLastMessage = i == messages.size() - 1;
+            if (mailMessage.match(searchTerm, adjustedMsn, isLastMessage)) {
+                matchedIds.add(useUids ? mailMessage.getUid() : (long) adjustedMsn);
+            }
         }
-        return matchedUids;
+
+        long[] result = new long[matchedIds.size()];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = matchedIds.get(i);
+        }
+        return result;
     }
 
     @Override

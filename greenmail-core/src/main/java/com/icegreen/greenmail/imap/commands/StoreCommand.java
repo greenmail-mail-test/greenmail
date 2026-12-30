@@ -52,7 +52,7 @@ class StoreCommand extends SelectedStateCommand implements UidEnabledCommand {
             validateMsnSequenceSet(idSet, mailbox);
         }
         if (mailbox.isReadonly()) {
-            response.commandFailed(this, "Mailbox selected read only.");
+            response.commandFailed(responseCommand(useUids), "Mailbox selected read only.");
             return;
         }
 //        IdRange[] uidSet;
@@ -96,7 +96,7 @@ class StoreCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         boolean omitExpunged = !useUids;
         session.unsolicitedResponses(response, omitExpunged);
-        response.commandComplete(this);
+        response.commandComplete(responseCommand(useUids));
     }
 
     private static class StoreCommandParser extends CommandParser {

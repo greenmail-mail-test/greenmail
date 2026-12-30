@@ -13,7 +13,8 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 
 /**
- * Handles processing for the CHECK imap command.
+ * Handles processing for the CHECK imap command
+ * (<a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.1">RFC 3501 §6.4.1</a>).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -33,7 +34,12 @@ class CheckCommand extends SelectedStateCommand {
                              ImapResponse response,
                              ImapSession session) throws ProtocolException, FolderException {
         parser.endLine(request);
+        if (isSessionClosing(session)) {
+            return;
+        }
         session.unsolicitedResponses(response);
-        response.commandComplete(this);
+        if (!isSessionClosing(session)) {
+            response.commandComplete(this);
+        }
     }
 }

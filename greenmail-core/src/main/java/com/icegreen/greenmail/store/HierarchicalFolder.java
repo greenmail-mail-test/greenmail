@@ -489,12 +489,16 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public void expunge() {
-        mailMessages.expunge(_mailboxListeners);
+        synchronized (mailMessages) {
+            mailMessages.expunge(_mailboxListeners);
+        }
     }
 
     @Override
     public void expunge(IdRange[] idRanges) {
-        mailMessages.expunge(_mailboxListeners, idRanges);
+        synchronized (mailMessages) {
+            mailMessages.expunge(_mailboxListeners, idRanges);
+        }
     }
 
     @Override

@@ -60,7 +60,7 @@ class MoveCommand extends SelectedStateCommand implements UidEnabledCommand {
             validateMsnSequenceSet(idSet, currentMailbox);
         }
         if (currentMailbox.isReadonly()) {
-            response.commandFailed(this, "Mailbox selected read only.");
+            response.commandFailed(responseCommand(useUids), "Mailbox selected read only.");
             return;
         }
         MailFolder toFolder;
@@ -94,6 +94,6 @@ class MoveCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         session.unsolicitedResponses(response);  // EXPUNGE responses
-        response.commandComplete(this);
+        response.commandComplete(responseCommand(useUids));
     }
 }
