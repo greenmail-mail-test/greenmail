@@ -19,6 +19,7 @@
 
 * Avoid new, additional dependencies to keep GreenMail lean.
 
+* If your PR contains multiple commits, squash them to a single, focused commit.
 
 #### **Did you fix whitespace, format code, or make a purely cosmetic patch?**
 
