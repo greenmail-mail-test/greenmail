@@ -1,5 +1,6 @@
 package com.icegreen.greenmail.imap.commands;
 
+import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.SearchTerm;
@@ -44,6 +45,65 @@ public class SearchTermBuilderTest {
                 assertThat(term.match(uidNoMatch)).as("Expected no match for uidseq=" + d.uidSeq + " and uid=" + uidNoMatch).isFalse();
             }
         }
+    }
+
+    @Test
+    public void testSentDateUsesHeaderCalendarDate() throws MessagingException {
+        // Initialize MimeMessage's shared date formatter before changing the default time zone.
+        assertSentDate(null, false, false, false);
+        TimeZone previous = TimeZone.getDefault();
+        try {
+            for (String zone : List.of("UTC", "America/Los_Angeles", "Asia/Ho_Chi_Minh")) {
+                TimeZone.setDefault(TimeZone.getTimeZone(zone));
+                checkSentDates();
+            }
+        } finally {
+            TimeZone.setDefault(previous);
+        }
+    }
+
+    private static void checkSentDates() throws MessagingException {
+        String date = "Tue, 5 Jan 2010 00:30:00";
+        for (String suffix : List.of(" EST", " UTC", " CET", " A", "", " +2000", "+0700",
+                " EST (orig 12:00 -0800 PST)")) {
+            assertSentDate(date + suffix, true, true, false);
+        }
+        assertSentDate("Mon, 4 Jan 2010 23:30:00 PST", false, false, true);
+        assertSentDate("Tue, 5 Jan 2010 0:5:0 +0700", true, true, false);
+        assertSentDate("5 JAN 10 00:30 +0700", true, true, false);
+        assertSentDate("Tue, 5 (a (b \\) c)) Jan 2010 00:30:00 +0700", true, true, false);
+        assertSentDate("5 Jan 99 00:30 +0700", "5-Jan-1999", true, true, false);
+        assertSentDate("Tue, 5 Jan 2010 00:30:00 +0700", true, true, false);
+        assertSentDate("Mon, 4 Jan 2010 23:30:00 -0800", false, false, true);
+        assertSentDate("Tue, 5 Jan 2010 00:30:00 GMT", true, true, false);
+        assertSentDate("Tue, 5 Jan 2010 00:30:00 +0700 (ICT)", true, true, false);
+        assertSentDate("Tue, 5 Jan 2010 00:30:00\r\n +0700", true, true, false);
+        assertSentDate("Wed, 6 Jan 2010 00:30:00 +0700", false, true, false);
+        assertSentDate(date + " +9999", false, false, false);
+        assertSentDate(date + " +0760", false, false, false);
+        assertSentDate("Wed, 31 Feb 2010 00:30:00 +0000", false, false, false);
+        assertSentDate("Tue, 5 Jan 2010 24:30:00 +0000", false, false, false);
+        assertSentDate("not a date", false, false, false);
+        assertSentDate(date + " +0700 (unclosed", false, false, false);
+    }
+
+    private static void assertSentDate(String header, boolean on, boolean since, boolean before)
+            throws MessagingException {
+        assertSentDate(header, "5-Jan-2010", on, since, before);
+    }
+
+    private static void assertSentDate(String header, String day, boolean on, boolean since, boolean before)
+            throws MessagingException {
+        MimeMessage message = new MimeMessage((Session) null);
+        if (header != null) {
+            message.setHeader("Date", header);
+        }
+        assertThat(SearchTermBuilder.create(SearchKey.SENTON).addParameter(day).build().match(message))
+            .as("SENTON for %s in %s", header, ZoneId.systemDefault()).isEqualTo(on);
+        assertThat(SearchTermBuilder.create(SearchKey.SENTSINCE).addParameter(day).build().match(message))
+            .as("SENTSINCE for %s in %s", header, ZoneId.systemDefault()).isEqualTo(since);
+        assertThat(SearchTermBuilder.create(SearchKey.SENTBEFORE).addParameter(day).build().match(message))
+            .as("SENTBEFORE for %s in %s", header, ZoneId.systemDefault()).isEqualTo(before);
     }
 
     @Test
