@@ -216,6 +216,73 @@ public class ImapSearchTest {
         }
     }
 
+    @Test
+    public void testSearchFormattedAndEncodedAddressFields() throws Exception {
+        GreenMailUser user = greenMail.setUser("to@localhost", "pwd");
+        Session session = greenMail.getImap().createSession();
+        MailFolder folder = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+
+        // 1: Non-ASCII RFC 2047 display name on From and To
+        MimeMessage encoded = new MimeMessage(session);
+        InternetAddress encodedFrom = new InternetAddress("mueller@example.com", "Müller", "UTF-8");
+        InternetAddress encodedTo = new InternetAddress("to@localhost", "Empfänger", "UTF-8");
+        encoded.setFrom(encodedFrom);
+        encoded.setRecipient(Message.RecipientType.TO, encodedTo);
+        encoded.setText("Hello");
+        folder.store(encoded);
+
+        // 2: Non-ASCII display name containing '.' (quoted encoded-word in InternetAddress.toString())
+        MimeMessage encodedWithDot = new MimeMessage(session);
+        InternetAddress dotFrom = new InternetAddress("dr.mueller@example.com", "Dr. Müller", "UTF-8");
+        encodedWithDot.setFrom(dotFrom);
+        encodedWithDot.setRecipient(Message.RecipientType.TO, new InternetAddress("to@localhost"));
+        encodedWithDot.setText("Hello");
+        folder.store(encodedWithDot);
+
+        // 3: Bare address without display name and quoted display name on CC
+        MimeMessage bareAndQuoted = new MimeMessage(session);
+        bareAndQuoted.setHeader("From", "bare@example.com");
+        bareAndQuoted.setHeader("To", "<angle@example.com>");
+        bareAndQuoted.setHeader("Cc", "\"John Smith\" <john.smith@example.com>");
+        bareAndQuoted.setText("Hello");
+        folder.store(bareAndQuoted);
+
+        // 4: Sender header only, no From header
+        MimeMessage senderOnly = new MimeMessage(session);
+        senderOnly.setHeader("Sender", "sender-only@example.com");
+        senderOnly.setHeader("To", "to@localhost");
+        senderOnly.setText("Hello");
+        folder.store(senderOnly);
+
+        try (final Store store = greenMail.getImap().createStore()) {
+            store.connect("to@localhost", "pwd");
+            IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
+            inbox.open(Folder.READ_ONLY);
+            Message[] m = inbox.getMessages();
+
+            SoftAssertions softly = new SoftAssertions();
+            softly.assertThat(inbox.search(new FromTerm(encodedFrom))).as("FromTerm non-ASCII").containsExactly(m[0]);
+            softly.assertThat(inbox.search(new FromTerm(dotFrom))).as("FromTerm non-ASCII with dot").containsExactly(m[1]);
+            softly.assertThat(inbox.search(new RecipientTerm(Message.RecipientType.TO, encodedTo)))
+                .as("RecipientTerm non-ASCII").containsExactly(m[0]);
+            softly.assertThat(inbox.search(new FromStringTerm("Müller <mueller@example.com>")))
+                .as("FromStringTerm decoded display+addr").containsExactly(m[0]);
+            softly.assertThat(inbox.search(new FromStringTerm("MÜLLER")))
+                .as("FromStringTerm Unicode case-insensitive").containsExactly(m[0], m[1]);
+            softly.assertThat(inbox.search(new FromStringTerm("Dr. Müller <dr.mueller@example.com>")))
+                .as("FromStringTerm decoded display+addr with dot").containsExactly(m[1]);
+            softly.assertThat(inbox.search(new FromStringTerm("<bare@example.com>")))
+                .as("FromStringTerm angle-bracketed bare addr").containsExactly(m[2]);
+            softly.assertThat(inbox.search(new RecipientStringTerm(Message.RecipientType.TO, "<angle@example.com>")))
+                .as("RecipientStringTerm angle-bracketed header").containsExactly(m[2]);
+            softly.assertThat(inbox.search(new RecipientStringTerm(Message.RecipientType.CC, "\"John Smith\" <john.smith@example.com>")))
+                .as("RecipientStringTerm quoted display name").containsExactly(m[2]);
+            softly.assertThat(inbox.search(new FromStringTerm("sender-only@example.com")))
+                .as("FromStringTerm must not match Sender header").isEmpty();
+            softly.assertAll();
+        }
+    }
+
     private void assertSearchResponse(SoftAssertions softly, IMAPFolder folder, String criteria, String expected)
             throws MessagingException {
         String command = "SEARCH " + criteria;

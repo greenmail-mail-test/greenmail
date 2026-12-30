@@ -220,6 +220,111 @@ public class SearchTermBuilderTest {
         }
     }
 
+    @Test
+    public void testAddressFieldTermMatchesFormattedAndEncodedHeaders() throws MessagingException {
+        // Bare address: matches substrings and exact angle-bracketed addr-spec, not partial <addr> or wrong display name
+        MimeMessage bare = messageWithHeader("From", "john@example.com");
+        assertThat(addressTerm(SearchKey.FROM, "john@example.com").match(bare)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "JOHN").match(bare)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "example.com").match(bare)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "<john@example.com>").match(bare)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "").match(bare)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "<hn@example.com>").match(bare)).isFalse();
+        assertThat(addressTerm(SearchKey.FROM, "<").match(bare)).isFalse();
+        assertThat(addressTerm(SearchKey.FROM, "Alice <john@example.com>").match(bare)).isFalse();
+        assertThat(addressTerm(SearchKey.FROM, "other@example.com").match(bare)).isFalse();
+
+        // Angle-bracketed bare address
+        MimeMessage angle = messageWithHeader("From", "<john@example.com>");
+        assertThat(addressTerm(SearchKey.FROM, "<john@example.com>").match(angle)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "john@example.com").match(angle)).isTrue();
+
+        // Quoted ASCII display name
+        MimeMessage quotedName = messageWithHeader("From", "\"John Smith\" <john@example.com>");
+        assertThat(addressTerm(SearchKey.FROM, "\"John Smith\" <john@example.com>").match(quotedName)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "\"John Smith\"").match(quotedName)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "John Smith <john@example.com>").match(quotedName)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "John Smith").match(quotedName)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "Alice <john@example.com>").match(quotedName)).isFalse();
+
+        // Unquoted ASCII display name
+        MimeMessage unquotedName = messageWithHeader("From", "John Smith <john@example.com>");
+        assertThat(addressTerm(SearchKey.FROM, "\"John Smith\" <john@example.com>").match(unquotedName)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "John Smith <john@example.com>").match(unquotedName)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "\"John Smith\"").match(unquotedName)).isFalse();
+        assertThat(addressTerm(SearchKey.FROM, "Alice <john@example.com>").match(unquotedName)).isFalse();
+
+        // RFC 2047 encoded non-ASCII display names (including cross-charset/encoding and quoted encoded-words)
+        MimeMessage utf8Encoded = messageWithHeader("From", "=?UTF-8?Q?M=C3=BCller?= <m@example.com>");
+        MimeMessage latin1Encoded = messageWithHeader("From", "=?ISO-8859-1?Q?M=FCller?= <m@example.com>");
+        MimeMessage quotedEncodedWithDot = messageWithHeader("From", "\"=?UTF-8?Q?Dr._M=C3=BCller?=\" <m@example.com>");
+        for (MimeMessage msg : List.of(utf8Encoded, latin1Encoded)) {
+            assertThat(addressTerm(SearchKey.FROM, "Müller").match(msg)).isTrue();
+            assertThat(addressTerm(SearchKey.FROM, "MÜLLER").match(msg)).isTrue();
+            assertThat(addressTerm(SearchKey.FROM, "Müller <m@example.com>").match(msg)).isTrue();
+            assertThat(addressTerm(SearchKey.FROM, "=?UTF-8?Q?M=C3=BCller?= <m@example.com>").match(msg)).isTrue();
+            assertThat(addressTerm(SearchKey.FROM, "=?UTF-8?B?TcO8bGxlcg==?= <m@example.com>").match(msg)).isTrue();
+            assertThat(addressTerm(SearchKey.FROM, "Other <m@example.com>").match(msg)).isFalse();
+        }
+        assertThat(addressTerm(SearchKey.FROM, "Dr. Müller").match(quotedEncodedWithDot)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "Dr. Müller <m@example.com>").match(quotedEncodedWithDot)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "\"=?UTF-8?Q?Dr._M=C3=BCller?=\" <m@example.com>")
+            .match(quotedEncodedWithDot)).isTrue();
+
+        // Escaped quotes inside display name and folded headers
+        MimeMessage escapedQuote = messageWithHeader("From", "\"O\\\"Brien, Pat\" <pat@example.com>");
+        assertThat(addressTerm(SearchKey.FROM, "O\"Brien").match(escapedQuote)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "O\"Brien, Pat <pat@example.com>").match(escapedQuote)).isTrue();
+
+        MimeMessage folded = messageWithHeader("From", "John\r\n Smith <john@example.com>");
+        assertThat(addressTerm(SearchKey.FROM, "John Smith").match(folded)).isTrue();
+
+        // Missing From header must not fall back to Sender header (RFC 3501 §6.4.4 / §7.4.2)
+        MimeMessage senderOnly = messageWithHeader("Sender", "sender@example.com");
+        assertThat(addressTerm(SearchKey.FROM, "sender@example.com").match(senderOnly)).isFalse();
+        assertThat(addressTerm(SearchKey.FROM, "").match(senderOnly)).isFalse();
+
+        // Malformed From header falls back to raw substring matching without throwing
+        MimeMessage malformed = messageWithHeader("From", "\"Unclosed <bad@example.com>");
+        assertThat(addressTerm(SearchKey.FROM, "bad@example.com").match(malformed)).isTrue();
+        assertThat(addressTerm(SearchKey.FROM, "other@example.com").match(malformed)).isFalse();
+
+        // Recipient headers match independently and TEXT reuses the same address matching
+        MimeMessage recipients = new MimeMessage((Session) null);
+        recipients.setHeader("To", "=?UTF-8?Q?M=C3=BCller?= <to@example.com>");
+        recipients.setHeader("Cc", "<cc@example.com>");
+        recipients.setHeader("Bcc", "\"Blind Copy\" <bcc@example.com>");
+        assertThat(addressTerm(SearchKey.TO, "Müller <to@example.com>").match(recipients)).isTrue();
+        assertThat(addressTerm(SearchKey.CC, "<cc@example.com>").match(recipients)).isTrue();
+        assertThat(addressTerm(SearchKey.BCC, "\"Blind Copy\" <bcc@example.com>").match(recipients)).isTrue();
+        assertThat(addressTerm(SearchKey.TO, "cc@example.com").match(recipients)).isFalse();
+        assertThat(addressTerm(SearchKey.TEXT, "Müller <to@example.com>").match(recipients)).isTrue();
+    }
+
+    @Test
+    public void testAddressFieldTermEquality() {
+        SearchTerm from1 = addressTerm(SearchKey.FROM, "Smith");
+        SearchTerm from2 = addressTerm(SearchKey.FROM, "smith");
+        SearchTerm to = addressTerm(SearchKey.TO, "Smith");
+        SearchTerm other = addressTerm(SearchKey.FROM, "Jones");
+
+        assertThat(from1).isEqualTo(from2);
+        assertThat(from1).hasSameHashCodeAs(from2);
+        assertThat(from1).isNotEqualTo(to);
+        assertThat(from1).isNotEqualTo(other);
+        assertThat(from1.toString()).contains("From", "Smith");
+    }
+
+    private static SearchTerm addressTerm(SearchKey key, String pattern) {
+        return SearchTermBuilder.create(key).addParameter(pattern).build();
+    }
+
+    private static MimeMessage messageWithHeader(String name, String value) throws MessagingException {
+        MimeMessage message = new MimeMessage((Session) null);
+        message.setHeader(name, value);
+        return message;
+    }
+
     private static MimeMessage messageWithDates(Date receivedDate, Date sentDate) {
         return new MimeMessage((Session) null) {
             @Override
