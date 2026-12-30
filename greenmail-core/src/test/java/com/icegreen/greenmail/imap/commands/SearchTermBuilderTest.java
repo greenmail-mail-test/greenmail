@@ -6,6 +6,7 @@ import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.SearchTerm;
 import org.junit.Test;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Date;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.TimeZone;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 public class SearchTermBuilderTest {
@@ -71,6 +73,7 @@ public class SearchTermBuilderTest {
         assertSentDate("Mon, 4 Jan 2010 23:30:00 PST", false, false, true);
         assertSentDate("Tue, 5 Jan 2010 0:5:0 +0700", true, true, false);
         assertSentDate("5 JAN 10 00:30 +0700", true, true, false);
+        assertSentDate("5 Jan 110 00:30 +0700", true, true, false);
         assertSentDate("Tue, 5 (a (b \\) c)) Jan 2010 00:30:00 +0700", true, true, false);
         assertSentDate("5 Jan 99 00:30 +0700", "5-Jan-1999", true, true, false);
         assertSentDate("Tue, 5 Jan 2010 00:30:00 +0700", true, true, false);
@@ -80,11 +83,90 @@ public class SearchTermBuilderTest {
         assertSentDate("Tue, 5 Jan 2010 00:30:00\r\n +0700", true, true, false);
         assertSentDate("Wed, 6 Jan 2010 00:30:00 +0700", false, true, false);
         assertSentDate(date + " +9999", false, false, false);
+        assertSentDate(date + " +9900", false, false, false);
+        assertSentDate(date + " +2400", false, false, false);
         assertSentDate(date + " +0760", false, false, false);
+        assertSentDate(date + "abcde", false, false, false);
+        assertSentDate("\"5 Jan 2010 00:30:00 +0700\"", false, false, false);
+        assertSentDate("\"Tue\", 5 Jan 2010 00:30:00 +0700", false, false, false);
+        assertSentDate("Tue, 5 Foo 2010 00:30:00 +0000", false, false, false);
+        assertSentDate("Thu, 5 Jan 1899 00:30:00 +0000", false, false, false);
         assertSentDate("Wed, 31 Feb 2010 00:30:00 +0000", false, false, false);
         assertSentDate("Tue, 5 Jan 2010 24:30:00 +0000", false, false, false);
         assertSentDate("not a date", false, false, false);
         assertSentDate(date + " +0700 (unclosed", false, false, false);
+    }
+
+    @Test
+    public void testParseHeaderDate() {
+        assertThat(SearchTermBuilder.parseHeaderDate("Tue, 5 Jan 2010 00:30:00 +0700"))
+            .isEqualTo(LocalDate.of(2010, 1, 5));
+        assertThat(SearchTermBuilder.parseHeaderDate("5 Jan 49 00:30 +0000"))
+            .isEqualTo(LocalDate.of(2049, 1, 5));
+        assertThat(SearchTermBuilder.parseHeaderDate("5 Jan 50 00:30 +0000"))
+            .isEqualTo(LocalDate.of(1950, 1, 5));
+        assertThat(SearchTermBuilder.parseHeaderDate("5 Jan 000 00:30 +0000"))
+            .isEqualTo(LocalDate.of(1900, 1, 5));
+        assertThat(SearchTermBuilder.parseHeaderDate("5 Jan 100 00:30 +0000"))
+            .isEqualTo(LocalDate.of(2000, 1, 5));
+        assertThat(SearchTermBuilder.parseHeaderDate("5 Jan 110 00:30 +0000"))
+            .isEqualTo(LocalDate.of(2010, 1, 5));
+        assertThat(SearchTermBuilder.parseHeaderDate("Fri, 5 Jan 1900 00:30:00 +0000"))
+            .isEqualTo(LocalDate.of(1900, 1, 5));
+        assertThat(SearchTermBuilder.parseHeaderDate("Wed, 29 Feb 2012 23:59:60 +0000"))
+            .isEqualTo(LocalDate.of(2012, 2, 29));
+
+        for (String invalid : List.of(
+            "",
+            "   ",
+            "Tue, 5 Jan 0000 00:30:00 +0000",
+            "Thu, 5 Jan 1899 00:30:00 +0000",
+            "Tue, 5 Jan 10000 00:30:00 +0000",
+            "Tue, 5 Jan 2010 00:30:00 +2400",
+            "Tue, 5 Jan 2010 00:30:00 +9900",
+            "Tue, 5 Jan 2010 00:30:00 -9959",
+            "Tue, 5 Jan 2010 00:30:00 +0760",
+            "Tue, 5 Jan 2010 00:30:00abcde",
+            "\"5 Jan 2010 00:30:00 +0700\"",
+            "Tue, 5 Foo 2010 00:30:00 +0000",
+            "Mon, 29 Feb 2010 00:30:00 +0000",
+            "Wed, 31 Feb 2010 00:30:00 +0000"
+        )) {
+            assertThat(SearchTermBuilder.parseHeaderDate(invalid))
+                .as("expected null for '%s'", invalid)
+                .isNull();
+        }
+        assertThat(SearchTermBuilder.parseHeaderDate(null)).isNull();
+    }
+
+    @Test
+    public void testSearchDateValidationIsStrict() {
+        for (SearchKey key : List.of(SearchKey.SENTON, SearchKey.SENTSINCE, SearchKey.SENTBEFORE,
+                SearchKey.ON, SearchKey.SINCE, SearchKey.BEFORE)) {
+            assertThat(SearchTermBuilder.create(key).addParameter("5-Jan-2010").build()).isNotNull();
+            assertThat(SearchTermBuilder.create(key).addParameter("05-JAN-2010").build()).isNotNull();
+            assertThat(SearchTermBuilder.create(key).addParameter("29-Feb-2024").build()).isNotNull();
+
+            for (String invalid : List.of("31-Feb-2010", "29-Feb-2010", "0-Jan-2010", "99-Jan-2010", "5-Jan-2010xyz")) {
+                assertThatThrownBy(() -> SearchTermBuilder.create(key).addParameter(invalid).build())
+                    .as("expected IllegalArgumentException for %s %s", key, invalid)
+                    .isInstanceOf(IllegalArgumentException.class);
+            }
+        }
+    }
+
+    @Test
+    public void testSentDateTermEquality() {
+        SearchTerm on1 = SearchTermBuilder.create(SearchKey.SENTON).addParameter("5-Jan-2010").build();
+        SearchTerm on2 = SearchTermBuilder.create(SearchKey.SENTON).addParameter("05-JAN-2010").build();
+        SearchTerm since = SearchTermBuilder.create(SearchKey.SENTSINCE).addParameter("5-Jan-2010").build();
+        SearchTerm otherDay = SearchTermBuilder.create(SearchKey.SENTON).addParameter("6-Jan-2010").build();
+
+        assertThat(on1).isEqualTo(on2);
+        assertThat(on1).hasSameHashCodeAs(on2);
+        assertThat(on1).isNotEqualTo(since);
+        assertThat(on1).isNotEqualTo(otherDay);
+        assertThat(on1.toString()).contains("ON", "2010-01-05");
     }
 
     private static void assertSentDate(String header, boolean on, boolean since, boolean before)
