@@ -3,6 +3,7 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.FolderListener;
+import com.icegreen.greenmail.store.MailFolder;
 import jakarta.mail.Flags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,7 +11,8 @@ import org.slf4j.LoggerFactory;
 import java.net.SocketTimeoutException;
 
 /**
- * Handles processing for the IMAP IDLE command (RFC 2177).
+ * Handles processing for the IMAP {@code IDLE} command (RFC 2177 §§3–4; RFC 3501 §§5.2, 5.4, 7.5).
+ * Valid in {@link ImapSessionState#AUTHENTICATED} and {@link ImapSessionState#SELECTED} states.
  */
 class IdleCommand extends AuthenticatedStateCommand {
     public static final String NAME = "IDLE";
@@ -28,14 +30,24 @@ class IdleCommand extends AuthenticatedStateCommand {
             throws ProtocolException, FolderException, AuthorizationException {
         parser.endLine(request);
         request.consume(); // consume '\n' of the IDLE command line so reading starts at the continuation line
-        session.unsolicitedResponses(response);
+
+        // RFC 2177 §3: Enter active IDLE state by sending the '+' continuation before pushing
+        // unsolicited mailbox updates, so clients receive '+ idling' first and immediately see
+        // any queued updates during the active IDLE window.
         response.continuationResponse("idling");
+        if (response.checkError()) {
+            if (!isQuitting(session)) {
+                session.closeConnection();
+            }
+            return;
+        }
 
         ImapSessionFolder folder = session.getSelected();
+        MailFolder underlyingFolder = folder != null ? folder.getUnderlyingFolder() : null;
         IdleNotifier notifier = null;
         try {
-            if (folder != null) {
-                notifier = new IdleNotifier(folder, session, response);
+            if (underlyingFolder != null) {
+                notifier = new IdleNotifier(underlyingFolder, session, response);
                 notifier.start();
             }
             ContinuationResult result = readContinuationLine(request, session);
@@ -47,6 +59,9 @@ class IdleCommand extends AuthenticatedStateCommand {
                 if (!isQuitting(session)) {
                     session.closeConnection();
                 }
+                return;
+            }
+            if (isQuitting(session)) {
                 return;
             }
             if (result.errorMessage != null) {
@@ -68,17 +83,19 @@ class IdleCommand extends AuthenticatedStateCommand {
 
     private ContinuationResult readContinuationLine(ImapRequestLineReader request, ImapSession session) {
         StringBuilder line = new StringBuilder();
-        boolean tooLong = false;
         int next = nextCharIgnoringTimeout(request, session);
         if (next == END_OF_STREAM) {
             return ContinuationResult.eof();
         }
         while (next != '\r' && next != '\n') {
-            if (line.length() < MAX_DONE_LINE_LENGTH) {
-                line.append((char) next);
-            } else {
-                tooLong = true;
+            if (line.length() >= MAX_DONE_LINE_LENGTH) {
+                // Stop reading immediately and leave remaining bytes unconsumed so
+                // ImapRequestHandler.consumeLine(MAX_DRAIN_LINE_LENGTH) drains boundedly or
+                // closes the connection with "* BYE Command line too long".
+                return ContinuationResult.error("IDLE continuation line exceeds maximum length of "
+                        + MAX_DONE_LINE_LENGTH + " characters.");
             }
+            line.append((char) next);
             if (!consumeSafe(request)) {
                 return ContinuationResult.eof();
             }
@@ -98,19 +115,23 @@ class IdleCommand extends AuthenticatedStateCommand {
         }
         if (next != '\n') {
             // Leave the unexpected character unconsumed so ImapRequestHandler.consumeLine() discards the line.
-            return ContinuationResult.error("Expected end-of-line after IDLE continuation, found: '" + (char) next + '\'');
+            return ContinuationResult.error("Expected end-of-line after IDLE continuation, found: "
+                    + formatUnexpectedChar(next));
         }
         // Leave '\n' unconsumed for ImapRequestHandler.handleRequest() -> request.consumeLine().
-        if (tooLong) {
-            return ContinuationResult.error("IDLE continuation line exceeds maximum length of "
-                    + MAX_DONE_LINE_LENGTH + " characters.");
-        }
         return ContinuationResult.line(line.toString());
+    }
+
+    private static String formatUnexpectedChar(int ch) {
+        if (ch >= 0x20 && ch <= 0x7E) {
+            return "'" + (char) ch + '\'';
+        }
+        return String.format("0x%02x", ch & 0xFF);
     }
 
     private int nextCharIgnoringTimeout(ImapRequestLineReader request, ImapSession session) {
         while (true) {
-            if (isQuitting(session)) {
+            if (isQuitting(session) || Thread.currentThread().isInterrupted()) {
                 return END_OF_STREAM;
             }
             try {
@@ -136,6 +157,9 @@ class IdleCommand extends AuthenticatedStateCommand {
     }
 
     private static boolean isQuitting(ImapSession session) {
+        if (session.getState() == ImapSessionState.LOGOUT) {
+            return true;
+        }
         ImapHandler handler = session.getHandler();
         return handler != null && handler.isQuitting();
     }
@@ -170,7 +194,7 @@ class IdleCommand extends AuthenticatedStateCommand {
      */
     private static final class IdleNotifier implements FolderListener, Runnable {
         private static final Logger LOG = LoggerFactory.getLogger(IdleNotifier.class);
-        private final ImapSessionFolder folder;
+        private final MailFolder underlyingFolder;
         private final ImapSession session;
         private final ImapResponse response;
         private final Object monitor = new Object();
@@ -178,16 +202,15 @@ class IdleCommand extends AuthenticatedStateCommand {
         private boolean stopped = false;
         private Thread thread;
 
-        private IdleNotifier(ImapSessionFolder folder, ImapSession session, ImapResponse response) {
-            this.folder = folder;
+        private IdleNotifier(MailFolder underlyingFolder, ImapSession session, ImapResponse response) {
+            this.underlyingFolder = underlyingFolder;
             this.session = session;
             this.response = response;
         }
 
         void start() {
-            folder.addListener(this);
-            // Flush any mailbox updates that arrived between the initial unsolicitedResponses()
-            // and registering this listener.
+            underlyingFolder.addListener(this);
+            // Flush any mailbox updates that arrived before or while entering IDLE.
             notifyUpdate();
             thread = new Thread(this, Thread.currentThread().getName() + "-idle");
             thread.setDaemon(true);
@@ -195,11 +218,18 @@ class IdleCommand extends AuthenticatedStateCommand {
         }
 
         void stopAndJoin() {
-            folder.removeListener(this);
-            synchronized (monitor) {
-                stopped = true;
-                monitor.notifyAll();
+            try {
+                underlyingFolder.removeListener(this);
+            } finally {
+                synchronized (monitor) {
+                    stopped = true;
+                    monitor.notifyAll();
+                }
+                joinThread();
             }
+        }
+
+        private void joinThread() {
             if (thread != null) {
                 boolean interrupted = false;
                 while (thread.isAlive()) {

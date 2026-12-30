@@ -89,7 +89,11 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
         return readonly;
     }
 
-    MailFolder getUnderlyingFolder() {
+    /**
+     * Returns the underlying backing {@link MailFolder}, or {@code null} if this session folder
+     * has been deselected.
+     */
+    public MailFolder getUnderlyingFolder() {
         return folder;
     }
 
@@ -402,12 +406,18 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public void addListener(FolderListener listener) {
-        folder.addListener(listener);
+        MailFolder currentFolder = folder;
+        if (currentFolder != null) {
+            currentFolder.addListener(listener);
+        }
     }
 
     @Override
     public void removeListener(FolderListener listener) {
-        folder.removeListener(listener);
+        MailFolder currentFolder = folder;
+        if (currentFolder != null) {
+            currentFolder.removeListener(listener);
+        }
     }
 
     @Override

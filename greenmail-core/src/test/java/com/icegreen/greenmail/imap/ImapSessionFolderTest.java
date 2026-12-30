@@ -1,5 +1,6 @@
 package com.icegreen.greenmail.imap;
 
+import com.icegreen.greenmail.store.FolderListener;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.user.GreenMailUser;
@@ -15,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * Unit tests for {@link ImapSessionImpl} state/listener lifecycle and {@link ImapSessionFolder}
@@ -208,5 +210,36 @@ public class ImapSessionFolderTest {
         ByteArrayOutputStream expungeOut = new ByteArrayOutputStream();
         session.expungedResponses(new ImapResponse(expungeOut));
         assertThat(expungeOut.toString(StandardCharsets.US_ASCII)).isEmpty();
+    }
+
+    @Test
+    public void addAndRemoveListenerAfterDeselectAreNullSafe() {
+        session.setAuthenticated(user);
+        session.setSelected(inbox, false);
+        ImapSessionFolder selected = session.getSelected();
+        assertThat(selected.getUnderlyingFolder()).isSameAs(inbox);
+
+        selected.deselect();
+        assertThat(selected.getUnderlyingFolder()).isNull();
+
+        FolderListener listener = new FolderListener() {
+            @Override
+            public void expunged(int msn) {
+            }
+
+            @Override
+            public void added(int msn) {
+            }
+
+            @Override
+            public void flagsUpdated(int msn, Flags flags, Long uid) {
+            }
+
+            @Override
+            public void mailboxDeleted() {
+            }
+        };
+        assertThatCode(() -> selected.addListener(listener)).doesNotThrowAnyException();
+        assertThatCode(() -> selected.removeListener(listener)).doesNotThrowAnyException();
     }
 }
