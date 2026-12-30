@@ -391,6 +391,31 @@ public class CommandParser {
 
     protected byte[] consumeLiteralAsBytes(ImapRequestLineReader request, int maxLiteralSize)
             throws ProtocolException {
+        LiteralHeader header = parseLiteralHeader(request, maxLiteralSize);
+        return readLiteralPayload(request, header);
+    }
+
+    /**
+     * Parsed header metadata of an RFC 3501 / RFC 2088 literal ({@code {n}} or {@code {n+}}).
+     */
+    static final class LiteralHeader {
+        final int size;
+        final boolean synchronizedLiteral;
+
+        LiteralHeader(int size, boolean synchronizedLiteral) {
+            this.size = size;
+            this.synchronizedLiteral = synchronizedLiteral;
+        }
+    }
+
+    /**
+     * Parses and validates a literal header ({@code "{" number ["+"] "}" CRLF}) up to (but not
+     * consuming) the terminating {@code '\n'}. Leaving {@code '\n'} unconsumed allows callers
+     * such as {@code APPEND} to reject synchronizing literals before sending {@code "+ OK"} while
+     * letting {@link com.icegreen.greenmail.imap.ImapRequestHandler} drain the single line cleanly.
+     */
+    LiteralHeader parseLiteralHeader(ImapRequestLineReader request, int maxLiteralSize)
+            throws ProtocolException {
         // The 1st character must be '{'
         consumeChar(request, '{');
 
@@ -426,15 +451,35 @@ public class CommandParser {
         // never consume '\n' and desynchronize the following command.
         int size = literalOctetCount(digits.toString(), synchronizedLiteral, maxLiteralSize);
 
-        // Consume the '}' and the newline
+        // Consume '}' and validate line terminator without consuming '\n' yet.
         consumeChar(request, '}');
-        consumeCRLF(request);
+        request.eol();
 
-        if (synchronizedLiteral) {
+        return new LiteralHeader(size, synchronizedLiteral);
+    }
+
+    /**
+     * Completes a literal parsed by {@link #parseLiteralHeader(ImapRequestLineReader, int)}:
+     * consumes the header's {@code '\n'}, sends {@code "+ OK\r\n"} if synchronizing, and reads
+     * the exact payload octets.
+     */
+    byte[] readLiteralPayload(ImapRequestLineReader request, LiteralHeader header)
+            throws ProtocolException {
+        consumeChar(request, '\n');
+        if (header.synchronizedLiteral) {
             request.commandContinuationRequest();
         }
+        return readLiteral(request, header.size);
+    }
 
-        return readLiteral(request, size);
+    /**
+     * Consumes the header's {@code '\n'} and drains the payload of a non-synchronizing
+     * {@code LITERAL+} in bounded chunks without retaining it in memory (RFC 2088).
+     */
+    void discardLiteralPayload(ImapRequestLineReader request, LiteralHeader header)
+            throws ProtocolException {
+        consumeChar(request, '\n');
+        discardLiteral(request, header.size);
     }
 
     /**
@@ -491,19 +536,19 @@ public class CommandParser {
         return payload.toByteArray();
     }
 
-    /**
-     * Consumes a CRLF from the request.
-     * TODO we're being liberal, the spec insists on \r\n for new lines.
-     *
-     * @param request the imap request
-     */
-    private void consumeCRLF(ImapRequestLineReader request)
-            throws ProtocolException {
-        char next = request.nextChar();
-        if (next != '\n') {
-            consumeChar(request, '\r');
+    private void discardLiteral(ImapRequestLineReader request, int size) throws ProtocolException {
+        if (size <= 0) {
+            return;
         }
-        consumeChar(request, '\n');
+        byte[] chunk = new byte[Math.min(size, LITERAL_CHUNK_SIZE)];
+        int remaining = size;
+        while (remaining > 0) {
+            if (remaining < chunk.length) {
+                chunk = new byte[remaining];
+            }
+            request.read(chunk);
+            remaining -= chunk.length;
+        }
     }
 
     /**

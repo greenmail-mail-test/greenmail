@@ -25,7 +25,7 @@ public class StoredMessage {
 
     private UidAwareMimeMessage mimeMessage;
     private Date receivedDate;
-    private long uid;
+    private volatile long uid;
     private SimpleMessageAttributes attributes;
 
     private static final class SearchContext {
@@ -49,7 +49,7 @@ public class StoredMessage {
      * @see com.icegreen.greenmail.imap.commands.SearchTermBuilder.UidSearchTerm
      */
     public static class UidAwareMimeMessage extends MimeMessage {
-        private long uid;
+        private volatile long uid;
         private Date receivedDate;
         private boolean lastMessage;
 
@@ -69,6 +69,10 @@ public class StoredMessage {
          */
         public long getUid() {
             return uid;
+        }
+
+        void setUid(long uid) {
+            this.uid = uid;
         }
 
         /**
@@ -179,6 +183,14 @@ public class StoredMessage {
 
     public long getUid() {
         return uid;
+    }
+
+    /**
+     * Assigns the folder-local UID before the message is published in the folder collection.
+     */
+    void setUid(long uid) {
+        this.uid = uid;
+        this.mimeMessage.setUid(uid);
     }
 
     public MailMessageAttributes getAttributes() {

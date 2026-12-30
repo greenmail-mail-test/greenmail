@@ -6,12 +6,14 @@
  */
 package com.icegreen.greenmail.imap.commands;
 
+import com.icegreen.greenmail.imap.ImapHostManager;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
 
 import jakarta.mail.Flags;
@@ -20,7 +22,8 @@ import java.io.ByteArrayInputStream;
 import java.util.Date;
 
 /**
- * Handles processing for the APPEND imap command.
+ * Handles processing for the {@code APPEND} IMAP command
+ * (RFC 3501 §6.3.11, RFC 4315 §3 {@code APPENDUID}, RFC 2088 {@code LITERAL+}).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -28,7 +31,8 @@ class AppendCommand extends AuthenticatedStateCommand {
     public static final String NAME = "APPEND";
     public static final String ARGS = "<mailbox> [<flag_list>] [<date_time>] literal";
 
-    private final AppendCommandParser appendCommandParser = new AppendCommandParser();
+    private static final String TRYCREATE = "TRYCREATE";
+    private static final AppendCommandParser APPEND_PARSER = new AppendCommandParser();
 
     AppendCommand() {
         super(NAME, ARGS);
@@ -42,82 +46,132 @@ class AppendCommand extends AuthenticatedStateCommand {
                              ImapResponse response,
                              ImapSession session)
             throws ProtocolException, FolderException {
-        String mailboxName = appendCommandParser.mailbox(request);
-        Flags flags = appendCommandParser.optionalAppendFlags(request);
-        if (flags == null) {
-            flags = new Flags();
+        String mailboxName = APPEND_PARSER.mailbox(request);
+        Flags flags = APPEND_PARSER.optionalAppendFlags(request);
+        Date receivedDate = APPEND_PARSER.optionalDateTime(request);
+        CommandParser.LiteralHeader literalHeader = APPEND_PARSER.messageLiteralHeader(request);
+
+        GreenMailUser user = session.getUser();
+        ImapHostManager host = session.getHost();
+        MailFolder folder = (user != null && host != null)
+                ? host.getFolder(user, mailboxName, false)
+                : null;
+
+        byte[] mailBytes;
+        if (literalHeader.synchronizedLiteral) {
+            // RFC 3501 §§6.3.11, 7.5: Reject unavailable, missing, or \Noselect destinations
+            // before sending "+ OK" so clients do not upload the literal only to receive NO.
+            if (!validateDestination(user, host, folder, response)) {
+                return;
+            }
+            mailBytes = APPEND_PARSER.readLiteralPayload(request, literalHeader);
+            APPEND_PARSER.endLine(request);
+        } else if (folder != null && folder.isSelectable()) {
+            mailBytes = APPEND_PARSER.readLiteralPayload(request, literalHeader);
+            APPEND_PARSER.endLine(request);
+        } else {
+            // RFC 2088 (LITERAL+): The client streams the payload immediately without waiting
+            // for "+ OK", so drain the literal in bounded chunks and verify EOL before replying
+            // NO to keep the connection synchronized.
+            APPEND_PARSER.discardLiteralPayload(request, literalHeader);
+            APPEND_PARSER.endLine(request);
+            validateDestination(user, host, folder, response);
+            return;
         }
-        Date receivedDate = appendCommandParser.optionalDateTime(request);
+
+        // Re-resolve after streaming the literal in case the destination mailbox was
+        // concurrently deleted, renamed, or downgraded to \Noselect during upload.
+        folder = host.getFolder(user, mailboxName, false);
+        if (!validateDestination(user, host, folder, response)) {
+            return;
+        }
+
+        MimeMessage message = parseMimeMessage(mailBytes);
         if (receivedDate == null) {
             receivedDate = new Date();
         }
-        MimeMessage message = appendCommandParser.mimeMessage(request);
-        appendCommandParser.endLine(request);
-
-        MailFolder folder;
+        long uid;
+        long uidValidity;
         try {
-            folder = getMailbox(mailboxName, session, true);
-        } catch (FolderException e) {
-            e.setResponseCode("TRYCREATE");
-            throw e;
+            uid = folder.appendMessage(message, flags, receivedDate);
+            uidValidity = folder.getUidValidity();
+        } catch (IllegalStateException e) {
+            throw new FolderException("Can not append message", e);
         }
 
-        long uid = folder.appendMessage(message, flags, receivedDate);
-
         session.unsolicitedResponses(response);
-        response.commandComplete(this, "APPENDUID" + SP + folder.getUidValidity() + SP + uid);
+        response.commandComplete(this, "APPENDUID" + SP + uidValidity + SP + uid);
+    }
+
+    private boolean validateDestination(GreenMailUser user,
+                                        ImapHostManager host,
+                                        MailFolder folder,
+                                        ImapResponse response)
+            throws FolderException {
+        if (user == null) {
+            throw new FolderException("No authenticated user");
+        }
+        if (host == null) {
+            throw new FolderException("Mail store unavailable");
+        }
+        if (folder == null) {
+            response.commandFailed(this, TRYCREATE, "No such mailbox");
+            return false;
+        }
+        if (!folder.isSelectable()) {
+            // RFC 3501 §§6.3.11, 7.2.2: \Noselect hierarchy placeholders cannot hold messages,
+            // but CREATE can upgrade them to selectable, so hint with [TRYCREATE].
+            response.commandFailed(this, TRYCREATE, "Mailbox is not selectable");
+            return false;
+        }
+        return true;
+    }
+
+    private static MimeMessage parseMimeMessage(byte[] mailBytes) throws FolderException {
+        try {
+            return GreenMailUtil.newMimeMessage(new ByteArrayInputStream(mailBytes));
+        } catch (RuntimeException e) {
+            // RFC 3501 §6.3.11: Errors in message text return tagged NO.
+            throw new FolderException("Can not parse appended message", e);
+        }
     }
 
     private static class AppendCommandParser extends CommandParser {
         /**
-         * If the next character in the request is a '(', tries to read
-         * a "flag_list" argument from the request. If not, returns a
-         * MessageFlags with no flags set.
+         * If the next character in the request is a '(', reads a {@code flag-list} argument;
+         * otherwise returns an empty {@link Flags} instance (RFC 3501 §6.3.11).
          */
-        public Flags optionalAppendFlags(ImapRequestLineReader request)
+        Flags optionalAppendFlags(ImapRequestLineReader request)
                 throws ProtocolException {
             char next = request.nextWordChar();
             if (next == '(') {
                 return flagList(request);
-            } else {
-                return null;
             }
+            return new Flags();
         }
 
         /**
-         * If the next character in the request is a '"', tries to read
-         * a DateTime argument. If not, returns null.
+         * If the next character in the request is a '"', reads a {@code date-time} argument;
+         * otherwise returns {@code null} so the caller defaults to the append completion time.
          */
-        public Date optionalDateTime(ImapRequestLineReader request)
+        Date optionalDateTime(ImapRequestLineReader request)
                 throws ProtocolException {
             char next = request.nextWordChar();
             if (next == '"') {
                 return dateTime(request);
-            } else {
-                return null;
             }
+            return null;
         }
 
         /**
-         * Reads a MimeMessage encoded as a string literal from the request.
-         * TODO shouldn't need to read as a string and write out bytes
-         * use FixedLengthInputStream instead. Hopefully it can then be dynamic.
-         *
-         * @param request The Imap APPEND request
-         * @return A MimeMessage read off the request.
+         * Parses and validates the {@code literal} header for the appended message payload
+         * without consuming the trailing {@code '\n'}.
          */
-        public MimeMessage mimeMessage(ImapRequestLineReader request)
+        LiteralHeader messageLiteralHeader(ImapRequestLineReader request)
                 throws ProtocolException {
             request.nextWordChar();
-            byte[] mail = consumeLiteralAsBytes(request);
-
-            try {
-                return GreenMailUtil.newMimeMessage(new ByteArrayInputStream(mail));
-            } catch (Exception e) {
-                throw new ProtocolException("Can not create new mime message", e);
-            }
+            return parseLiteralHeader(request, MAX_LITERAL_SIZE);
         }
-
     }
 }
 

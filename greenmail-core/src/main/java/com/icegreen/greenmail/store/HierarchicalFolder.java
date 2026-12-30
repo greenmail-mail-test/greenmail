@@ -185,7 +185,9 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public long getUIDNext() {
-        return nextUid.get();
+        synchronized (mailMessages) {
+            return nextUid.get();
+        }
     }
 
     @Override
@@ -283,19 +285,17 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     public long appendMessage(MimeMessage message,
                               Flags flags,
                               Date receivedDate) {
-        final long uid = nextUid.getAndIncrement();
-
         try {
-            message.setFlags(flags, true);
+            if (flags != null) {
+                message.setFlags(flags, true);
+            }
             message.setFlag(Flags.Flag.RECENT, true);
         } catch (MessagingException e) {
             throw new IllegalStateException("Can not set flags", e);
         }
         StoredMessage storedMessage = new StoredMessage(message,
-                receivedDate, uid);
-        storeAndNotifyListeners(storedMessage);
-
-        return uid;
+                receivedDate, 0L);
+        return assignUidStoreAndNotifyListeners(storedMessage);
     }
 
     private void recordUserFlags(Flags flags) {
@@ -313,13 +313,22 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         }
     }
 
-    private void storeAndNotifyListeners(StoredMessage storedMessage) {
-        int newMsn;
+    private long assignUidStoreAndNotifyListeners(StoredMessage storedMessage) {
+        // Record any new user keywords before making the message visible so concurrent
+        // SELECT/FETCH observers see both the message and its defined keywords.
+        recordUserFlags(storedMessage.getFlags());
+
+        final long uid;
+        final int newMsn;
         synchronized (mailMessages) {
+            // Allocate UID and append under mailMessages monitor so UIDs are strictly
+            // ascending with MSNs and UIDNEXT never advances ahead of visible messages
+            // under concurrent APPEND / delivery / MOVE (RFC 3501 §2.3.1.1).
+            uid = nextUid.getAndIncrement();
+            storedMessage.setUid(uid);
             mailMessages.add(storedMessage);
             newMsn = mailMessages.size();
         }
-        recordUserFlags(storedMessage.getFlags());
 
         // Notify all the listeners of the new message
         synchronized (_mailboxListeners) {
@@ -327,6 +336,8 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
                 _mailboxListener.added(newMsn);
             }
         }
+
+        return uid;
     }
 
     @Override
@@ -471,12 +482,9 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         }
 
         final HierarchicalFolder targetFolder = (HierarchicalFolder) toFolder;
-        final long newUid = targetFolder.nextUid.getAndIncrement();
-        StoredMessage storedMessage = new StoredMessage(msg.getMimeMessage(), msg.getReceivedDate(), newUid);
+        StoredMessage storedMessage = new StoredMessage(msg.getMimeMessage(), msg.getReceivedDate(), 0L);
         storedMessage.setFlag(Flags.Flag.RECENT, true); // Behaves as COPY
-        targetFolder.storeAndNotifyListeners(storedMessage);
-
-        return newUid;
+        return targetFolder.assignUidStoreAndNotifyListeners(storedMessage);
     }
 
     @Override
