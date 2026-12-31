@@ -22,6 +22,7 @@ import java.util.regex.Pattern;
  * </li>
  * <li>greenmail.preload.dir : Preloads emails from filesystem
  *     (see {@link com.icegreen.greenmail.base.GreenMailOperations#loadEmails(Path)} for expected structure)</li>
+ * <li>greenmail.attachments.discard : Discards attachments on delivery instead of storing them (default: false)</li>
  * </ul>
  */
 public class PropertiesBasedGreenMailConfigurationBuilder {

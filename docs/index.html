@@ -918,11 +918,20 @@ tmp
                         </td>
                     </tr>
                     <tr>
-                        <td class="text-nowrap">-Dgreenmail.attachments.discard</td>
+                        <td class="text-nowrap">-Dgreenmail.attachments.discard<br><mark><b>Requires 2.1.10+</b></mark></td>
                         <td>
-                            <p>Configures whether attachments are discarded after basic MIME validation.</p>
+                            <p>Configures whether attachments are discarded on delivery instead of being stored (disabled by default).</p>
                             <p>
                                 Useful for performance tests where storing large attachments could exhaust memory.
+                                GreenMail still accepts the email, validates addresses, and preserves non-attachment parts,
+                                discarding MIME parts (and single-part attachment messages) identified by
+                                <code>Content-Disposition: attachment</code> or a filename.
+                                Empty nested multiparts are pruned; if a message consists solely of attachments,
+                                an empty <code>text/plain</code> body (or body part for multipart messages) is retained
+                                so the stored message remains valid.
+                            </p>
+                            <p>
+                                Programmatic equivalent: <code>GreenMailConfiguration.aConfig().withDiscardAttachments()</code>.
                             </p>
                             <div class="bs-example">
                                 Example: <code>-Dgreenmail.attachments.discard=true</code>
