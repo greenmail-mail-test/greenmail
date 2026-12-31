@@ -293,8 +293,9 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         } catch (MessagingException e) {
             throw new IllegalStateException("Can not set flags", e);
         }
+        Date effectiveReceivedDate = receivedDate != null ? receivedDate : new Date();
         StoredMessage storedMessage = new StoredMessage(message,
-                receivedDate, 0L);
+                effectiveReceivedDate, 0L);
         return assignUidStoreAndNotifyListeners(storedMessage);
     }
 

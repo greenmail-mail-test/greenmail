@@ -9,6 +9,7 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MessageFlags;
+import com.icegreen.greenmail.store.SimpleMessageAttributes;
 import com.icegreen.greenmail.store.StoredMessage;
 import jakarta.mail.BodyPart;
 import jakarta.mail.Flags;
@@ -26,9 +27,11 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 /**
- * Handles processing for the FETCH imap command.
- * <p/>
- * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.5">rfc3501#section-6.4.5</a>
+ * Handles processing for the {@code FETCH} and {@code UID FETCH} IMAP commands
+ * (<a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.5">RFC 3501 §6.4.5</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8">§6.4.8</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.4.1">§7.4.1</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.4.2">§7.4.2</a>).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
@@ -39,8 +42,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     private static final Pattern NUMBER_MATCHER = Pattern.compile("^\\d+$");
     private static final String SECTION_HEADER_FIELDS = "HEADER.FIELDS";
     private static final String SECTION_HEADER_FIELDS_NOT = "HEADER.FIELDS.NOT";
-
-    private final FetchCommandParser fetchParser = new FetchCommandParser();
+    private static final FetchCommandParser FETCH_PARSER = new FetchCommandParser();
 
     FetchCommand() {
         super(NAME, ARGS);
@@ -60,31 +62,56 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                           ImapSession session,
                           boolean useUids)
         throws ProtocolException, FolderException {
-        IdRange[] idSet = fetchParser.parseIdRange(request);
-        FetchRequest fetch = fetchParser.fetchRequest(request);
-        fetchParser.endLine(request);
+        IdRange[] idSet = FETCH_PARSER.parseIdRange(request);
+        FetchRequest fetch = FETCH_PARSER.fetchRequest(request);
+        FETCH_PARSER.endLine(request);
 
         if (useUids) {
             fetch.uid = true;
         }
 
-        ImapSessionFolder mailbox = session.getSelected();
-        if (!useUids) {
-            validateMsnSequenceSet(idSet, mailbox);
+        if (isSessionClosing(session)) {
+            return;
         }
-        List<StoredMessage> messages = mailbox.getMessages();
+        ImapSessionFolder mailbox = requireSelectedFolder(session);
+        ImapSessionFolder.MessageSnapshot snapshot = mailbox.captureSnapshot();
+        if (snapshot == null) {
+            if (!isSessionClosing(session)) {
+                throw new FolderException("No mailbox selected.");
+            }
+            return;
+        }
+
+        int visibleMessageCount = snapshot.getVisibleMessageCount();
+        if (!useUids) {
+            validateMsnSequenceSet(idSet, visibleMessageCount);
+        }
+
+        List<StoredMessage> messages = snapshot.getMessages();
         for (int i = 0; i < messages.size(); i++) {
+            if (isSessionClosing(session)) {
+                return;
+            }
             StoredMessage storedMessage = messages.get(i);
             long uid = storedMessage.getUid();
-            int msn = mailbox.adjustMsnForExpunged(i + 1);
-            boolean isLastMessage = i == messages.size() - 1;
+            int clientMsn = snapshot.getClientMsn(i);
+            // For non-UID FETCH, '*' refers to the session's client-visible last MSN (visibleMessageCount),
+            // NOT the last surviving message when the tail was expunged by another session.
+            boolean isLastMessage = useUids ? (i == messages.size() - 1) : (clientMsn == visibleMessageCount);
 
-            if (includes(idSet, useUids ? uid : msn, isLastMessage)) {
+            if (includes(idSet, useUids ? uid : clientMsn, isLastMessage)) {
                 String msgData = outputMessage(fetch, storedMessage, mailbox, useUids);
-                response.fetchResponse(msn, msgData);
+                if (msgData != null) {
+                    response.fetchResponse(clientMsn, msgData);
+                }
             }
         }
 
+        if (isSessionClosing(session)) {
+            return;
+        }
+        // RFC 3501 §7.4.1: EXPUNGE MUST NOT be sent during FETCH; UID FETCH MAY emit EXPUNGE
+        // after FETCH responses (which already carry pre-EXPUNGE client-visible MSNs).
         boolean omitExpunged = !useUids;
         session.unsolicitedResponses(response, omitExpunged);
         response.commandComplete(responseCommand(useUids));
@@ -100,7 +127,16 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         // message state the command was not permitted to change.
         boolean ensureFlagsResponse = false;
         if (fetch.isSetSeen() && !message.isSet(Flags.Flag.SEEN) && !folder.isReadonly()) {
-            folder.setFlags(FLAGS_SEEN, true, message.getUid(), folder, useUids);
+            try {
+                folder.setFlags(FLAGS_SEEN, true, message.getUid(), folder, useUids);
+            } catch (FolderException e) {
+                if (folder.getUnderlyingFolder() != null && folder.getMessage(message.getUid()) == null) {
+                    // Message was expunged concurrently by another session; per RFC 2180 §4.1.1,
+                    // skip the expunged message without failing the FETCH command.
+                    return null;
+                }
+                throw e;
+            }
             ensureFlagsResponse = true;
         }
 
@@ -115,7 +151,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         // INTERNALDATE response
         if (fetch.internalDate) {
             response.append(" INTERNALDATE \"");
-            response.append(message.getAttributes().getReceivedDateAsString());
+            response.append(formatInternalDate(message));
             response.append('\"');
         }
 
@@ -615,41 +651,56 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         return allowUtf8 ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
     }
 
+    private static String formatInternalDate(StoredMessage message) {
+        String internalDate = message.getAttributes().getReceivedDateAsString();
+        if (internalDate != null) {
+            return internalDate;
+        }
+        Date receivedDate = message.getAttributes().getReceivedDate();
+        if (receivedDate == null) {
+            receivedDate = message.getReceivedDate();
+        }
+        return SimpleMessageAttributes.formatInternalDate(receivedDate != null ? receivedDate : new Date());
+    }
+
     private static class FetchCommandParser extends CommandParser {
 
         FetchRequest fetchRequest(ImapRequestLineReader request)
             throws ProtocolException {
             FetchRequest fetch = new FetchRequest();
 
-            // Parenthesis optional if single 'atom'
-            char next = nextNonSpaceChar(request);
-            boolean parenthesis = '(' == next;
-            if (parenthesis) {
+            // RFC 3501 §9: "ALL" / "FULL" / "FAST" / fetch-att / "(" fetch-att *(SP fetch-att) ")"
+            char next = request.nextWordChar();
+            if ('(' == next) {
                 consumeChar(request, '(');
 
-                next = nextNonSpaceChar(request);
-                if (next == ')') {
+                char nextInList = nextCharInLine(request);
+                if (nextInList == ')') {
                     throw new ProtocolException("Empty fetch attribute list.");
+                }
+                if (nextInList == ' ') {
+                    throw new ProtocolException("Unexpected leading space in fetch attribute list.");
                 }
                 while (true) {
                     addNextElement(request, fetch, false);
-                    next = request.nextChar();
-                    if (next == ')') {
+                    nextInList = nextCharInLine(request);
+                    if (nextInList == ')') {
+                        consumeChar(request, ')');
                         break;
                     }
-                    if (next != ' ') {
-                        if (isCrOrLf(next)) {
-                            throw new ProtocolException("Unexpected end of line (CR or LF).");
-                        }
-                        throw new ProtocolException("Expected space or ')' after fetch attribute, found: '" + next + '\'');
+                    if (nextInList != ' ') {
+                        throw new ProtocolException(
+                            "Expected space or ')' after fetch attribute, found: '" + nextInList + '\'');
                     }
-                    next = nextNonSpaceChar(request);
-                    if (next == ')') {
-                        break;
+                    consumeChar(request, ' ');
+                    nextInList = nextCharInLine(request);
+                    if (nextInList == ')') {
+                        throw new ProtocolException("Unexpected trailing space in fetch attribute list.");
+                    }
+                    if (nextInList == ' ') {
+                        throw new ProtocolException("Unexpected consecutive space in fetch attribute list.");
                     }
                 }
-
-                consumeChar(request, ')');
             } else {
                 // Single item (macros ALL, FAST, FULL are only valid unparenthesized per RFC 3501 §9)
                 addNextElement(request, fetch, true);
@@ -663,6 +714,10 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             char next = nextCharInLine(command);
             StringBuilder element = new StringBuilder();
             while (next != ' ' && next != '[' && next != ')' && !isCrOrLf(next)) {
+                if (element.length() >= MAX_TOKEN_LENGTH) {
+                    throw new ProtocolException(
+                        "Fetch attribute exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+                }
                 element.append(next);
                 command.consume();
                 next = command.nextChar();
@@ -712,11 +767,24 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                     throw new ProtocolException("Invalid fetch attribute: " + name);
                 }
             } else {
+                boolean peek;
+                if ("BODY".equalsIgnoreCase(name)) {
+                    peek = false;
+                } else if ("BODY.PEEK".equalsIgnoreCase(name)) {
+                    peek = true;
+                } else {
+                    throw new ProtocolException("Invalid fetch attribute: " + name + "[]");
+                }
+
                 consumeChar(command, '[');
 
                 StringBuilder sectionIdentifier = new StringBuilder();
                 next = nextCharInLine(command);
                 while (next != ']') {
+                    if (sectionIdentifier.length() >= MAX_TOKEN_LENGTH) {
+                        throw new ProtocolException(
+                            "Fetch section specifier exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+                    }
                     sectionIdentifier.append(next);
                     command.consume();
                     next = nextCharInLine(command);
@@ -731,15 +799,8 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                     partial = parsePartial(command);
                 }
 
-                if ("BODY".equalsIgnoreCase(name)) {
-                    validateSectionSpecifier(parameter);
-                    fetch.add(new BodyFetchElement("BODY[" + parameter + ']', parameter, partial), false);
-                } else if ("BODY.PEEK".equalsIgnoreCase(name)) {
-                    validateSectionSpecifier(parameter);
-                    fetch.add(new BodyFetchElement("BODY[" + parameter + ']', parameter, partial), true);
-                } else {
-                    throw new ProtocolException("Invalid fetch attribute: " + name + "[]");
-                }
+                validateSectionSpecifier(parameter);
+                fetch.add(new BodyFetchElement("BODY[" + parameter + ']', parameter, partial), peek);
             }
         }
 
@@ -767,16 +828,6 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             char next = request.nextChar();
             if (isCrOrLf(next)) {
                 throw new ProtocolException("Unexpected end of line (CR or LF).");
-            }
-            return next;
-        }
-
-        private char nextNonSpaceChar(ImapRequestLineReader request)
-            throws ProtocolException {
-            char next = request.nextChar();
-            while (next == ' ') {
-                request.consume();
-                next = request.nextChar();
             }
             return next;
         }
