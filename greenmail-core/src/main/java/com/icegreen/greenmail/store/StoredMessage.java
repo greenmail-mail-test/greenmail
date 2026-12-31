@@ -31,13 +31,15 @@ public class StoredMessage {
     private static final class SearchContext {
         final UidAwareMimeMessage target;
         final int messageNumber;
-        final boolean lastMessage;
+        final boolean lastMsn;
+        final boolean lastUid;
         final int size;
 
-        SearchContext(UidAwareMimeMessage target, int messageNumber, boolean lastMessage, int size) {
+        SearchContext(UidAwareMimeMessage target, int messageNumber, boolean lastMsn, boolean lastUid, int size) {
             this.target = target;
             this.messageNumber = messageNumber;
-            this.lastMessage = lastMessage;
+            this.lastMsn = lastMsn;
+            this.lastUid = lastUid;
             this.size = size;
         }
     }
@@ -109,12 +111,25 @@ public class StoredMessage {
         }
 
         /**
-         * @return true, if this was the last message of its folder when the folder was last searched.
+         * @return true, if this message represents the largest client-visible MSN ({@code *})
+         *         when the folder was last searched.
          */
         public boolean isLastMessage() {
             SearchContext ctx = SEARCH_CONTEXT.get();
             if (ctx != null && ctx.target == this) {
-                return ctx.lastMessage;
+                return ctx.lastMsn;
+            }
+            return lastMessage;
+        }
+
+        /**
+         * @return true, if this message represents the largest UID ({@code *}) in the folder
+         *         when the folder was last searched.
+         */
+        public boolean isLastUid() {
+            SearchContext ctx = SEARCH_CONTEXT.get();
+            if (ctx != null && ctx.target == this) {
+                return ctx.lastUid;
             }
             return lastMessage;
         }
@@ -202,8 +217,17 @@ public class StoredMessage {
      * view, avoiding shared-state mutations across concurrent sessions.
      */
     public boolean match(SearchTerm searchTerm, int messageNumber, boolean lastMessage) {
+        return match(searchTerm, messageNumber, lastMessage, lastMessage);
+    }
+
+    /**
+     * Evaluates {@code searchTerm} against this message using a thread-local MSN and separate
+     * MSN vs UID wildcard ({@code *}) flags so unnotified tail expunges do not cause MSN {@code *}
+     * to match a preceding surviving message (RFC 3501 §§6.4.4, 7.4.1, 9).
+     */
+    public boolean match(SearchTerm searchTerm, int messageNumber, boolean lastMsn, boolean lastUid) {
         SearchContext previous = SEARCH_CONTEXT.get();
-        SEARCH_CONTEXT.set(new SearchContext(mimeMessage, messageNumber, lastMessage, attributes.getSize()));
+        SEARCH_CONTEXT.set(new SearchContext(mimeMessage, messageNumber, lastMsn, lastUid, attributes.getSize()));
         try {
             return searchTerm.match(mimeMessage);
         } finally {

@@ -723,7 +723,7 @@ public class CommandParser {
         return parseUnsigned32BitNumber(digits);
     }
 
-    private static long parseUnsigned32BitNumber(String digits) throws ProtocolException {
+    protected static long parseUnsigned32BitNumber(String digits) throws ProtocolException {
         long parsed;
         try {
             parsed = Long.parseLong(digits);

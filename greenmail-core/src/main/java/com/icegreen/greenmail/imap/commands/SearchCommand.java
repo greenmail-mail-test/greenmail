@@ -17,15 +17,19 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 
 /**
- * Handles processing for the SEARCH imap command.
+ * Handles processing for the {@code SEARCH} and {@code UID SEARCH} IMAP commands
+ * (<a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.4">RFC 3501 §6.4.4</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8">§6.4.8</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.2.5">§7.2.5</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.4.1">§7.4.1</a>).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
 class SearchCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "SEARCH";
-    public static final String ARGS = "<search term>";
+    public static final String ARGS = "[CHARSET <charset>] <search-key>+";
 
-    private final SearchCommandParser searchParser = new SearchCommandParser();
+    private static final SearchCommandParser SEARCH_PARSER = new SearchCommandParser();
 
     SearchCommand() {
         super(NAME, ARGS);
@@ -45,37 +49,36 @@ class SearchCommand extends SelectedStateCommand implements UidEnabledCommand {
                           ImapSession session,
                           boolean useUids)
             throws ProtocolException, FolderException {
-        // Parse the search term from the request
         final SearchTerm searchTerm;
         try {
-            searchTerm = searchParser.searchTerm(request);
+            searchTerm = SEARCH_PARSER.searchTerm(request);
         } catch (UnsupportedCharsetException e) {
             // Not supported => return "NO [BADCHARSET]" (RFC 3501 §6.4.4)
             response.commandFailed(responseCommand(useUids), "BADCHARSET",
                     "Search command does not support charset " + e.getMessage());
             return;
-        } catch (IllegalArgumentException ex) {
-            // Not support => return "BAD"
-            response.commandError("Search command not supported");
+        }
+
+        SEARCH_PARSER.endLine(request);
+
+        if (isSessionClosing(session)) {
             return;
         }
 
-        if (null == searchTerm) {
-            log.warn("Ignoring unsupported search command");
-            response.commandComplete(responseCommand(useUids));
-            return;
-        }
-
-        searchParser.endLine(request);
-
-        ImapSessionFolder folder = session.getSelected();
-        if (folder == null || folder.getUnderlyingFolder() == null) {
+        ImapSessionFolder folder = requireSelectedFolder(session);
+        ImapSessionFolder.MessageSnapshot snapshot = folder.captureSnapshot();
+        if (snapshot == null) {
             if (!isSessionClosing(session)) {
-                response.commandFailed(responseCommand(useUids), "No mailbox selected.");
+                throw new FolderException("No mailbox selected.");
             }
             return;
         }
-        long[] matchedIds = folder.search(searchTerm, useUids);
+
+        long[] matchedIds = ImapSessionFolder.search(snapshot, searchTerm, useUids);
+        if (isSessionClosing(session)) {
+            return;
+        }
+
         StringBuilder idList = new StringBuilder();
         for (int i = 0; i < matchedIds.length; i++) {
             if (i > 0) {

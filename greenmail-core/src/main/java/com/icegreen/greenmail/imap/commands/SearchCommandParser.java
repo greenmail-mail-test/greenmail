@@ -16,18 +16,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
-import java.util.Deque;
-import java.util.LinkedList;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 import static com.icegreen.greenmail.imap.commands.IdRange.SEQUENCE;
 
 /**
- * Handles processing for the SEARCH imap command.
- * <p>
- * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.4">https://www.rfc-editor.org/rfc/rfc3501#section-6.4.4</a>
+ * Parses IMAP {@code SEARCH} criteria per
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.4">RFC 3501 §6.4.4</a> and
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-9">§9</a>.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  * @author Marcel May
@@ -35,17 +36,14 @@ import static com.icegreen.greenmail.imap.commands.IdRange.SEQUENCE;
 class SearchCommandParser extends CommandParser {
     private final Logger log = LoggerFactory.getLogger(SearchCommandParser.class);
     private static final String CHARSET_TOKEN = "CHARSET";
-
-    private static final CharacterValidator UNQUOTED_STRING_CHAR_VALIDATOR = chr -> chr != ')';
-    private static final CharacterValidator DECIMAL_DIGIT_CHAR_VALIDATOR = chr -> chr >= '0' && chr <= '9';
-    private final CharacterValidator searchTokenCharValidator = new SearchTokenCharValidator();
-
     /**
-     * Marker for stack when parsing search
+     * Bounds nested parentheses and chained {@code NOT}/{@code OR} expressions to prevent stack exhaustion.
      */
-    protected enum SearchOperator {
-        AND, OR, NOT, GROUP /* Pseudo operator */
-    }
+    static final int MAX_NESTING_DEPTH = 64;
+
+    private static final CharacterValidator DECIMAL_DIGIT_CHAR_VALIDATOR = chr -> chr >= '0' && chr <= '9';
+    private final CharacterValidator astringCharValidator = new AstringCharValidator();
+    private final CharacterValidator searchTokenCharValidator = new SearchTokenCharValidator();
 
     /**
      * IMAP <a href="https://www.rfc-editor.org/rfc/rfc3501.html#section-4">RFC 3501 Data Formats</a>
@@ -58,145 +56,247 @@ class SearchCommandParser extends CommandParser {
         DATE
     }
 
+    private static final class ParseState {
+        Charset charset;
+        String unsupportedCharset;
+        int depth;
+
+        ParseState(Charset initialCharset) {
+            this.charset = initialCharset;
+        }
+    }
+
     /**
-     * Parses the request argument into a valid search term. Not yet fully implemented - see SearchKey enum.
-     * <p>
-     * Other searches will return everything for now.
-     * Throws an UnsupportedCharsetException if provided CHARSET is not supported.
+     * Parses a {@code SEARCH} command argument list into a {@link SearchTerm}.
+     *
+     * @throws UnsupportedCharsetException if the specified {@code CHARSET} is not supported
+     * @throws ProtocolException           if the search criteria violate RFC 3501 §9 syntax
      */
     public SearchTerm searchTerm(ImapRequestLineReader request)
-        throws ProtocolException {
+            throws ProtocolException {
         return searchTerm(request, StandardCharsets.US_ASCII, true);
     }
 
     SearchTerm searchTerm(ImapRequestLineReader request, Charset initialCharset, boolean allowCharsetClause)
-        throws ProtocolException {
-        Charset charset = initialCharset;
-        boolean canAcceptCharset = allowCharsetClause;
-        // Stack contains mix of SearchOperator and SearchTerm instances
-        // and will be processed in two steps
-        Deque<Object> stack = new LinkedList<>();
-        stack.push(SearchOperator.GROUP); // So that the final list of terms will be wrapped in an AndTerm
+            throws ProtocolException {
+        ParseState state = new ParseState(initialCharset);
+        List<SearchTerm> terms = new ArrayList<>();
 
-        // Phase one : parse search query into SearchOperators/simple search terms and put them on the stack.
-        char next;
-        while ((next = request.nextChar()) != '\n' && next != CHR_CR /* \r */) {
-            next = request.consumeAll(CHR_SPACE);
+        char next = request.consumeAll(CHR_SPACE);
+        if (isCrOrLf(next)) {
+            throw new ProtocolException("Missing search criteria");
+        }
 
-            if (isAtomSpecial(next) && next != '*') {
-                // Parentheses?
-                if (next == '(') {
-                    canAcceptCharset = false;
-                    request.consume();
-                    request.consumeAll(CHR_SPACE);
-
-                    stack.push(SearchOperator.GROUP);
-                } else if (next == ')') {
-                    canAcceptCharset = false;
-                    request.consume();
-                    request.consumeAll(CHR_SPACE);
-
-                    // Resolve group to single term
-                    handleGroup(stack);
-                } else {
-                    throw new ProtocolException("Unsupported or misplaced character <" + next + "> in search criteria");
+        if (next == '(') {
+            terms.add(parseSearchKey(request, state));
+        } else {
+            String firstToken = consumeSearchToken(request, next);
+            if (CHARSET_TOKEN.equalsIgnoreCase(firstToken)) {
+                if (!allowCharsetClause) {
+                    throw new ProtocolException("CHARSET clause is only allowed at the beginning of SEARCH criteria");
                 }
+                parseCharsetClause(request, state);
+                terms.add(parseSearchKey(request, state));
             } else {
-                String token = consumeWordOnly(request, searchTokenCharValidator);
-                if (token.isEmpty() || !isTokenTerminator(request.nextChar())) {
-                    throw new ProtocolException("Invalid character: '" + request.nextChar() + "' in search criteria");
-                }
-                // Sequence-set?
-                if (SEQUENCE.matcher(token).matches()) {
-                    canAcceptCharset = false;
-                    stack.push(SearchTermBuilder.create(SearchKey.SEQUENCE_SET).addParameter(token).build());
-                }
-                // Charset?
-                else if (CHARSET_TOKEN.equalsIgnoreCase(token)) {
-                    if (!canAcceptCharset) {
-                        throw new ProtocolException("CHARSET clause is only allowed at the beginning of SEARCH criteria");
-                    }
-                    canAcceptCharset = false;
-                    // If the server does not support the specified [CHARSET], it MUST
-                    // return a tagged NO response (not a BAD).  This response SHOULD
-                    // contain the BADCHARSET response code, which MAY list the
-                    // [CHARSET]s supported by the server.
-                    request.consumeAll(CHR_SPACE);
-                    final String charsetName = astring(request);
-                    try {
-                        charset = Charset.forName(charsetName);
-                    } catch (UnsupportedCharsetException ex) {
-                        log.error("Unsupported charset '{}'", charsetName);
-                        throw ex;
-                    }
-                } else {
-                    canAcceptCharset = false;
-                    // Term?
-                    SearchKey key = SearchKey.valueOf(token.toUpperCase(Locale.ROOT));
-                    if (key == SearchKey.SEQUENCE_SET) {
-                        throw new ProtocolException("Unsupported search key '" + token + '\'');
-                    }
-                    // Operator?
-                    if (key == SearchKey.NOT) {
-                        stack.push(SearchOperator.NOT);
-                    } else if (key == SearchKey.OR) {
-                        stack.push(SearchOperator.OR);
-                    } else {
-                        // No operator
-                        SearchTermBuilder b = SearchTermBuilder.create(key);
-                        if (b.expectsParameter()) {
-                            for (int pi = 0; pi < key.getNumberOfParameters(); pi++) {
-                                request.consumeAll(CHR_SPACE);
-                                handleSearchArg(request, key, b, charset);
-                            }
-                        }
-                        stack.push(b.build());
-                    }
-                }
+                terms.add(parseSearchKeyFromToken(firstToken, request, state));
             }
         }
 
-        // Phase two : Build search terms by operators
-        return handleOperators(stack);
-    }
-
-    private void handleGroup(Deque<Object> stack) throws ProtocolException {
-        Deque<Object> groupItems = new LinkedList<>();
-        Object item;
-        while (true) {
-            if (stack.isEmpty()) {
-                throw new ProtocolException("Unbalanced parenthesis in search criteria");
+        while (request.nextChar() == CHR_SPACE) {
+            char afterSpace = request.consumeAll(CHR_SPACE);
+            if (isCrOrLf(afterSpace)) {
+                throw new ProtocolException("Unexpected trailing space in search criteria");
             }
-            if ((item = stack.pop()) == SearchOperator.GROUP) {
-                break;
+            terms.add(parseSearchKey(request, state));
+        }
+
+        char endChar = request.nextChar();
+        if (!isCrOrLf(endChar)) {
+            throw new ProtocolException("Unexpected character " + formatChar(endChar) + " in search criteria");
+        }
+
+        if (state.unsupportedCharset != null) {
+            endLine(request);
+            throw new UnsupportedCharsetException(state.unsupportedCharset);
+        }
+
+        return terms.size() == 1 ? terms.get(0) : new AndTerm(terms.toArray(new SearchTerm[0]));
+    }
+
+    private void parseCharsetClause(ImapRequestLineReader request, ParseState state) throws ProtocolException {
+        if (request.nextChar() != CHR_SPACE) {
+            throw new ProtocolException("Missing charset argument after CHARSET");
+        }
+        char csNext = request.consumeAll(CHR_SPACE);
+        if (isCrOrLf(csNext)) {
+            throw new ProtocolException("Missing charset argument after CHARSET");
+        }
+
+        final String charsetName = astring(request);
+        char afterCharset = request.nextChar();
+        if (isCrOrLf(afterCharset)) {
+            throw new ProtocolException("Missing search criteria after CHARSET");
+        }
+        if (afterCharset != CHR_SPACE) {
+            throw new ProtocolException("Expected space after CHARSET argument, found " + formatChar(afterCharset));
+        }
+
+        // RFC 3501 §6.4.4: Unsupported charsets MUST return tagged NO [BADCHARSET], not BAD.
+        // Record the failure and finish validating/draining non-synchronizing LITERAL+ arguments
+        // so the command stream stays synchronized, while rejecting synchronizing literals before "+ OK".
+        try {
+            state.charset = Charset.forName(charsetName);
+        } catch (UnsupportedCharsetException | IllegalCharsetNameException ex) {
+            log.debug("Unsupported charset '{}'", charsetName);
+            state.unsupportedCharset = charsetName;
+            state.charset = StandardCharsets.ISO_8859_1;
+        }
+
+        char criteriaNext = request.consumeAll(CHR_SPACE);
+        if (isCrOrLf(criteriaNext)) {
+            throw new ProtocolException("Missing search criteria after CHARSET");
+        }
+    }
+
+    private SearchTerm parseSearchKey(ImapRequestLineReader request, ParseState state) throws ProtocolException {
+        if (++state.depth > MAX_NESTING_DEPTH) {
+            throw new ProtocolException("Search criteria nesting exceeds maximum depth of " + MAX_NESTING_DEPTH);
+        }
+        try {
+            char next = request.nextChar();
+            if (next == '(') {
+                return parseParenthesizedGroup(request, state);
             }
-            groupItems.addLast(item);
+            String token = consumeSearchToken(request, next);
+            return parseSearchKeyFromToken(token, request, state);
+        } finally {
+            state.depth--;
         }
-        final SearchTerm groupTerm = handleOperators(groupItems);
-        stack.push(groupTerm);
     }
 
-    private static SearchTerm requireOperand(Deque<SearchTerm> params) throws ProtocolException {
-        if (params.isEmpty()) {
-            throw new ProtocolException("Missing operand in search criteria");
+    private SearchTerm parseParenthesizedGroup(ImapRequestLineReader request, ParseState state)
+            throws ProtocolException {
+        consumeChar(request, '(');
+        char next = request.nextChar();
+        if (next == ')') {
+            throw new ProtocolException("Empty parenthesized search criteria");
         }
-        return params.pop();
+        if (isCrOrLf(next)) {
+            throw new ProtocolException("Unclosed parenthesis in search criteria");
+        }
+        if (next == CHR_SPACE) {
+            throw new ProtocolException("Unexpected space after '(' in search criteria");
+        }
+
+        List<SearchTerm> groupTerms = new ArrayList<>();
+        groupTerms.add(parseSearchKey(request, state));
+
+        while (request.nextChar() == CHR_SPACE) {
+            char afterSpace = request.consumeAll(CHR_SPACE);
+            if (afterSpace == ')') {
+                throw new ProtocolException("Unexpected space before ')' in search criteria");
+            }
+            if (isCrOrLf(afterSpace)) {
+                throw new ProtocolException("Unclosed parenthesis in search criteria");
+            }
+            groupTerms.add(parseSearchKey(request, state));
+        }
+
+        if (request.nextChar() != ')') {
+            throw new ProtocolException("Expected ')' in search criteria, found " + formatChar(request.nextChar()));
+        }
+        consumeChar(request, ')');
+
+        char afterClose = request.nextChar();
+        if (!isTokenTerminator(afterClose)) {
+            throw new ProtocolException("Expected delimiter after ')' in search criteria, found " + formatChar(afterClose));
+        }
+
+        return groupTerms.size() == 1
+                ? groupTerms.get(0)
+                : new AndTerm(groupTerms.toArray(new SearchTerm[0]));
     }
 
-    private void handleSearchArg(ImapRequestLineReader request, SearchKey key, SearchTermBuilder searchTermBuilder, Charset charset) throws ProtocolException {
+    private String consumeSearchToken(ImapRequestLineReader request, char next) throws ProtocolException {
+        if (isAtomSpecial(next) && next != '*') {
+            throw new ProtocolException("Unsupported or misplaced character " + formatChar(next) + " in search criteria");
+        }
+        String token = consumeWordOnly(request, searchTokenCharValidator);
+        if (token.isEmpty() || !isTokenTerminator(request.nextChar())) {
+            throw new ProtocolException("Invalid character " + formatChar(request.nextChar()) + " in search criteria");
+        }
+        return token;
+    }
+
+    private SearchTerm parseSearchKeyFromToken(String token, ImapRequestLineReader request, ParseState state)
+            throws ProtocolException {
+        if (SEQUENCE.matcher(token).matches()) {
+            return SearchTermBuilder.create(SearchKey.SEQUENCE_SET).addParameter(token).build();
+        }
+        if (CHARSET_TOKEN.equalsIgnoreCase(token)) {
+            throw new ProtocolException("CHARSET clause is only allowed at the beginning of SEARCH criteria");
+        }
+
+        final SearchKey key;
+        try {
+            key = SearchKey.valueOf(token.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new ProtocolException("Unsupported search key '" + token + '\'', ex);
+        }
+        if (key == SearchKey.SEQUENCE_SET) {
+            throw new ProtocolException("Unsupported search key '" + token + '\'');
+        }
+
+        if (key == SearchKey.NOT) {
+            consumeRequiredArgumentSpace(request, key);
+            return new NotTerm(parseSearchKey(request, state));
+        }
+        if (key == SearchKey.OR) {
+            consumeRequiredArgumentSpace(request, key);
+            SearchTerm first = parseSearchKey(request, state);
+            consumeRequiredArgumentSpace(request, key);
+            SearchTerm second = parseSearchKey(request, state);
+            return new OrTerm(first, second);
+        }
+
+        SearchTermBuilder builder = SearchTermBuilder.create(key);
+        for (int pi = 0; pi < key.getNumberOfParameters(); pi++) {
+            consumeRequiredArgumentSpace(request, key);
+            handleSearchArg(request, key, builder, state);
+        }
+        try {
+            return builder.build();
+        } catch (IllegalArgumentException ex) {
+            throw new ProtocolException(ex.getMessage(), ex);
+        }
+    }
+
+    private void consumeRequiredArgumentSpace(ImapRequestLineReader request, SearchKey key) throws ProtocolException {
+        if (request.nextChar() != CHR_SPACE) {
+            throw new ProtocolException("Missing argument for " + key);
+        }
+        char argNext = request.consumeAll(CHR_SPACE);
+        if (isCrOrLf(argNext) || argNext == ')') {
+            throw new ProtocolException("Missing argument for " + key);
+        }
+    }
+
+    private void handleSearchArg(ImapRequestLineReader request, SearchKey key,
+                                 SearchTermBuilder searchTermBuilder, ParseState state) throws ProtocolException {
         String paramValue;
         switch (key.getArgDataFormat()) {
             case STRING:
-                paramValue = searchString(request, charset);
+                paramValue = searchString(request, state);
                 break;
             case ATOM:
                 paramValue = atomOnly(request);
                 if (paramValue.isEmpty() || !isTokenTerminator(request.nextChar())) {
-                    throw new ProtocolException("Invalid character: '" + request.nextChar() + "' in argument of " + key);
+                    throw new ProtocolException("Invalid character " + formatChar(request.nextChar())
+                            + " in argument of " + key);
                 }
                 break;
             case SEQUENCE_SET: {
-                char next = request.nextWordChar();
+                char next = request.nextChar();
                 if (next == '"' || next == '{') {
                     throw new ProtocolException("Invalid sequence-set argument for " + key);
                 }
@@ -211,28 +311,31 @@ class SearchCommandParser extends CommandParser {
                 if (paramValue.isEmpty() || !isTokenTerminator(request.nextChar())) {
                     throw new ProtocolException("Invalid number argument for " + key);
                 }
+                // RFC 3501 §9: number = 1*DIGIT (0 <= n < 4,294,967,296)
+                parseUnsigned32BitNumber(paramValue);
                 break;
             case DATE: {
-                char next = request.nextWordChar();
+                char next = request.nextChar();
                 if (next == '"') {
                     paramValue = consumeQuoted(request);
                     validateQuotedOrLiteralDelimiter(request);
                 } else {
-                    paramValue = consumeWordOnly(request, UNQUOTED_STRING_CHAR_VALIDATOR);
-                    if (paramValue.isEmpty()) {
-                        throw new ProtocolException("Missing date argument for " + key);
+                    paramValue = consumeWordOnly(request, astringCharValidator);
+                    if (paramValue.isEmpty() || !isTokenTerminator(request.nextChar())) {
+                        throw new ProtocolException("Invalid date argument for " + key);
                     }
                 }
                 break;
             }
             default:
-                throw new IllegalStateException("Argument type " + key.getArgDataFormat() + " not implemented for key " + key);
+                throw new IllegalStateException("Argument type " + key.getArgDataFormat()
+                        + " not implemented for key " + key);
         }
         searchTermBuilder.addParameter(paramValue);
     }
 
-    private String searchString(ImapRequestLineReader request, Charset charset) throws ProtocolException {
-        char next = request.nextWordChar();
+    private String searchString(ImapRequestLineReader request, ParseState state) throws ProtocolException {
+        char next = request.nextChar();
         switch (next) {
             case '"': {
                 String value = consumeQuoted(request);
@@ -240,18 +343,28 @@ class SearchCommandParser extends CommandParser {
                 return value;
             }
             case '{': {
-                String value = new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), charset);
+                if (state.unsupportedCharset != null) {
+                    LiteralHeader header = parseLiteralHeader(request, MAX_TOKEN_LENGTH);
+                    if (header.synchronizedLiteral) {
+                        throw new UnsupportedCharsetException(state.unsupportedCharset);
+                    }
+                    discardLiteralPayload(request, header);
+                    validateQuotedOrLiteralDelimiter(request);
+                    return "";
+                }
+                String value = new String(consumeLiteralAsBytes(request, MAX_TOKEN_LENGTH), state.charset);
                 validateQuotedOrLiteralDelimiter(request);
                 return value;
             }
-            default:
-                // Unquoted astring in SEARCH stops before ')' so parenthesized criteria like
-                // (SUBJECT foo) or (HEADER Message-ID <id>) do not consume the closing ')'.
-                String value = consumeWordOnly(request, UNQUOTED_STRING_CHAR_VALIDATOR);
-                if (value.isEmpty()) {
-                    throw new ProtocolException("Missing or invalid search argument at '" + next + '\'');
+            default: {
+                // RFC 3501 §9: astring = 1*ASTRING-CHAR / string
+                String value = consumeWordOnly(request, astringCharValidator);
+                if (value.isEmpty() || !isTokenTerminator(request.nextChar())) {
+                    throw new ProtocolException("Missing or invalid search argument at "
+                            + formatChar(request.nextChar()));
                 }
                 return value;
+            }
         }
     }
 
@@ -259,49 +372,11 @@ class SearchCommandParser extends CommandParser {
         return c == ' ' || c == ')' || c == '\r' || c == '\n';
     }
 
-    private SearchTerm handleOperators(Deque<Object> stack) throws ProtocolException {
-        // Must be single term
-        if (stack.size() == 1) {
-            return (SearchTerm) stack.pop();
+    private static String formatChar(char c) {
+        if (c < 0x20 || c >= 0x7f) {
+            return String.format("0x%02x", (int) c);
         }
-
-        LinkedList<SearchTerm> params = new LinkedList<>();
-        while (!stack.isEmpty()) {
-            final Object o = stack.pop();
-            if (SearchOperator.OR == o) {
-                final SearchTerm term1 = requireOperand(params);
-                final SearchTerm term2 = requireOperand(params);
-                params.push(new OrTerm(term1, term2));
-            } else if (SearchOperator.NOT == o) {
-                params.push(new NotTerm(requireOperand(params)));
-            } else if (SearchOperator.AND == o) {
-                final SearchTerm term1 = requireOperand(params);
-                final SearchTerm term2 = requireOperand(params);
-                params.push(new AndTerm(term1, term2));
-            } else if (SearchOperator.GROUP == o) {
-                // Size 0: Empty braces? Do nothing.
-                // Size 1: Do nothing, keep item on params stack, no wrapping needed
-                // Size > 1 : Wrap with AndTerm
-                if (params.size() > 1) {
-                    SearchTerm[] items = params.toArray(new SearchTerm[0]);
-                    params.clear();
-                    params.push(new AndTerm(items));
-                }
-            } else if (o instanceof SearchTerm) {
-                params.push((SearchTerm) o);
-            } else {
-                throw new IllegalStateException("Unsupported stack item " + o);
-            }
-        }
-
-        if (params.size() > 1) {
-            SearchTerm[] items = params.toArray(new SearchTerm[0]);
-            return new AndTerm(items);
-        } else if (params.isEmpty()) {
-            throw new ProtocolException("Incomplete search criteria");
-        } else {
-            return params.pop();
-        }
+        return "'" + c + "'";
     }
 
     /**
@@ -313,5 +388,4 @@ class SearchCommandParser extends CommandParser {
             return chr == '*' || super.isValid(chr);
         }
     }
-
 }

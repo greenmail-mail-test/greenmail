@@ -80,7 +80,7 @@ public enum SearchKey {
     HEADER(2, true),
     KEYWORD(1, false, DataFormats.ATOM),
     NEW(),
-    NOT(true),
+    NOT(1, false, DataFormats.STRING, true),
     OLD(),
     RECENT(),
     SEEN(),
@@ -99,7 +99,7 @@ public enum SearchKey {
      * to the specified message sequence number set.
      */
     SEQUENCE_SET(1, false, DataFormats.SEQUENCE_SET),
-    OR(2),
+    OR(2, false, DataFormats.STRING, true),
     SINCE(1, false, DataFormats.DATE),
     ON(1, false, DataFormats.DATE),
     BEFORE(1, false, DataFormats.DATE),
@@ -118,23 +118,20 @@ public enum SearchKey {
         // Nothing
     }
 
-    SearchKey(int pMinArgs) {
-        minArgs = pMinArgs;
-    }
-
     SearchKey(int pMinArgs, boolean charsetAware) {
-        this(pMinArgs);
+        minArgs = pMinArgs;
         this.charsetAware = charsetAware;
     }
 
     SearchKey(int pMinArgs, boolean charsetAware, DataFormats argDataFormat) {
-        this(pMinArgs);
-        this.charsetAware = charsetAware;
-        this.argDataFormat = argDataFormat;
+        this(pMinArgs, charsetAware, argDataFormat, false);
     }
 
-    SearchKey(boolean pOperator) {
-        operator = pOperator;
+    SearchKey(int pMinArgs, boolean charsetAware, DataFormats argDataFormat, boolean operator) {
+        minArgs = pMinArgs;
+        this.charsetAware = charsetAware;
+        this.argDataFormat = argDataFormat;
+        this.operator = operator;
     }
 
     public int getNumberOfParameters() {

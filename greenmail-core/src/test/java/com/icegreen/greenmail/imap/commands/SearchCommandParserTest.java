@@ -16,7 +16,10 @@ public class SearchCommandParserTest {
     public void testHeader() throws ProtocolException {
         SearchTerm expectedTerm = new AndTerm(
             new AndTerm(new SearchTerm[]{
-                new HeaderTerm("Message-ID", "<1627010197.0.1593681191102@[192.168.242.10]>"),
+                SearchTermBuilder.create(SearchKey.HEADER)
+                    .addParameter("Message-ID")
+                    .addParameter("<1627010197.0.1593681191102@[192.168.242.10]>")
+                    .build(),
                 new FlagTerm(new Flags(Flags.Flag.SEEN), true)
             }),
             SearchTermBuilder.create(SearchKey.ALL).build()
@@ -84,7 +87,7 @@ public class SearchCommandParserTest {
         SearchTerm expectedTerm = new AndTerm(new SearchTerm[]{
             new NotTerm(new FlagTerm(flags, true)),
             new OrTerm(
-                new HeaderTerm("X-Id", "Ab"),
+                SearchTermBuilder.create(SearchKey.HEADER).addParameter("X-Id").addParameter("Ab").build(),
                 new FlagTerm(new Flags(Flags.Flag.SEEN), true)
             )
         });
@@ -93,10 +96,11 @@ public class SearchCommandParserTest {
 
         assertThat(searchTerm).isEqualTo(expectedTerm);
 
-        // Jakarta Mail's FlagTerm/HeaderTerm equals() is case-insensitive, so assert preserved case explicitly.
+        // FlagTerm/HeaderFieldTerm equals() is case-insensitive, so assert preserved case explicitly.
         AndTerm andTerm = (AndTerm) searchTerm;
         FlagTerm keywordTerm = (FlagTerm) ((NotTerm) andTerm.getTerms()[0]).getTerm();
-        HeaderTerm headerTerm = (HeaderTerm) ((OrTerm) andTerm.getTerms()[1]).getTerms()[0];
+        SearchTermBuilder.HeaderFieldTerm headerTerm =
+            (SearchTermBuilder.HeaderFieldTerm) ((OrTerm) andTerm.getTerms()[1]).getTerms()[0];
         assertThat(keywordTerm.getFlags().getUserFlags()).containsExactly("aBc");
         assertThat(headerTerm.getHeaderName()).isEqualTo("X-Id");
         assertThat(headerTerm.getPattern()).isEqualTo("Ab");
@@ -158,7 +162,8 @@ public class SearchCommandParserTest {
         assertThat(parse("(SUBJECT \"a)b\")")).isEqualTo(new SubjectTerm("a)b"));
         assertThat(parse("(FROM smith)")).isEqualTo(
             SearchTermBuilder.create(SearchKey.FROM).addParameter("smith").build());
-        assertThat(parse("(HEADER Message-ID <abc@def>)")).isEqualTo(new HeaderTerm("Message-ID", "<abc@def>"));
+        assertThat(parse("(HEADER Message-ID <abc@def>)")).isEqualTo(
+            SearchTermBuilder.create(SearchKey.HEADER).addParameter("Message-ID").addParameter("<abc@def>").build());
         assertThat(parse("(SINCE 01-Jan-2010)")).isInstanceOf(ReceivedDateTerm.class);
         assertThat(parse("(SINCE \"01-Jan-2010\")")).isInstanceOf(ReceivedDateTerm.class);
 
@@ -196,7 +201,29 @@ public class SearchCommandParserTest {
     @Test
     public void testRejectsMalformedTypedSearchArguments() {
         for (String invalid : new String[]{
+            "",
+            "   ",
+            "ALL ",
+            "(ALL) ",
+            "()",
+            "( )",
+            "(ALL",
+            "((ALL)",
+            "ALL )",
+            "(ALL))",
+            "ALL ) SEEN",
+            "(NOT)",
+            "(OR)",
+            "(OR SEEN)",
+            "(SEEN OR FLAGGED)",
+            "(SEEN)(FLAGGED)",
+            "(SEEN)ALL",
+            "( SEEN)",
+            "(SEEN )",
+            "NOT(SEEN)",
+            "OR(SEEN)(FLAGGED)",
             "UID \"1:*\"",
+            "UID {3}\r\n1:*",
             "UID ,*",
             "UID 1,,*",
             "UID 1:*,",
@@ -205,16 +232,42 @@ public class SearchCommandParserTest {
             "UID 99999999999999999999",
             "KEYWORD *",
             "KEYWORD foo*",
+            "KEYWORD \\Seen",
+            "KEYWORD \"foo\"",
+            "KEYWORD {3}\r\nfoo",
+            "KEYWORD foo]",
             "UNKEYWORD foo*",
             "KEYWORD foo(SEEN)",
             "LARGER abc",
             "LARGER -5",
+            "LARGER 4294967296",
+            "SMALLER 99999999999999999999",
+            "SINCE 31-Feb-2010",
+            "ON 29-Feb-2010",
+            "SINCE {11}\r\n01-Jan-2010",
+            "SINCE 01-Jan-2010(SEEN)",
             "(SUBJECT )",
+            "SUBJECT foo\"bar",
+            "SUBJECT foo\\bar",
+            "SUBJECT foo(bar",
+            "SUBJECT foo{1}",
+            "SUBJECT foo*bar",
+            "SUBJECT foo%bar",
+            "SUBJECT foo\tbar",
             "1(SEEN)",
             "1:*(SEEN)",
             "SEEN(UNSEEN)",
+            "BOGUS",
+            "SENTDATE 01-Jan-2010",
             "SEQUENCE_SET 1:*",
             "sequence_set 1:*",
+            "CHARSET",
+            "CHARSET   ",
+            "CHARSET UTF-8",
+            "CHARSET NO-SUCH-CHARSET",
+            "CHARSET (UTF-8) ALL",
+            "CHARSET UTF-8(ALL)",
+            "CHARSET \"UTF-8\") ALL",
             "SEEN CHARSET UTF-8 ALL",
             "(CHARSET UTF-8 ALL)",
             "CHARSET UTF-8 CHARSET US-ASCII ALL"
@@ -222,6 +275,62 @@ public class SearchCommandParserTest {
             assertThatThrownBy(() -> parse(invalid))
                 .as("expected ProtocolException for '%s'", invalid)
                 .isInstanceOf(ProtocolException.class);
+        }
+    }
+
+    @Test
+    public void testOperatorPrecedenceAndUnsigned32BitSizes() throws ProtocolException {
+        SearchTerm seen = new FlagTerm(new Flags(Flags.Flag.SEEN), true);
+        SearchTerm flagged = new FlagTerm(new Flags(Flags.Flag.FLAGGED), true);
+        SearchTerm deleted = new FlagTerm(new Flags(Flags.Flag.DELETED), true);
+
+        assertThat(parse("NOT NOT SEEN")).isEqualTo(new NotTerm(new NotTerm(seen)));
+        assertThat(parse("OR NOT SEEN FLAGGED")).isEqualTo(new OrTerm(new NotTerm(seen), flagged));
+        assertThat(parse("OR FLAGGED NOT SEEN")).isEqualTo(new OrTerm(flagged, new NotTerm(seen)));
+        assertThat(parse("OR SEEN FLAGGED DELETED"))
+            .isEqualTo(new AndTerm(new OrTerm(seen, flagged), deleted));
+        assertThat(parse("NOT SEEN FLAGGED"))
+            .isEqualTo(new AndTerm(new NotTerm(seen), flagged));
+
+        assertThat(parse("LARGER 0")).isEqualTo(new SizeTerm(ComparisonTerm.GT, 0));
+        assertThat(parse("SMALLER 2147483647")).isEqualTo(new SizeTerm(ComparisonTerm.LT, Integer.MAX_VALUE));
+        assertThat(parse("LARGER 2147483648")).isNotNull();
+        assertThat(parse("SMALLER 4294967295")).isNotNull();
+    }
+
+    @Test
+    public void testNestingDepthLimit() throws ProtocolException {
+        int maxDepth = SearchCommandParser.MAX_NESTING_DEPTH;
+        // (ALL) has depth 2 (outer group = 1, ALL = 2); maxDepth - 1 nested parens around ALL hits maxDepth
+        String atLimit = "(".repeat(maxDepth - 1) + "ALL" + ")".repeat(maxDepth - 1);
+        assertThat(parse(atLimit)).isEqualTo(SearchTermBuilder.ALL_SEARCH_TERM);
+
+        String overLimitParens = "(".repeat(maxDepth) + "ALL" + ")".repeat(maxDepth);
+        assertThatThrownBy(() -> parse(overLimitParens))
+            .isInstanceOf(ProtocolException.class)
+            .hasMessageContaining("maximum depth");
+
+        String overLimitNot = "NOT ".repeat(maxDepth + 1) + "ALL";
+        assertThatThrownBy(() -> parse(overLimitNot))
+            .isInstanceOf(ProtocolException.class)
+            .hasMessageContaining("maximum depth");
+    }
+
+    @Test
+    public void testCharsetVariantsAndIllegalCharsetName() throws ProtocolException {
+        assertThat(parse("CHARSET UTF-8 ALL")).isEqualTo(SearchTermBuilder.ALL_SEARCH_TERM);
+        assertThat(parse("charset \"utf-8\" all")).isEqualTo(SearchTermBuilder.ALL_SEARCH_TERM);
+        assertThat(parse("CHARSET {5+}\r\nUTF-8 ALL")).isEqualTo(SearchTermBuilder.ALL_SEARCH_TERM);
+
+        for (String unsupported : new String[]{
+            "CHARSET NO-SUCH-CHARSET ALL",
+            "CHARSET \"\" ALL",
+            "CHARSET \"bad/charset\" ALL",
+            "CHARSET NO-SUCH-CHARSET SUBJECT {5+}\r\nhello"
+        }) {
+            assertThatThrownBy(() -> parse(unsupported))
+                .as("expected UnsupportedCharsetException for '%s'", unsupported)
+                .isInstanceOf(java.nio.charset.UnsupportedCharsetException.class);
         }
     }
 
