@@ -10,6 +10,7 @@ import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.imap.ProtocolException;
+import com.icegreen.greenmail.store.FolderException;
 
 /**
  * A base class for ImapCommands only valid in the SELECTED state.
@@ -51,6 +52,18 @@ abstract class SelectedStateCommand extends CommandTemplate {
                 || (session.getHandler() != null && session.getHandler().isQuitting());
     }
 
+    /**
+     * Returns the active selected {@link ImapSessionFolder}, throwing a {@link FolderException}
+     * if the mailbox was concurrently deselected or deleted.
+     */
+    protected ImapSessionFolder requireSelectedFolder(ImapSession session) throws FolderException {
+        ImapSessionFolder mailbox = session.getSelected();
+        if (mailbox == null || mailbox.getUnderlyingFolder() == null) {
+            throw new FolderException("No mailbox selected.");
+        }
+        return mailbox;
+    }
+
     protected boolean includes(IdRange[] idSet, long id) {
         return IdRange.containsUid(idSet, id, false);
     }
@@ -71,6 +84,13 @@ abstract class SelectedStateCommand extends CommandTemplate {
      */
     protected void validateMsnSequenceSet(IdRange[] idSet, ImapSessionFolder mailbox) throws ProtocolException {
         int visibleMessageCount = mailbox != null ? mailbox.getVisibleMessageCount() : 0;
+        validateMsnSequenceSet(idSet, visibleMessageCount);
+    }
+
+    /**
+     * Validates a non-UID message sequence set against a pre-captured client-visible mailbox size.
+     */
+    protected void validateMsnSequenceSet(IdRange[] idSet, int visibleMessageCount) throws ProtocolException {
         if (visibleMessageCount == 0) {
             throw new ProtocolException("Message sequence set is invalid for an empty mailbox");
         }

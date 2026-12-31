@@ -342,52 +342,50 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public void setFlags(Flags flags, boolean value, long uid, FolderListener silentListener, boolean addUid) throws FolderException {
-        int msn = getMsn(uid);
-        StoredMessage message = mailMessages.get(msn - 1);
+        synchronized (mailMessages) {
+            int msn = getMsn(uid);
+            StoredMessage message = mailMessages.get(msn - 1);
 
-        message.setFlags(flags, value);
+            message.setFlags(flags, value);
 
-        if (value) {
-            recordUserFlags(flags);
+            if (value) {
+                recordUserFlags(flags);
+            }
+
+            Long uidNotification = addUid ? uid : null;
+            notifyFlagUpdate(msn, message.getFlags(), uidNotification, silentListener);
         }
-
-        Long uidNotification = null;
-        if (addUid) {
-            uidNotification = uid;
-        }
-        notifyFlagUpdate(msn, message.getFlags(), uidNotification, silentListener);
     }
 
     @Override
     public void replaceFlags(Flags flags, long uid, FolderListener silentListener, boolean addUid) throws FolderException {
-        int msn = getMsn(uid);
-        StoredMessage message = mailMessages.get(msn - 1);
-        // Clear every currently set flag, not only the system flags in ALL_FLAGS, so the
-        // replace form of STORE also drops user keywords. getFlags() returns a copy, so
-        // clearing from it while mutating the message is safe. Preserve \Recent because
-        // RFC 3501 §2.3.2 forbids clients from altering it.
-        Flags flagsToClear = message.getFlags();
-        flagsToClear.remove(Flags.Flag.RECENT);
-        message.setFlags(flagsToClear, false);
-        message.setFlags(flags, true);
+        synchronized (mailMessages) {
+            int msn = getMsn(uid);
+            StoredMessage message = mailMessages.get(msn - 1);
+            // Clear every currently set flag, not only the system flags in ALL_FLAGS, so the
+            // replace form of STORE also drops user keywords. getFlags() returns a copy, so
+            // clearing from it while mutating the message is safe. Preserve \Recent because
+            // RFC 3501 §2.3.2 forbids clients from altering it.
+            Flags flagsToClear = message.getFlags();
+            flagsToClear.remove(Flags.Flag.RECENT);
+            message.setFlags(flagsToClear, false);
+            message.setFlags(flags, true);
 
-        recordUserFlags(flags);
+            recordUserFlags(flags);
 
-        Long uidNotification = null;
-        if (addUid) {
-            uidNotification = uid;
+            Long uidNotification = addUid ? uid : null;
+            notifyFlagUpdate(msn, message.getFlags(), uidNotification, silentListener);
         }
-        notifyFlagUpdate(msn, message.getFlags(), uidNotification, silentListener);
     }
 
     private void notifyFlagUpdate(int msn, Flags flags, Long uidNotification, FolderListener silentListener) {
         synchronized (_mailboxListeners) {
             for (FolderListener listener : _mailboxListeners) {
                 if (listener == silentListener) {
-                    continue;
+                    listener.flagsUpdatedSilently(msn, flags, uidNotification);
+                } else {
+                    listener.flagsUpdated(msn, flags, uidNotification);
                 }
-
-                listener.flagsUpdated(msn, flags, uidNotification);
             }
         }
     }

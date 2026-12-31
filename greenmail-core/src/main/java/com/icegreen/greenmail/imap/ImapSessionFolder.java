@@ -56,14 +56,18 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public int getMsn(long uid) throws FolderException {
-        long[] uids = folder.getMessageUids();
+        MailFolder currentFolder = folder;
+        if (currentFolder == null) {
+            throw new FolderException("No mailbox selected.");
+        }
+        long[] uids = currentFolder.getMessageUids();
         for (int i = 0; i < uids.length; i++) {
             long messageUid = uids[i];
             if (uid == messageUid) {
                 return adjustMsnForExpunged(i + 1);
             }
         }
-        throw new FolderException("No such message with uid " + uid + " in folder " + folder.getName());
+        throw new FolderException("No such message with uid " + uid + " in folder " + currentFolder.getName());
     }
 
     @Override
@@ -243,6 +247,20 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     }
 
     @Override
+    public void flagsUpdatedSilently(int msn, Flags flags, Long uid) {
+        synchronized (pendingUpdatesLock) {
+            int clientMsn = adjustMsnForExpunged(msn);
+            FlagUpdate existing = modifiedFlags.get(clientMsn);
+            if (existing != null) {
+                // RFC 3501 §6.4.6: An external flag change was already pending for this message;
+                // refresh it with the post-STORE flags so the client does not receive stale flags.
+                Long effectiveUid = uid != null ? uid : existing.getUid();
+                modifiedFlags.put(clientMsn, new FlagUpdate(clientMsn, effectiveUid, flags));
+            }
+        }
+    }
+
+    @Override
     public void mailboxDeleted() {
         MailFolder currentFolder = folder;
         String folderName = currentFolder != null ? currentFolder.getName() : "";
@@ -368,12 +386,14 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public StoredMessage getMessage(long uid) {
-        return folder.getMessage(uid);
+        MailFolder currentFolder = folder;
+        return currentFolder != null ? currentFolder.getMessage(uid) : null;
     }
 
     @Override
     public long[] getMessageUids() {
-        return folder.getMessageUids();
+        MailFolder currentFolder = folder;
+        return currentFolder != null ? currentFolder.getMessageUids() : new long[0];
     }
 
     @Override
@@ -398,15 +418,14 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     }
 
     /**
-     * Evaluates {@code searchTerm} against a consistent snapshot of the backing folder and this
-     * session's pending expunges, returning either UIDs ({@code useUids == true}) or client-visible
-     * pre-EXPUNGE MSNs ({@code useUids == false}) in a single pass so concurrent expunges cannot
-     * invalidate matched UID-to-MSN lookups.
+     * Captures a consistent snapshot of the backing folder's messages and this session's pending
+     * expunged MSNs at a matching {@code expungeRevision}, or {@code null} if this session folder
+     * has been deselected.
      */
-    public long[] search(SearchTerm searchTerm, boolean useUids) {
+    public MessageSnapshot captureSnapshot() {
         MailFolder currentFolder = folder;
         if (currentFolder == null) {
-            return new long[0];
+            return null;
         }
 
         List<StoredMessage> messages = Collections.emptyList();
@@ -416,21 +435,42 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
         for (int attempt = 0; attempt < 32; attempt++) {
             long revBefore;
             synchronized (pendingUpdatesLock) {
+                if (folder == null) {
+                    return null;
+                }
                 revBefore = expungeRevision;
                 expungedSnapshot = expungedMsns.isEmpty() ? Collections.emptyList() : new ArrayList<>(expungedMsns);
             }
             messages = currentFolder.getMessages();
             synchronized (pendingUpdatesLock) {
+                if (folder == null) {
+                    return null;
+                }
                 if (revBefore == expungeRevision) {
                     break;
                 }
             }
         }
+        return new MessageSnapshot(messages, expungedSnapshot);
+    }
 
+    /**
+     * Evaluates {@code searchTerm} against a consistent snapshot of the backing folder and this
+     * session's pending expunges, returning either UIDs ({@code useUids == true}) or client-visible
+     * pre-EXPUNGE MSNs ({@code useUids == false}) in a single pass so concurrent expunges cannot
+     * invalidate matched UID-to-MSN lookups.
+     */
+    public long[] search(SearchTerm searchTerm, boolean useUids) {
+        MessageSnapshot snapshot = captureSnapshot();
+        if (snapshot == null) {
+            return new long[0];
+        }
+
+        List<StoredMessage> messages = snapshot.getMessages();
         List<Long> matchedIds = new ArrayList<>();
         for (int i = 0; i < messages.size(); i++) {
             StoredMessage mailMessage = messages.get(i);
-            int adjustedMsn = adjustMsnForExpunged(i + 1, expungedSnapshot);
+            int adjustedMsn = snapshot.getClientMsn(i);
             boolean isLastMessage = i == messages.size() - 1;
             if (mailMessage.match(searchTerm, adjustedMsn, isLastMessage)) {
                 matchedIds.add(useUids ? mailMessage.getUid() : (long) adjustedMsn);
@@ -472,12 +512,20 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public void setFlags(Flags flags, boolean value, long uid, FolderListener silentListener, boolean addUid) throws FolderException {
-        folder.setFlags(flags, value, uid, silentListener, addUid);
+        MailFolder currentFolder = folder;
+        if (currentFolder == null) {
+            throw new FolderException("No mailbox selected.");
+        }
+        currentFolder.setFlags(flags, value, uid, silentListener, addUid);
     }
 
     @Override
     public void replaceFlags(Flags flags, long uid, FolderListener silentListener, boolean addUid) throws FolderException {
-        folder.replaceFlags(flags, uid, silentListener, addUid);
+        MailFolder currentFolder = folder;
+        if (currentFolder == null) {
+            throw new FolderException("No mailbox selected.");
+        }
+        currentFolder.replaceFlags(flags, uid, silentListener, addUid);
     }
 
     @Override
@@ -535,6 +583,32 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     @Override
     public long getUIDNext() {
         return folder.getUIDNext();
+    }
+
+    /**
+     * Consistent point-in-time snapshot of a selected mailbox's surviving messages alongside this
+     * session's pending unnotified expunged MSNs.
+     */
+    public static final class MessageSnapshot {
+        private final List<StoredMessage> messages;
+        private final List<Integer> expungedMsns;
+
+        MessageSnapshot(List<StoredMessage> messages, List<Integer> expungedMsns) {
+            this.messages = messages;
+            this.expungedMsns = expungedMsns;
+        }
+
+        public List<StoredMessage> getMessages() {
+            return messages;
+        }
+
+        public int getVisibleMessageCount() {
+            return messages.size() + expungedMsns.size();
+        }
+
+        public int getClientMsn(int index) {
+            return adjustMsnForExpunged(index + 1, expungedMsns);
+        }
     }
 
     static final class PendingUpdates {

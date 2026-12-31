@@ -1,5 +1,6 @@
 package com.icegreen.greenmail.imap;
 
+import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.FolderListener;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
@@ -17,6 +18,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Unit tests for {@link ImapSessionImpl} state/listener lifecycle and {@link ImapSessionFolder}
@@ -243,5 +245,65 @@ public class ImapSessionFolderTest {
         assertThatCode(() -> selected.removeListener(listener)).doesNotThrowAnyException();
         assertThatCode(() -> selected.expunge()).doesNotThrowAnyException();
         assertThatCode(() -> selected.expunge(null)).doesNotThrowAnyException();
+        assertThat(selected.captureSnapshot()).isNull();
+        assertThat(selected.getMessage(1L)).isNull();
+        assertThat(selected.getMessageUids()).isEmpty();
+        assertThatThrownBy(() -> selected.getMsn(1L)).isInstanceOf(FolderException.class);
+        assertThatThrownBy(() -> selected.setFlags(new Flags(Flags.Flag.SEEN), true, 1L, null, false))
+            .isInstanceOf(FolderException.class);
+        assertThatThrownBy(() -> selected.replaceFlags(new Flags(Flags.Flag.SEEN), 1L, null, false))
+            .isInstanceOf(FolderException.class);
+    }
+
+    @Test
+    public void flagsUpdatedSilentlyRefreshesOnlyExistingExternalUpdates() {
+        ImapSessionFolder sessionFolder = new ImapSessionFolder(inbox, session, false);
+
+        // No pending external update: silent update must NOT enqueue a FETCH response
+        sessionFolder.flagsUpdatedSilently(1, new Flags(Flags.Flag.FLAGGED), 1L);
+        assertThat(sessionFolder.getFlagUpdates()).isEmpty();
+
+        // External update on MSN 2 (after MSN 1 expunged, folder MSN 1 -> client MSN 2)
+        sessionFolder.expunged(1);
+        sessionFolder.flagsUpdated(1, new Flags(Flags.Flag.SEEN), null);
+
+        // Silent UID STORE adds \Flagged on the same message -> must refresh existing entry with combined flags and UID
+        Flags combined = new Flags(Flags.Flag.SEEN);
+        combined.add(Flags.Flag.FLAGGED);
+        sessionFolder.flagsUpdatedSilently(1, combined, 2L);
+
+        List<ImapSessionFolder.FlagUpdate> updates = sessionFolder.getFlagUpdates();
+        assertThat(updates).hasSize(1);
+        assertThat(updates.get(0).getMsn()).isEqualTo(2);
+        assertThat(updates.get(0).getUid()).isEqualTo(2L);
+        assertThat(updates.get(0).getFlags().contains(Flags.Flag.SEEN)).isTrue();
+        assertThat(updates.get(0).getFlags().contains(Flags.Flag.FLAGGED)).isTrue();
+
+        sessionFolder.deselect();
+    }
+
+    @Test
+    public void captureSnapshotComputesConsistentVisibleCountAndClientMsns() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            inbox.store(GreenMailUtil.createTextEmail("u@localhost", "s@localhost", "m" + i, "b" + i, ServerSetupTest.SMTP));
+        }
+
+        session.setAuthenticated(user);
+        session.setSelected(inbox, false);
+        ImapSessionFolder selected = session.getSelected();
+
+        // Expunge message 3 in the backing folder (still pending for this session)
+        long uid3 = inbox.getMessageUids()[2];
+        inbox.setFlags(new Flags(Flags.Flag.DELETED), true, uid3, null, false);
+        inbox.expunge();
+
+        ImapSessionFolder.MessageSnapshot snapshot = selected.captureSnapshot();
+        assertThat(snapshot).isNotNull();
+        assertThat(snapshot.getMessages()).hasSize(2);
+        assertThat(snapshot.getVisibleMessageCount()).isEqualTo(3);
+        assertThat(snapshot.getClientMsn(0)).isEqualTo(1);
+        assertThat(snapshot.getClientMsn(1)).isEqualTo(2);
+
+        session.deselect();
     }
 }
