@@ -13,7 +13,7 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 
 /**
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public interface UidEnabledCommand {
     void doProcess(ImapRequestLineReader request,

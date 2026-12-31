@@ -7,7 +7,7 @@
 package com.icegreen.greenmail.imap.commands;
 
 /**
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public interface IdSet {
     boolean includes(long value);

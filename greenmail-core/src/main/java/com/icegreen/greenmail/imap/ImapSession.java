@@ -16,7 +16,7 @@ import com.icegreen.greenmail.user.UserManager;
  * which commences when a client first establishes a connection to the Imap
  * server, and continues until that connection is closed.
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public interface ImapSession {
     /**

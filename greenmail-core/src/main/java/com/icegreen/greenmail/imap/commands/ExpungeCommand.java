@@ -20,7 +20,7 @@ import com.icegreen.greenmail.store.MailFolder;
  * <p>
  * Supports also <a href="https://www.rfc-editor.org/rfc/rfc4315#section-2.1">UID EXPUNGE</a> of UIDPLUS extension.
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public class ExpungeCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "EXPUNGE";

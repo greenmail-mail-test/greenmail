@@ -712,7 +712,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public Message[] getMessagesByUID(long start, long end) {
-        long effectiveEnd = end == UIDFolder.LASTUID ? Long.MAX_VALUE : end;
+        long effectiveEnd = end == LASTUID ? Long.MAX_VALUE : end;
         synchronized (mailMessages) {
             List<Message> messages = new ArrayList<>();
             for (StoredMessage mailMessage : mailMessages) {

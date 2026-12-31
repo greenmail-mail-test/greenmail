@@ -6,15 +6,17 @@
  */
 package com.icegreen.greenmail.imap.commands;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A factory for ImapCommand instances, provided based on the command name.
  * Command instances are created on demand, when first accessed.
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public class ImapCommandFactory {
     private final Map<String, Class<? extends ImapCommand>> imapCommands = new HashMap<>();
@@ -48,19 +50,9 @@ public class ImapCommandFactory {
         imapCommands.put(AppendCommand.NAME, AppendCommand.class);
         imapCommands.put(IdleCommand.NAME, IdleCommand.class);
 
-//        // RFC2342 NAMESPACE
-//        imapCommands.put( "NAMESPACE", NamespaceCommand.class );
-
-        // RFC 4314 GETACL, SETACL, DELETEACL, LISTRIGHTS, MYRIGHTS
-//        imapCommands.put( "GETACL", GetAclCommand.class );
-//        imapCommands.put( "SETACL", SetAclCommand.class );
-//        imapCommands.put( "DELETEACL", DeleteAclCommand.class );
-//        imapCommands.put( "LISTRIGHTS", ListRightsCommand.class );
-//        imapCommands.put( "MYRIGHTS", MyRightsCommand.class );
-
-
         // Commands only valid in SELECTED state.
-        // CHECK, CLOSE, EXPUNGE, SEARCH, FETCH, STORE, COPY, and UID
+        // RFC 3501: CHECK, CLOSE, EXPUNGE, COPY, SEARCH, FETCH, STORE, and UID
+        // RFC 5256: SORT; RFC 6851: MOVE
         imapCommands.put(CheckCommand.NAME, CheckCommand.class);
         imapCommands.put(CloseCommand.NAME, CloseCommand.class);
         imapCommands.put(ExpungeCommand.NAME, ExpungeCommand.class);
@@ -89,6 +81,10 @@ public class ImapCommandFactory {
         } else {
             return createCommand(cmdClass);
         }
+    }
+
+    Set<String> getRegisteredCommandNames() {
+        return Collections.unmodifiableSet(imapCommands.keySet());
     }
 
     private ImapCommand createCommand(Class<? extends ImapCommand> commandClass) {

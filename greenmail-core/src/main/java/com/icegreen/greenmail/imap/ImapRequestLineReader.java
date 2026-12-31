@@ -16,7 +16,7 @@ import java.io.OutputStream;
  * on the underlying character stream.
  * TODO need to look at encoding, and whether we should be wrapping an InputStream instead.
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public class ImapRequestLineReader {
     private final InputStream input;

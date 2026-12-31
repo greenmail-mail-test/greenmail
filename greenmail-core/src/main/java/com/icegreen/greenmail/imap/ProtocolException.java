@@ -7,7 +7,7 @@
 package com.icegreen.greenmail.imap;
 
 /**
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public class ProtocolException extends Exception {
     static final long serialVersionUID = -8903976326699432941L;
