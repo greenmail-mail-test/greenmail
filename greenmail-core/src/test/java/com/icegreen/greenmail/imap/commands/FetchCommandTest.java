@@ -16,24 +16,34 @@ import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
+import jakarta.activation.DataHandler;
+import jakarta.mail.BodyPart;
 import jakarta.mail.FetchProfile;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
+import jakarta.mail.Multipart;
+import jakarta.mail.Session;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
+import jakarta.mail.util.ByteArrayDataSource;
 import org.eclipse.angus.mail.iap.Response;
 import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.eclipse.angus.mail.imap.IMAPStore;
 import org.eclipse.angus.mail.imap.protocol.BODY;
+import org.eclipse.angus.mail.imap.protocol.FLAGS;
 import org.eclipse.angus.mail.imap.protocol.FetchResponse;
 import org.eclipse.angus.mail.imap.protocol.IMAPResponse;
+import org.eclipse.angus.mail.imap.protocol.RFC822DATA;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -760,5 +770,679 @@ public class FetchCommandTest {
             assertThat(messages[0].getFlags().contains(Flags.Flag.RECENT)).isTrue();
             assertThat(messages[0].getFlags().contains(Flags.Flag.SEEN)).isFalse();
         }
+    }
+
+    @Test
+    public void rfc822ItemsEquivalenceOctetInvariantAndImplicitSeenInSelectVsExamine() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        for (int i = 1; i <= 5; i++) {
+            String raw = "From: sender@localhost\r\n"
+                + "To: u@localhost\r\n"
+                + "Subject: Equivalence " + i + "\r\n"
+                + "Message-ID: <eq-" + i + "@localhost>\r\n"
+                + "Content-Type: text/plain; charset=us-ascii\r\n"
+                + "\r\n"
+                + "Line one-" + i + "\r\n"
+                + "Line two-" + i + "\r\n";
+            user.deliver(GreenMailUtil.newMimeMessage(new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII))));
+        }
+
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
+        int expectedSize1 = inbox.getMessages().get(0).getAttributes().getSize();
+
+        try (IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("u", "pwd");
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+
+            // In EXAMINE (READ_ONLY), non-peek BODY[] / BODY[TEXT] / RFC822 / RFC822.TEXT MUST NOT set \Seen
+            folder.open(Folder.READ_ONLY);
+            for (String item : Arrays.asList(
+                "BODY[]", "BODY[HEADER]", "BODY[TEXT]", "BODY.PEEK[]",
+                "RFC822", "RFC822.HEADER", "RFC822.TEXT")) {
+                Response[] ret = doOkCommand(folder, "FETCH 1 (" + item + ")");
+                FetchResponse fr = (FetchResponse) ret[0];
+                assertThat(fr.getItem(FLAGS.class)).as("EXAMINE %s must not emit FLAGS", item).isNull();
+                assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.SEEN))
+                    .as("EXAMINE %s must not set \\Seen", item).isFalse();
+            }
+
+            // Exact octet equivalence: BODY[] == RFC822 == RFC822.SIZE; HEADER + TEXT == BODY[]
+            byte[] bodyAll = fetchBodyBytes(folder, "FETCH 1 (BODY.PEEK[])");
+            byte[] bodyHeader = fetchBodyBytes(folder, "FETCH 1 (BODY.PEEK[HEADER])");
+            byte[] bodyText = fetchBodyBytes(folder, "FETCH 1 (BODY.PEEK[TEXT])");
+            byte[] rfc822All = fetchRfc822Bytes(folder, "FETCH 1 (RFC822)");
+            byte[] rfc822Header = fetchRfc822Bytes(folder, "FETCH 1 (RFC822.HEADER)");
+            byte[] rfc822Text = fetchRfc822Bytes(folder, "FETCH 1 (RFC822.TEXT)");
+
+            assertThat(bodyAll).hasSize(expectedSize1).isEqualTo(rfc822All);
+            assertThat(bodyHeader).isEqualTo(rfc822Header);
+            assertThat(bodyText).isEqualTo(rfc822Text);
+            ByteArrayOutputStream combined = new ByteArrayOutputStream();
+            combined.write(bodyHeader);
+            combined.write(bodyText);
+            assertThat(combined.toByteArray()).isEqualTo(bodyAll);
+            folder.close(false);
+        }
+
+        // In SELECT (READ_WRITE), verify exact implicit \Seen & wire labels across two sessions
+        try (ImapTestClient clientA = ImapTestClient.connect(greenMail.getImap());
+             ImapTestClient clientB = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(clientA.readGreeting()).startsWith("* OK");
+            assertThat(clientA.lastLine("la", "LOGIN u pwd")).startsWith("la OK ");
+            assertThat(clientA.lastLine("sa", "SELECT INBOX")).startsWith("sa OK [READ-WRITE]");
+
+            assertThat(clientB.readGreeting()).startsWith("* OK");
+            assertThat(clientB.lastLine("lb", "LOGIN u pwd")).startsWith("lb OK ");
+            assertThat(clientB.lastLine("sb", "SELECT INBOX")).startsWith("sb OK [READ-WRITE]");
+
+            // BODY.PEEK[...] and RFC822.HEADER do NOT set \Seen; response uses canonical BODY[...] (without .PEEK)
+            String peekHeader = readFetchRawResponse(clientA, "p1", "FETCH 1 (body.peek[header])");
+            assertThat(peekHeader)
+                .startsWith("* 1 FETCH (BODY[HEADER] {")
+                .doesNotContain("PEEK")
+                .doesNotContain("FLAGS");
+            assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.SEEN)).isFalse();
+
+            String rfcHeader = readFetchRawResponse(clientA, "p2", "FETCH 1 (rfc822.header)");
+            assertThat(rfcHeader)
+                .startsWith("* 1 FETCH (RFC822.HEADER {")
+                .doesNotContain("FLAGS");
+            assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.SEEN)).isFalse();
+
+            // Case-variant deduplication: BODY.PEEK[header] + BODY.PEEK[HEADER] emits BODY[HEADER] once
+            String dedupCase = readFetchRawResponse(clientA, "p3", "FETCH 1 (BODY.PEEK[header] BODY.PEEK[HEADER])");
+            assertThat(dedupCase.indexOf("BODY[HEADER]")).isGreaterThan(0);
+            assertThat(dedupCase.indexOf("BODY[HEADER]", dedupCase.indexOf("BODY[HEADER]") + 1)).isEqualTo(-1);
+
+            // Msg 1: BODY[TEXT] sets \Seen, emits FLAGS (\Seen), notifies Session B, no duplicate on Session A
+            String seenText = readFetchRawResponse(clientA, "s1", "FETCH 1 (BODY[TEXT])");
+            assertThat(seenText).startsWith("* 1 FETCH (FLAGS (\\Seen) BODY[TEXT] {");
+            assertThat(seenText).doesNotContain("\r\n* 1 FETCH (FLAGS");
+            assertThat(inbox.getMessages().get(0).isSet(Flags.Flag.SEEN)).isTrue();
+            assertThat(clientB.command("nb1", "NOOP")).contains("* 1 FETCH (FLAGS (\\Seen))");
+
+            // Second BODY[TEXT] on already-seen msg 1 does NOT re-emit FLAGS
+            String alreadySeen = readFetchRawResponse(clientA, "s1b", "FETCH 1 (BODY[TEXT])");
+            assertThat(alreadySeen).startsWith("* 1 FETCH (BODY[TEXT] {").doesNotContain("FLAGS");
+
+            // Msg 2: RFC822 sets \Seen and returns RFC822 literal
+            String seenRfc822 = readFetchRawResponse(clientA, "s2", "FETCH 2 (rfc822)");
+            assertThat(seenRfc822).startsWith("* 2 FETCH (FLAGS (\\Seen) RFC822 {");
+            assertThat(inbox.getMessages().get(1).isSet(Flags.Flag.SEEN)).isTrue();
+
+            // Msg 3: RFC822.TEXT sets \Seen and returns RFC822.TEXT literal
+            String seenRfcText = readFetchRawResponse(clientA, "s3", "FETCH 3 (rfc822.text)");
+            assertThat(seenRfcText).startsWith("* 3 FETCH (FLAGS (\\Seen) RFC822.TEXT {");
+            assertThat(inbox.getMessages().get(2).isSet(Flags.Flag.SEEN)).isTrue();
+
+            // Msg 4: UID FETCH BODY[] sets \Seen and includes FLAGS and UID
+            String seenUidBody = readFetchRawResponse(clientA, "s4", "UID FETCH 4 (BODY[])");
+            assertThat(seenUidBody).startsWith("* 4 FETCH (FLAGS (\\Seen) UID 4 BODY[] {");
+            assertThat(inbox.getMessages().get(3).isSet(Flags.Flag.SEEN)).isTrue();
+
+            // Msg 5: Combined (BODY.PEEK[TEXT] BODY[TEXT]) deduplicates to one BODY[TEXT] AND sets \Seen
+            String combinedPeekAndNonPeek = readFetchRawResponse(
+                clientA, "s5", "FETCH 5 (BODY.PEEK[TEXT] BODY[TEXT])");
+            assertThat(combinedPeekAndNonPeek).startsWith("* 5 FETCH (FLAGS (\\Seen) BODY[TEXT] {");
+            int firstBodyText = combinedPeekAndNonPeek.indexOf("BODY[TEXT]");
+            assertThat(combinedPeekAndNonPeek.indexOf("BODY[TEXT]", firstBodyText + 1)).isEqualTo(-1);
+            assertThat(inbox.getMessages().get(4).isSet(Flags.Flag.SEEN)).isTrue();
+        }
+    }
+
+    @Test
+    public void sectionSpecifiersTopLevelRfc822NestedMultipartUnknownCharsetAnd32BitParts() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        Session smtpSession = greenMail.getSmtp().createSession();
+
+        // Message 1: Top-level Content-Type: message/rfc822 encapsulating a 2-part multipart/mixed message
+        MimeMultipart innerMp = new MimeMultipart("mixed");
+        MimeBodyPart innerPart1 = new MimeBodyPart();
+        innerPart1.setText("Embedded part 1.1");
+        innerPart1.setHeader("X-Inner", "part-1-1");
+        MimeBodyPart innerPart2 = new MimeBodyPart();
+        innerPart2.setContent("<b>Embedded part 1.2</b>", "text/html; charset=us-ascii");
+        innerMp.addBodyPart(innerPart1);
+        innerMp.addBodyPart(innerPart2);
+
+        MimeMessage innerMsg = new MimeMessage(smtpSession);
+        innerMsg.setFrom("inner@localhost");
+        innerMsg.setRecipients(Message.RecipientType.TO, "dest@localhost");
+        innerMsg.setSubject("Inner Top-Level RFC822");
+        innerMsg.setContent(innerMp);
+        innerMsg.saveChanges();
+
+        MimeMessage topLevelRfc822 = new MimeMessage(smtpSession);
+        topLevelRfc822.setFrom("outer@localhost");
+        topLevelRfc822.setRecipients(Message.RecipientType.TO, "u@localhost");
+        topLevelRfc822.setSubject("Outer Wrapper");
+        topLevelRfc822.setHeader("X-Outer", "outer-wrapper");
+        topLevelRfc822.setContent(innerMsg, "message/rfc822");
+        topLevelRfc822.saveChanges();
+        user.deliver(topLevelRfc822);
+
+        // Message 2: Multipart with nested multipart (1 -> 1.1), message/rfc822 with single-part (2),
+        // and leaf part with bogus charset & unknown transfer encoding (3)
+        String rawMsg2 = "From: sender@localhost\r\n"
+            + "To: u@localhost\r\n"
+            + "Subject: Complex Sections\r\n"
+            + "MIME-Version: 1.0\r\n"
+            + "Content-Type: multipart/mixed; boundary=\"OUTER\"\r\n"
+            + "\r\n"
+            + "--OUTER\r\n"
+            + "Content-Type: multipart/mixed; boundary=\"INNER\"\r\n"
+            + "X-Part: nested-mp\r\n"
+            + "\r\n"
+            + "--INNER\r\n"
+            + "Content-Type: text/plain; charset=us-ascii\r\n"
+            + "X-Part: leaf-1-1\r\n"
+            + "\r\n"
+            + "Nested leaf 1.1\r\n"
+            + "--INNER--\r\n"
+            + "--OUTER\r\n"
+            + "Content-Type: message/rfc822\r\n"
+            + "X-Part: rfc822-single\r\n"
+            + "\r\n"
+            + "From: inner-single@localhost\r\n"
+            + "Subject: Single Embedded\r\n"
+            + "Content-Type: text/plain; charset=us-ascii\r\n"
+            + "\r\n"
+            + "Single embedded body"
+            + "\r\n--OUTER\r\n"
+            + "Content-Type: text/plain; charset=x-nonexistent-charset\r\n"
+            + "Content-Transfer-Encoding: x-unknown-cte\r\n"
+            + "X-Part: bogus-charset\r\n"
+            + "\r\n"
+            + "Raw unknown charset payload"
+            + "\r\n--OUTER--\r\n";
+        user.deliver(GreenMailUtil.newMimeMessage(new ByteArrayInputStream(rawMsg2.getBytes(StandardCharsets.US_ASCII))));
+
+        // Message 3: Single-part message with bogus charset & unknown transfer encoding
+        String rawMsg3 = "From: sender@localhost\r\n"
+            + "To: u@localhost\r\n"
+            + "Subject: Bogus Single Charset\r\n"
+            + "Content-Type: text/plain; charset=x-nonexistent-charset\r\n"
+            + "Content-Transfer-Encoding: x-unknown-cte\r\n"
+            + "\r\n"
+            + "Raw single payload";
+        user.deliver(GreenMailUtil.newMimeMessage(new ByteArrayInputStream(rawMsg3.getBytes(StandardCharsets.US_ASCII))));
+
+        try (IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("u", "pwd");
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+
+            // Message 1: Top-level message/rfc822
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[HEADER])"))
+                .contains("Subject: Outer Wrapper")
+                .contains("X-Outer: outer-wrapper");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1.MIME])"))
+                .contains("X-Outer: outer-wrapper")
+                .doesNotContain("Inner Top-Level RFC822");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1])"))
+                .contains("Subject: Inner Top-Level RFC822")
+                .contains("Embedded part 1.1");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1.HEADER])"))
+                .contains("Subject: Inner Top-Level RFC822")
+                .doesNotContain("X-Outer:");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1.HEADER.FIELDS (Subject)])"))
+                .isEqualTo("Subject: Inner Top-Level RFC822\r\n\r\n");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1.HEADER.FIELDS.NOT (From)])"))
+                .contains("Subject: Inner Top-Level RFC822")
+                .doesNotContain("From:");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1.TEXT])"))
+                .contains("Embedded part 1.1")
+                .doesNotContain("Subject: Inner Top-Level RFC822");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1.1])")).isEqualTo("Embedded part 1.1");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1.1.MIME])")).contains("X-Inner: part-1-1");
+            assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[1.2])")).isEqualTo("<b>Embedded part 1.2</b>");
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 1 (BODY.PEEK[2])")).isNull();
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 1 (BODY.PEEK[1.3])")).isNull();
+
+            // Message 2: Nested multipart, single-part message/rfc822, and bogus-charset leaf part
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[1])"))
+                .contains("--INNER")
+                .contains("Nested leaf 1.1");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[1.MIME])"))
+                .contains("X-Part: nested-mp")
+                .doesNotContain("Nested leaf 1.1");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[1.1])")).isEqualTo("Nested leaf 1.1");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[1.1.MIME])")).contains("X-Part: leaf-1-1");
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 2 (BODY.PEEK[1.HEADER])")).isNull();
+
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[2])"))
+                .contains("Subject: Single Embedded")
+                .contains("Single embedded body");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[2.MIME])"))
+                .contains("X-Part: rfc822-single")
+                .doesNotContain("Subject: Single Embedded");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[2.HEADER])"))
+                .contains("Subject: Single Embedded")
+                .doesNotContain("X-Part: rfc822-single");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[2.TEXT])")).isEqualTo("Single embedded body");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[2.1])")).isEqualTo("Single embedded body");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[2.1.MIME])")).contains("Subject: Single Embedded");
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 2 (BODY.PEEK[2.2])")).isNull();
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 2 (BODY.PEEK[2.1.HEADER])")).isNull();
+
+            // Leaf part with unknown charset/CTE must not invoke getContent() and fail
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[3])")).isEqualTo("Raw unknown charset payload");
+            assertThat(fetchBodyText(folder, "FETCH 2 (BODY.PEEK[3.MIME])")).contains("X-Part: bogus-charset");
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 2 (BODY.PEEK[3.1])")).isNull();
+
+            // Message 3: Single-part with unknown charset/CTE must not fail on BODY[1] / BODY[1.MIME] / BODY[2]
+            assertThat(fetchBodyText(folder, "FETCH 3 (BODY.PEEK[1])")).isEqualTo("Raw single payload");
+            assertThat(fetchBodyText(folder, "FETCH 3 (BODY.PEEK[1.MIME])")).contains("Subject: Bogus Single Charset");
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 3 (BODY.PEEK[2])")).isNull();
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 3 (BODY.PEEK[1.1])")).isNull();
+            assertThat(fetchBodyBytesOrNull(folder, "FETCH 3 (BODY.PEEK[1.HEADER])")).isNull();
+
+            // Unsigned 32-bit part numbers >= 2^31 are syntactically valid nz-numbers -> NIL (not BAD)
+            for (String section : Arrays.asList(
+                "BODY.PEEK[2147483648]",
+                "BODY.PEEK[4294967295]",
+                "BODY.PEEK[4294967295]<0.10>",
+                "BODY.PEEK[1.4294967295]")) {
+                Response[] ret = doOkCommand(folder, "FETCH 2 (" + section + ")");
+                BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
+                assertThat(body).as(section).isNotNull();
+                assertThat(body.getByteArray()).as("expected NIL for %s", section).isNull();
+                if (section.contains("<0.10>")) {
+                    assertThat(ret[0].toString()).contains("BODY[4294967295]<0> NIL");
+                }
+            }
+        }
+    }
+
+    @Test
+    public void headerFieldsQuotedBracketsLiteralsFoldedDuplicateHeadersAndLineInjectionSafety() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        String raw = "From: sender@localhost\r\n"
+            + "To: u@localhost\r\n"
+            + "Subject: Folded line one\r\n"
+            + " folded line two\r\n"
+            + "X-Tag: alpha\r\n"
+            + "X-Tag: beta\r\n"
+            + "\r\n"
+            + "Body";
+        user.deliver(GreenMailUtil.newMimeMessage(new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII))));
+
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("l1", "LOGIN u pwd")).startsWith("l1 OK ");
+            assertThat(client.lastLine("s1", "SELECT INBOX")).startsWith("s1 OK [READ-WRITE]");
+
+            // Folded header + duplicate headers + duplicate requested field names + exact match (no trailing ':')
+            String foldedAndDup = readFetchRawResponse(
+                client, "h1", "FETCH 1 (BODY.PEEK[HEADER.FIELDS (X-Tag x-tag Subject)])");
+            assertThat(foldedAndDup)
+                .startsWith("* 1 FETCH (BODY[HEADER.FIELDS (X-Tag x-tag Subject)] {")
+                .contains("Subject: Folded line one\r\n folded line two\r\n")
+                .contains("X-Tag: alpha\r\nX-Tag: beta\r\n\r\n");
+            assertThat(foldedAndDup.indexOf("X-Tag: alpha", foldedAndDup.indexOf("X-Tag: alpha") + 1)).isEqualTo(-1);
+
+            // Trailing ':' does not match header name "From" (RFC 3501 §6.4.5 exact match)
+            String colonMismatch = readFetchRawResponse(client, "h2", "FETCH 1 (BODY.PEEK[HEADER.FIELDS (From:)])");
+            assertThat(colonMismatch).contains("BODY[HEADER.FIELDS (From:)] {2}\r\n\r\n");
+
+            // Quoted header field name containing ']' (previously truncated section at ']')
+            String quotedBracket = readFetchRawResponse(
+                client, "h3", "FETCH 1 (BODY.PEEK[HEADER.FIELDS (\"X-A]B\" \"From\")])");
+            assertThat(quotedBracket)
+                .startsWith("* 1 FETCH (BODY[HEADER.FIELDS (\"X-A]B\" From)] {")
+                .contains("From: sender@localhost\r\n\r\n");
+
+            // Unquoted ASTRING-CHAR ']' in header-fld-name is accepted and safely quoted in wire response
+            String unquotedBracket = readFetchRawResponse(
+                client, "h4", "FETCH 1 (BODY.PEEK[HEADER.FIELDS (X-A]B From)])");
+            assertThat(unquotedBracket)
+                .startsWith("* 1 FETCH (BODY[HEADER.FIELDS (\"X-A]B\" From)] {")
+                .contains("From: sender@localhost\r\n\r\n");
+
+            // Synchronizing {n} literal in HEADER.FIELDS (RFC 3501 §9 header-fld-name = astring)
+            client.sendRaw("h5 FETCH 1 (BODY.PEEK[HEADER.FIELDS ({4}\r\n");
+            assertThat(client.readCrlfLine()).startsWith("+ ");
+            client.sendRaw("From)])\r\n");
+            String syncLiteralResp = readFetchRawResponseBody(client, "h5");
+            assertThat(syncLiteralResp)
+                .startsWith("* 1 FETCH (BODY[HEADER.FIELDS (From)] {")
+                .contains("From: sender@localhost\r\n\r\n");
+
+            // Non-synchronizing LITERAL+ {n+} in HEADER.FIELDS followed by pipelined NOOP
+            client.sendRaw("h6 FETCH 1 (BODY.PEEK[HEADER.FIELDS ({7+}\r\nSubject)])\r\nh7 NOOP\r\n");
+            String litPlusResp = readFetchRawResponseBody(client, "h6");
+            assertThat(litPlusResp)
+                .startsWith("* 1 FETCH (BODY[HEADER.FIELDS (Subject)] {")
+                .contains("Subject: Folded line one\r\n folded line two\r\n\r\n");
+            assertThat(client.readUntilTag("h7")).containsExactly("h7 OK NOOP completed.");
+
+            // CR/LF literal header field name must be framed as a literal in the response (no line injection)
+            client.sendRaw("h8 FETCH 1 (BODY.PEEK[HEADER.FIELDS ({9+}\r\nX-A\r\nFAKE)])\r\nh9 NOOP\r\n");
+            String crlfResp = readFetchRawResponseBody(client, "h8");
+            assertThat(crlfResp)
+                .startsWith("* 1 FETCH (BODY[HEADER.FIELDS ({9}\r\nX-A\r\nFAKE)] {2}\r\n\r\n)");
+            assertThat(client.readUntilTag("h9")).containsExactly("h9 OK NOOP completed.");
+        }
+    }
+
+    @Test
+    public void partialFetchOriginTruncationExactEofAndMultiplePartials() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        String raw = "From: sender@localhost\r\n"
+            + "To: u@localhost\r\n"
+            + "Subject: Partial\r\n"
+            + "\r\n"
+            + "0123456789A";
+        user.deliver(GreenMailUtil.newMimeMessage(new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII))));
+
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("l1", "LOGIN u pwd")).startsWith("l1 OK ");
+            assertThat(client.lastLine("s1", "SELECT INBOX")).startsWith("s1 OK [READ-WRITE]");
+
+            // RFC 3501 §6.4.5 note: <0.2048> on an 11-byte body MUST still emit BODY[TEXT]<0> {11}
+            String truncatedZeroOrigin = readFetchRawResponse(client, "p1", "FETCH 1 (BODY.PEEK[TEXT]<0.2048>)");
+            assertThat(truncatedZeroOrigin).isEqualTo("* 1 FETCH (BODY[TEXT]<0> {11}\r\n0123456789A)\r\n");
+
+            // Origin exactly at EOF (11) returns empty literal {0} with <11>
+            String exactEof = readFetchRawResponse(client, "p2", "FETCH 1 (BODY.PEEK[TEXT]<11.5>)");
+            assertThat(exactEof).isEqualTo("* 1 FETCH (BODY[TEXT]<11> {0}\r\n)\r\n");
+
+            // Multiple distinct partials + full section of the same section preserved in order
+            String multi = readFetchRawResponse(
+                client, "p3", "FETCH 1 (BODY.PEEK[TEXT]<0.4> BODY.PEEK[TEXT]<0.8> BODY.PEEK[TEXT]<8.10> BODY.PEEK[TEXT])");
+            assertThat(multi).isEqualTo(
+                "* 1 FETCH (BODY[TEXT]<0> {4}\r\n0123"
+                    + " BODY[TEXT]<0> {8}\r\n01234567"
+                    + " BODY[TEXT]<8> {3}\r\n89A"
+                    + " BODY[TEXT] {11}\r\n0123456789A)\r\n");
+
+            // Partial of HEADER.FIELDS is sliced after subsetting headers (RFC 3501 §6.4.5)
+            String partialSubset = readFetchRawResponse(
+                client, "p4", "FETCH 1 (BODY.PEEK[HEADER.FIELDS (From)]<6.6>)");
+            assertThat(partialSubset).isEqualTo("* 1 FETCH (BODY[HEADER.FIELDS (From)]<6> {6}\r\nsender)\r\n");
+        }
+    }
+
+    @Test
+    public void sectionAndPartialSyntaxValidationAndBareLfSyncSafety() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverTextMessages(user, 2);
+
+        try (ImapTestClient clientA = ImapTestClient.connect(greenMail.getImap());
+             ImapTestClient clientB = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(clientA.readGreeting()).startsWith("* OK");
+            assertThat(clientA.lastLine("la", "LOGIN u pwd")).startsWith("la OK ");
+            assertThat(clientA.lastLine("sa", "SELECT INBOX")).startsWith("sa OK [READ-WRITE]");
+
+            // Session B expunges message 1 so Session A has a pending EXPUNGE that rejected commands must not flush
+            assertThat(clientB.readGreeting()).startsWith("* OK");
+            assertThat(clientB.lastLine("lb", "LOGIN u pwd")).startsWith("lb OK ");
+            assertThat(clientB.lastLine("sb", "SELECT INBOX")).startsWith("sb OK [READ-WRITE]");
+            assertThat(clientB.lastLine("st", "STORE 1 +FLAGS.SILENT (\\Deleted)")).startsWith("st OK ");
+            assertThat(clientB.lastLine("ex", "EXPUNGE")).startsWith("ex OK ");
+
+            List<String> invalidCommands = Arrays.asList(
+                // Leading-zero and out-of-range section part numbers (RFC 3501 §9 nz-number)
+                "FETCH 2 BODY.PEEK[0]",
+                "FETCH 2 BODY.PEEK[01]",
+                "FETCH 2 BODY.PEEK[1.0]",
+                "FETCH 2 BODY.PEEK[1.02]",
+                "FETCH 2 BODY.PEEK[01.MIME]",
+                "FETCH 2 BODY.PEEK[4294967296]",
+                "FETCH 2 BODY.PEEK[1.4294967296]",
+                // Malformed section structure and whitespace inside [...]
+                "FETCH 2 BODY.PEEK[1.]",
+                "FETCH 2 BODY.PEEK[.1]",
+                "FETCH 2 BODY.PEEK[1..2]",
+                "FETCH 2 BODY.PEEK[MIME]",
+                "FETCH 2 BODY.PEEK[1.MIME.HEADER]",
+                "FETCH 2 BODY.PEEK[HEADER.1]",
+                "FETCH 2 BODY.PEEK[TEXT.1]",
+                "FETCH 2 BODY.PEEK[ ]",
+                "FETCH 2 BODY.PEEK[ HEADER]",
+                "FETCH 2 BODY.PEEK[HEADER ]",
+                "FETCH 2 BODY.PEEK[1 ]",
+                "FETCH 2 BODY.PEEK[ 1]",
+                // Malformed HEADER.FIELDS / HEADER.FIELDS.NOT lists
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS(From)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS  (From)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS ()]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS ( )]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS ( From)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From )]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From  To)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From\tTo)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (\"\")]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (\"From\\a\")]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (\"From\0\")]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From*)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From%)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From\\)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From()]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From{4})]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (\"From\"\"To\")]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (\"From\"To)]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From\"To\")]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From) extra]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From) ]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS.NOT]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS.NOT ()]",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS.NOT ( From)]",
+                "FETCH 2 BODY.PEEK[1.HEADER.FIELDS ()]",
+                // Malformed partial specifiers (whitespace, leading zeros, bounds, syntax)
+                "FETCH 2 BODY.PEEK[]<0.0>",
+                "FETCH 2 BODY.PEEK[]<10.0>",
+                "FETCH 2 BODY.PEEK[]<0>",
+                "FETCH 2 BODY.PEEK[]<050>",
+                "FETCH 2 BODY.PEEK[]<0.010>",
+                "FETCH 2 BODY.PEEK[]< 0.10>",
+                "FETCH 2 BODY.PEEK[]<0. 10>",
+                "FETCH 2 BODY.PEEK[]<0 .10>",
+                "FETCH 2 BODY.PEEK[]<0.10 >",
+                "FETCH 2 BODY.PEEK[]< 50>",
+                "FETCH 2 BODY.PEEK[]<50 >",
+                "FETCH 2 BODY.PEEK[]<>",
+                "FETCH 2 BODY.PEEK[]<.10>",
+                "FETCH 2 BODY.PEEK[]<0.>",
+                "FETCH 2 BODY.PEEK[]<0.10.20>",
+                "FETCH 2 BODY.PEEK[]<-1.10>",
+                "FETCH 2 BODY.PEEK[]<0.-5>",
+                "FETCH 2 BODY.PEEK[]<4294967296.10>",
+                "FETCH 2 BODY.PEEK[]<0.4294967296>",
+                "FETCH 2 BODY.PEEK[]<0.10><0.5>",
+                // RFC822* does not accept sections or partials
+                "FETCH 2 RFC822<0.10>",
+                "FETCH 2 RFC822.HEADER<0.10>",
+                "FETCH 2 RFC822.TEXT<0.10>",
+                "FETCH 2 RFC822[]",
+                "FETCH 2 RFC822.HEADER[]",
+                "FETCH 2 RFC822.TEXT[]"
+            );
+
+            int idx = 0;
+            for (String badCmd : invalidCommands) {
+                String tag = "b" + (++idx);
+                List<String> lines = clientA.command(tag, badCmd);
+                assertThat(lines).as("command '%s'", badCmd).hasSize(1);
+                assertThat(lines.get(0)).as("command '%s'", badCmd).startsWith(tag + " BAD ");
+            }
+
+            // Empty synchronizing literal {0} in HEADER.FIELDS rejects BEFORE sending "+ OK"
+            clientA.sendRaw("el1 FETCH 2 BODY.PEEK[HEADER.FIELDS ({0}\r\n");
+            assertThat(clientA.readLine()).startsWith("el1 BAD ");
+
+            // Empty non-synchronizing {0+} and NUL-containing {5+} drain payload and stay synchronized
+            clientA.sendRaw("el2 FETCH 2 BODY.PEEK[HEADER.FIELDS ({0+}\r\n)]\r\n");
+            assertThat(clientA.readUntilTag("el2")).singleElement().asString().startsWith("el2 BAD ");
+
+            clientA.sendRaw("el3 FETCH 2 BODY.PEEK[HEADER.FIELDS ({5+}\r\nFrom\0)]\r\n");
+            assertThat(clientA.readUntilTag("el3")).singleElement().asString().startsWith("el3 BAD ");
+
+            // Unclosed '[', '(', '"', '<' terminated by bare LF MUST NOT swallow the next pipelined command
+            List<String> bareLfTruncated = Arrays.asList(
+                "FETCH 2 BODY.PEEK[",
+                "FETCH 2 BODY.PEEK[HEADER",
+                "FETCH 2 BODY.PEEK[1",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (From",
+                "FETCH 2 BODY.PEEK[HEADER.FIELDS (\"From",
+                "FETCH 2 BODY.PEEK[]<0.10"
+            );
+            int lfIdx = 0;
+            for (String truncated : bareLfTruncated) {
+                String badTag = "lf" + (++lfIdx);
+                String okTag = "lfok" + lfIdx;
+                clientA.sendRaw(badTag + " " + truncated + "\n" + okTag + " FETCH 2 (UID)\r\n");
+                assertThat(clientA.readUntilTag(badTag))
+                    .as("bare LF '%s'", truncated)
+                    .singleElement().asString().startsWith(badTag + " BAD ");
+                List<String> followUp = clientA.readUntilTag(okTag);
+                assertThat(followUp.get(followUp.size() - 1))
+                    .as("follow-up after bare LF '%s'", truncated)
+                    .isEqualTo(okTag + " OK FETCH completed.");
+                assertThat(followUp).noneMatch(l -> l.contains("EXPUNGE"));
+            }
+
+            // Pending EXPUNGE was never flushed by any rejected or non-UID FETCH; NOOP now delivers it
+            assertThat(clientA.command("n1", "NOOP")).containsExactly("* 1 EXPUNGE", "n1 OK NOOP completed.");
+        }
+    }
+
+    @Test
+    public void jakartaMailMultipartAndAttachmentRetrievalInteroperability() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        Session smtpSession = greenMail.getSmtp().createSession();
+
+        byte[] attachmentBytes = new byte[]{0x00, 0x01, 0x7F, (byte) 0x80, (byte) 0xFF, 0x42};
+        MimeMultipart mp = new MimeMultipart("mixed");
+
+        MimeBodyPart textPart = new MimeBodyPart();
+        textPart.setText("Hello multipart body", "UTF-8");
+        mp.addBodyPart(textPart);
+
+        MimeBodyPart binPart = new MimeBodyPart();
+        binPart.setFileName("sample.bin");
+        binPart.setDataHandler(new DataHandler(new ByteArrayDataSource(attachmentBytes, "application/octet-stream")));
+        mp.addBodyPart(binPart);
+
+        MimeMessage msg = new MimeMessage(smtpSession);
+        msg.setFrom("sender@localhost");
+        msg.setRecipients(Message.RecipientType.TO, "u@localhost");
+        msg.setSubject("Attachment Interop");
+        msg.setContent(mp);
+        msg.saveChanges();
+        user.deliver(msg);
+
+        try (IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("u", "pwd");
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+
+            // READ_ONLY: reading body + attachment must not set \Seen
+            folder.open(Folder.READ_ONLY);
+            Message roMsg = folder.getMessage(1);
+            Multipart roMp = (Multipart) roMsg.getContent();
+            assertThat(roMp.getCount()).isEqualTo(2);
+            assertThat(roMp.getBodyPart(0).getContent()).isEqualTo("Hello multipart body");
+            BodyPart roAttachment = roMp.getBodyPart(1);
+            assertThat(roAttachment.getFileName()).isEqualTo("sample.bin");
+            assertThat(roAttachment.getInputStream().readAllBytes()).isEqualTo(attachmentBytes);
+            assertThat(roMsg.isSet(Flags.Flag.SEEN)).isFalse();
+            folder.close(false);
+
+            // READ_WRITE: reading body sets \Seen
+            folder.open(Folder.READ_WRITE);
+            Message rwMsg = folder.getMessage(1);
+            Multipart rwMp = (Multipart) rwMsg.getContent();
+            assertThat(rwMp.getBodyPart(0).getContent()).isEqualTo("Hello multipart body");
+            assertThat(rwMp.getBodyPart(1).getInputStream().readAllBytes()).isEqualTo(attachmentBytes);
+            assertThat(rwMsg.isSet(Flags.Flag.SEEN)).isTrue();
+            folder.close(false);
+        }
+    }
+
+    private static Response[] doOkCommand(IMAPFolder folder, String command) throws MessagingException {
+        Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
+        assertThat(ret[ret.length - 1].isOK()).as(command).isTrue();
+        return ret;
+    }
+
+    private static byte[] fetchBodyBytes(IMAPFolder folder, String command) throws MessagingException {
+        byte[] bytes = fetchBodyBytesOrNull(folder, command);
+        assertThat(bytes).as(command).isNotNull();
+        return bytes;
+    }
+
+    private static byte[] fetchBodyBytesOrNull(IMAPFolder folder, String command) throws MessagingException {
+        Response[] ret = doOkCommand(folder, command);
+        BODY body = ((FetchResponse) ret[0]).getItem(BODY.class);
+        assertThat(body).as(command).isNotNull();
+        return body.getByteArray() == null ? null : body.getByteArray().getNewBytes();
+    }
+
+    private static String fetchBodyText(IMAPFolder folder, String command) throws MessagingException {
+        return new String(fetchBodyBytes(folder, command), StandardCharsets.US_ASCII);
+    }
+
+    private static byte[] fetchRfc822Bytes(IMAPFolder folder, String command) throws MessagingException {
+        Response[] ret = doOkCommand(folder, command);
+        RFC822DATA data = ((FetchResponse) ret[0]).getItem(RFC822DATA.class);
+        assertThat(data).as(command).isNotNull();
+        return data.getByteArray().getNewBytes();
+    }
+
+    /**
+     * Sends a FETCH command over {@link ImapTestClient} and reads all untagged lines (preserving
+     * exact {@code {n}\r\n<n octets>} literal boundaries) until the tagged {@code OK} line.
+     */
+    private static String readFetchRawResponse(ImapTestClient client, String tag, String cmd) throws IOException {
+        client.sendLine(tag + " " + cmd);
+        return readFetchRawResponseBody(client, tag);
+    }
+
+    private static String readFetchRawResponseBody(ImapTestClient client, String tag) throws IOException {
+        StringBuilder untagged = new StringBuilder();
+        while (true) {
+            String line = client.readCrlfLine();
+            if (line.startsWith(tag + " ")) {
+                assertThat(line).as("tagged completion for %s", tag).startsWith(tag + " OK ");
+                return untagged.toString();
+            }
+            untagged.append(line).append("\r\n");
+            // While line ends with an IMAP literal count "{n}", read exactly n literal octets
+            // and the continuation of the same response line.
+            String currentSegment = line;
+            while (true) {
+                int literalLen = extractTrailingLiteralLength(currentSegment);
+                if (literalLen < 0) {
+                    break;
+                }
+                for (int i = 0; i < literalLen; i++) {
+                    int b = client.readByte();
+                    assertThat(b).as("unexpected EOF inside literal of %d bytes", literalLen).isNotEqualTo(-1);
+                    untagged.append((char) (b & 0xFF));
+                }
+                currentSegment = client.readCrlfLine();
+                untagged.append(currentSegment).append("\r\n");
+            }
+        }
+    }
+
+    private static int extractTrailingLiteralLength(String line) {
+        if (!line.endsWith("}")) {
+            return -1;
+        }
+        int openBrace = line.lastIndexOf('{');
+        if (openBrace < 0 || openBrace + 1 >= line.length() - 1) {
+            return -1;
+        }
+        String digits = line.substring(openBrace + 1, line.length() - 1);
+        for (int i = 0; i < digits.length(); i++) {
+            char c = digits.charAt(i);
+            if (c < '0' || c > '9') {
+                return -1;
+            }
+        }
+        return Integer.parseInt(digits);
     }
 }

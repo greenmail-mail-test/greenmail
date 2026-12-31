@@ -11,6 +11,7 @@ import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MessageFlags;
 import com.icegreen.greenmail.store.SimpleMessageAttributes;
 import com.icegreen.greenmail.store.StoredMessage;
+import com.icegreen.greenmail.util.EncodingUtil;
 import jakarta.mail.BodyPart;
 import jakarta.mail.Flags;
 import jakarta.mail.MessagingException;
@@ -18,13 +19,13 @@ import jakarta.mail.Multipart;
 import jakarta.mail.Part;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimePart;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.regex.Pattern;
 
 /**
  * Handles processing for the {@code FETCH} and {@code UID FETCH} IMAP commands
@@ -39,7 +40,6 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "FETCH";
     public static final String ARGS = "<message-set> <fetch-profile>";
     private static final Flags FLAGS_SEEN = new Flags(Flags.Flag.SEEN);
-    private static final Pattern NUMBER_MATCHER = Pattern.compile("^\\d+$");
     private static final String SECTION_HEADER_FIELDS = "HEADER.FIELDS";
     private static final String SECTION_HEADER_FIELDS_NOT = "HEADER.FIELDS.NOT";
     private static final FetchCommandParser FETCH_PARSER = new FetchCommandParser();
@@ -196,11 +196,11 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             }
 
             // Various mechanisms for returning message body.
-            String sectionSpecifier = fetchElement.getParameters();
+            SectionSpec sectionSpec = fetchElement.getSectionSpec();
 
             MimeMessage mimeMessage = message.getMimeMessage();
             try {
-                handleBodyFetch(mimeMessage, sectionSpecifier, partial, response);
+                handleBodyFetch(mimeMessage, sectionSpec, 0, partial, response);
             } catch (IOException | MessagingException e) {
                 throw new FolderException(e);
             }
@@ -215,117 +215,153 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     }
 
     private void handleBodyFetch(MimeMessage mimeMessage,
-                                 String sectionSpecifier,
+                                 SectionSpec sectionSpec,
+                                 int partIndex,
                                  Partial partial,
-                                 StringBuilder response) throws IOException, MessagingException, ProtocolException {
+                                 StringBuilder response) throws IOException, MessagingException {
         if (log.isDebugEnabled()) {
-            log.debug("Fetching body part for section specifier {} and mime message (contentType={})",
-                sectionSpecifier, mimeMessage.getContentType());
+            log.debug("Fetching body part for section specifier {} (partIndex={}) and mime message (contentType={})",
+                sectionSpec.canonicalWireSection, partIndex, mimeMessage.getContentType());
         }
 
-        if (sectionSpecifier.isEmpty()) {
-            byte[] bytes = writePartToBytes(mimeMessage);
-            bytes = doPartial(partial, bytes, response);
-            addLiteral(bytes, response);
-        } else if ("HEADER".equalsIgnoreCase(sectionSpecifier)) {
-            Enumeration<?> inum = mimeMessage.getAllHeaderLines();
-            addHeaders(inum, headerCharset(mimeMessage), response, partial);
-        } else if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS_NOT)) {
-            String[] excludeNames = parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS_NOT.length());
-            Enumeration<?> inum = mimeMessage.getNonMatchingHeaderLines(excludeNames);
-            addHeaders(inum, headerCharset(mimeMessage), response, partial);
-        } else if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS)) {
-            String[] includeNames = parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS.length());
-            Enumeration<?> inum = mimeMessage.getMatchingHeaderLines(includeNames);
-            addHeaders(inum, headerCharset(mimeMessage), response, partial);
-        } else if ("TEXT".equalsIgnoreCase(sectionSpecifier)) {
-            handleBodyFetchForText(mimeMessage, partial, response);
-        } else {
-            Object content = mimeMessage.getContent();
-            if (content instanceof Multipart) {
-                handleMultipartBodyFetch((Multipart) content, sectionSpecifier, partial, response);
-            } else if ("1.MIME".equalsIgnoreCase(sectionSpecifier)) {
-                byte[] bytes = extractHeaderBytes(mimeMessage);
-                bytes = doPartial(partial, bytes, response);
-                addLiteral(bytes, response);
-            } else if (content instanceof MimeMessage) {
-                String rest = stripFirstPartNumber(sectionSpecifier);
-                if (null == rest) {
-                    addNil(partial, response);
-                } else {
-                    handleBodyFetch((MimeMessage) content, rest, partial, response);
-                }
-            } else if ("1".equals(sectionSpecifier)) {
-                // Return raw body octets in their original Content-Transfer-Encoding (RFC 3501 §7.4.2)
-                handleBodyFetchForText(mimeMessage, partial, response);
-            } else {
-                // Non-multipart single-part messages only have part 1 (RFC 3501 §6.4.5)
-                addNil(partial, response);
-            }
-        }
-    }
-
-    private void handleMultipartBodyFetch(Multipart mp,
-                                          String sectionSpecifier,
-                                          Partial partial,
-                                          StringBuilder response)
-        throws IOException, MessagingException, ProtocolException {
-        BodyPart part = null;
-        // Find part by number spec, e.g. "1", "2.1", "4.1.MIME", "4.2.HEADER", "4.2.2.1"
-        String spec = sectionSpecifier;
-
-        while (!spec.isEmpty()) {
-            int dotIdx = spec.indexOf('.');
-            String token = dotIdx < 0 ? spec : spec.substring(0, dotIdx);
-            if (!NUMBER_MATCHER.matcher(token).matches()) {
-                break;
-            }
-            int partNumber = parsePartNumber(token, sectionSpecifier);
-            Multipart container;
-            if (null == part) {
-                container = mp;
-            } else {
-                Object partContent = part.getContent();
-                if (!(partContent instanceof Multipart)) {
-                    addNil(partial, response);
+        if (partIndex == sectionSpec.partNumbers.length) {
+            switch (sectionSpec.textType) {
+                case NONE: {
+                    byte[] bytes = writePartToBytes(mimeMessage);
+                    bytes = doPartial(partial, bytes, response);
+                    addLiteral(bytes, response);
                     return;
                 }
-                container = (Multipart) partContent;
-            }
-            if (partNumber >= container.getCount()) {
-                addNil(partial, response);
-                return;
-            }
-            part = container.getBodyPart(partNumber);
-
-            spec = dotIdx < 0 ? "" : spec.substring(dotIdx + 1);
-
-            if (part.isMimeType("message/rfc822")) {
-                break;
+                case HEADER:
+                    addHeaders(mimeMessage.getAllHeaderLines(), headerCharset(mimeMessage), response, partial);
+                    return;
+                case HEADER_FIELDS_NOT:
+                    addHeaders(mimeMessage.getNonMatchingHeaderLines(sectionSpec.headerFieldNames),
+                        headerCharset(mimeMessage), response, partial);
+                    return;
+                case HEADER_FIELDS:
+                    addHeaders(mimeMessage.getMatchingHeaderLines(sectionSpec.headerFieldNames),
+                        headerCharset(mimeMessage), response, partial);
+                    return;
+                case TEXT:
+                    handleBodyFetchForText(mimeMessage, partial, response);
+                    return;
+                case MIME:
+                default:
+                    addNil(partial, response);
+                    return;
             }
         }
 
-        if (null == part) {
+        // Check MIME type before invoking getContent() so single-part messages with unknown
+        // charsets or transfer encodings do not fail BODY[1] / BODY[1.MIME] / BODY[2].
+        if (isMimeTypeSafe(mimeMessage, "multipart/*")) {
+            Object content = mimeMessage.getContent();
+            if (content instanceof Multipart) {
+                handleMultipartBodyFetch((Multipart) content, sectionSpec, partIndex, partial, response);
+            } else {
+                addNil(partial, response);
+            }
+            return;
+        }
+
+        // Non-multipart messages only have part 1 (RFC 3501 §6.4.5).
+        if (sectionSpec.partNumbers[partIndex] != 1L) {
             addNil(partial, response);
             return;
         }
 
-        if ("MIME".equalsIgnoreCase(spec)) {
-            byte[] bytes = extractHeaderBytes(part);
+        boolean isLastPart = partIndex == sectionSpec.partNumbers.length - 1;
+        if (isLastPart && sectionSpec.textType == SectionTextType.MIME) {
+            byte[] bytes = extractHeaderBytes(mimeMessage);
             bytes = doPartial(partial, bytes, response);
             addLiteral(bytes, response);
-        } else if (part.isMimeType("message/rfc822")) {
-            Object embedded = part.getContent();
-            if (embedded instanceof MimeMessage) {
-                handleBodyFetch((MimeMessage) embedded, spec, partial, response);
+        } else if (isMimeTypeSafe(mimeMessage, "message/rfc822")) {
+            Object content = mimeMessage.getContent();
+            if (content instanceof MimeMessage) {
+                handleBodyFetch((MimeMessage) content, sectionSpec, partIndex + 1, partial, response);
             } else {
                 addNil(partial, response);
             }
-        } else if (spec.isEmpty() || "TEXT".equalsIgnoreCase(spec)) {
-            handleBodyFetchForText(part, partial, response);
+        } else if (isLastPart && sectionSpec.textType == SectionTextType.NONE) {
+            // Return raw body octets in their original Content-Transfer-Encoding (RFC 3501 §7.4.2).
+            handleBodyFetchForText(mimeMessage, partial, response);
         } else {
-            // Valid message/rfc822-only specifier (e.g. HEADER) on a non-rfc822 part
+            // Non-multipart single-part messages have no nested parts or message/rfc822 sub-specifiers.
             addNil(partial, response);
+        }
+    }
+
+    private void handleMultipartBodyFetch(Multipart mp,
+                                          SectionSpec sectionSpec,
+                                          int partIndex,
+                                          Partial partial,
+                                          StringBuilder response)
+        throws IOException, MessagingException {
+        Multipart container = mp;
+        int idx = partIndex;
+
+        while (idx < sectionSpec.partNumbers.length) {
+            long partNumber = sectionSpec.partNumbers[idx];
+            if (partNumber > container.getCount()) {
+                addNil(partial, response);
+                return;
+            }
+            BodyPart part = container.getBodyPart((int) (partNumber - 1));
+            idx++;
+
+            if (idx == sectionSpec.partNumbers.length) {
+                if (sectionSpec.textType == SectionTextType.MIME) {
+                    byte[] bytes = extractHeaderBytes(part);
+                    bytes = doPartial(partial, bytes, response);
+                    addLiteral(bytes, response);
+                } else if (isMimeTypeSafe(part, "message/rfc822")) {
+                    Object embedded = part.getContent();
+                    if (embedded instanceof MimeMessage) {
+                        handleBodyFetch((MimeMessage) embedded, sectionSpec, idx, partial, response);
+                    } else {
+                        addNil(partial, response);
+                    }
+                } else if (sectionSpec.textType == SectionTextType.NONE
+                    || sectionSpec.textType == SectionTextType.TEXT) {
+                    // Preserves BODY[<part>.TEXT] tolerance for non-rfc822 parts alongside BODY[<part>].
+                    handleBodyFetchForText(part, partial, response);
+                } else {
+                    // Valid message/rfc822-only specifier (e.g. HEADER) on a non-rfc822 part.
+                    addNil(partial, response);
+                }
+                return;
+            }
+
+            // More numeric part specifiers remain: descend into message/rfc822 or nested multipart/*.
+            if (isMimeTypeSafe(part, "message/rfc822")) {
+                Object embedded = part.getContent();
+                if (embedded instanceof MimeMessage) {
+                    handleBodyFetch((MimeMessage) embedded, sectionSpec, idx, partial, response);
+                } else {
+                    addNil(partial, response);
+                }
+                return;
+            }
+            if (isMimeTypeSafe(part, "multipart/*")) {
+                Object subContent = part.getContent();
+                if (subContent instanceof Multipart) {
+                    container = (Multipart) subContent;
+                    continue;
+                }
+            }
+            addNil(partial, response);
+            return;
+        }
+
+        addNil(partial, response);
+    }
+
+    private static boolean isMimeTypeSafe(Part part, String mimeType) {
+        try {
+            return part.isMimeType(mimeType);
+        } catch (MessagingException e) {
+            return false;
         }
     }
 
@@ -346,6 +382,13 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     }
 
     private static byte[] extractHeaderBytes(Part part) throws IOException, MessagingException {
+        if (part instanceof MimePart) {
+            Charset charset = part instanceof MimeMessage
+                ? headerCharset((MimeMessage) part)
+                : (Boolean.getBoolean("mail.mime.allowutf8")
+                    ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1);
+            return serializeHeaderLines(((MimePart) part).getAllHeaderLines(), charset);
+        }
         byte[] all = writePartToBytes(part);
         int headerEnd = findHeaderBodySeparator(all);
         if (headerEnd >= 0) {
@@ -419,201 +462,13 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
     }
 
-    private static boolean hasHeaderFieldsPrefix(String sectionSpecifier, String prefix) {
-        if (!sectionSpecifier.regionMatches(true, 0, prefix, 0, prefix.length())) {
-            return false;
-        }
-        if (sectionSpecifier.length() == prefix.length()) {
-            return true;
-        }
-        char next = sectionSpecifier.charAt(prefix.length());
-        return next == ' ' || next == '(';
-    }
-
-    private static void validateSectionSpecifier(String sectionSpecifier) throws ProtocolException {
-        if (sectionSpecifier.isEmpty()
-            || "HEADER".equalsIgnoreCase(sectionSpecifier)
-            || "TEXT".equalsIgnoreCase(sectionSpecifier)) {
-            return;
-        }
-        if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS_NOT)) {
-            parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS_NOT.length());
-            return;
-        }
-        if (hasHeaderFieldsPrefix(sectionSpecifier, SECTION_HEADER_FIELDS)) {
-            parseHeaderFieldsList(sectionSpecifier, SECTION_HEADER_FIELDS.length());
-            return;
-        }
-        if ("MIME".equalsIgnoreCase(sectionSpecifier)) {
-            throw new ProtocolException("MIME section specifier requires a part number: " + sectionSpecifier);
-        }
-
-        // RFC 3501 §9: section-spec = section-msgtext / (section-part ["." section-text])
-        String spec = sectionSpecifier;
-        int partCount = 0;
-        boolean trailingDot = false;
-        while (!spec.isEmpty()) {
-            int dotIdx = spec.indexOf('.');
-            String token = dotIdx < 0 ? spec : spec.substring(0, dotIdx);
-            if (!NUMBER_MATCHER.matcher(token).matches()) {
-                break;
-            }
-            parsePartNumber(token, sectionSpecifier);
-            partCount++;
-            if (dotIdx < 0) {
-                spec = "";
-                trailingDot = false;
-            } else {
-                spec = spec.substring(dotIdx + 1);
-                trailingDot = true;
-            }
-        }
-
-        if (partCount == 0 || (trailingDot && spec.isEmpty())) {
-            throw new ProtocolException("Invalid body section specifier: " + sectionSpecifier);
-        }
-        if (spec.isEmpty()
-            || "MIME".equalsIgnoreCase(spec)
-            || "HEADER".equalsIgnoreCase(spec)
-            || "TEXT".equalsIgnoreCase(spec)) {
-            return;
-        }
-        if (hasHeaderFieldsPrefix(spec, SECTION_HEADER_FIELDS_NOT)) {
-            parseHeaderFieldsList(spec, SECTION_HEADER_FIELDS_NOT.length());
-            return;
-        }
-        if (hasHeaderFieldsPrefix(spec, SECTION_HEADER_FIELDS)) {
-            parseHeaderFieldsList(spec, SECTION_HEADER_FIELDS.length());
-            return;
-        }
-        throw new ProtocolException("Invalid body section specifier: " + sectionSpecifier);
-    }
-
-    private static String stripFirstPartNumber(String sectionSpecifier) {
-        int dotIdx = sectionSpecifier.indexOf('.');
-        String first = dotIdx < 0 ? sectionSpecifier : sectionSpecifier.substring(0, dotIdx);
-        if (!"1".equals(first)) {
-            return null;
-        }
-        return dotIdx < 0 ? "" : sectionSpecifier.substring(dotIdx + 1);
-    }
-
-    private static int parsePartNumber(String token, String sectionSpecifier) throws ProtocolException {
-        try {
-            int partNumber = Integer.parseInt(token);
-            if (partNumber < 1) {
-                throw new ProtocolException("Invalid part number in section specifier: " + sectionSpecifier);
-            }
-            return partNumber - 1;
-        } catch (NumberFormatException e) {
-            throw new ProtocolException("Invalid part number in section specifier: " + sectionSpecifier, e);
-        }
-    }
-
-    private static String[] parseHeaderFieldsList(String sectionSpecifier, int prefixLen) throws ProtocolException {
-        int len = sectionSpecifier.length();
-        if (len <= prefixLen || sectionSpecifier.charAt(prefixLen) != ' ') {
-            throw new ProtocolException("Invalid header field list in section specifier: " + sectionSpecifier);
-        }
-
-        int pos = skipSpaces(sectionSpecifier, prefixLen + 1);
-        if (pos >= len || sectionSpecifier.charAt(pos) != '(') {
-            throw new ProtocolException("Expected '(' in header field list: " + sectionSpecifier);
-        }
-        pos++;
-
-        List<String> headerNames = new ArrayList<>();
-        boolean closedParen = false;
-        while (pos < len) {
-            pos = skipSpaces(sectionSpecifier, pos);
-            if (pos >= len) {
-                break;
-            }
-            char c = sectionSpecifier.charAt(pos);
-            if (c == ')') {
-                pos++;
-                closedParen = true;
-                break;
-            }
-            if (c == '"') {
-                pos = parseQuotedHeaderFieldName(sectionSpecifier, pos + 1, headerNames);
-            } else {
-                pos = parseAtomHeaderFieldName(sectionSpecifier, pos, headerNames);
-            }
-        }
-
-        if (!closedParen) {
-            throw new ProtocolException("Missing closing ')' in header field list: " + sectionSpecifier);
-        }
-        if (pos != len) {
-            throw new ProtocolException("Unexpected trailing characters in header field list: " + sectionSpecifier);
-        }
-        if (headerNames.isEmpty()) {
-            throw new ProtocolException("Empty header field list in section specifier: " + sectionSpecifier);
-        }
-        return headerNames.toArray(new String[0]);
-    }
-
-    private static int skipSpaces(String value, int pos) {
-        int len = value.length();
-        while (pos < len && value.charAt(pos) == ' ') {
-            pos++;
-        }
-        return pos;
-    }
-
-    private static int parseQuotedHeaderFieldName(String sectionSpecifier, int pos, List<String> headerNames)
-        throws ProtocolException {
-        int len = sectionSpecifier.length();
-        StringBuilder name = new StringBuilder();
-        boolean closed = false;
-        while (pos < len) {
-            char q = sectionSpecifier.charAt(pos++);
-            if (q == '\\') {
-                if (pos >= len) {
-                    throw new ProtocolException("Invalid escape in header field list: " + sectionSpecifier);
-                }
-                char escaped = sectionSpecifier.charAt(pos++);
-                if (escaped != '"' && escaped != '\\') {
-                    throw new ProtocolException("Invalid escaped character in header field list: " + sectionSpecifier);
-                }
-                name.append(escaped);
-            } else if (q == '"') {
-                closed = true;
-                break;
-            } else {
-                name.append(q);
-            }
-        }
-        if (!closed) {
-            throw new ProtocolException("Unclosed quoted header field name: " + sectionSpecifier);
-        }
-        if (name.length() == 0) {
-            throw new ProtocolException("Empty header field name in section specifier: " + sectionSpecifier);
-        }
-        if (pos < len && sectionSpecifier.charAt(pos) != ' ' && sectionSpecifier.charAt(pos) != ')') {
-            throw new ProtocolException("Unexpected character after quoted header field name: " + sectionSpecifier);
-        }
-        headerNames.add(name.toString());
-        return pos;
-    }
-
-    private static int parseAtomHeaderFieldName(String sectionSpecifier, int start, List<String> headerNames)
-        throws ProtocolException {
-        int len = sectionSpecifier.length();
-        int pos = start;
-        while (pos < len && sectionSpecifier.charAt(pos) != ' ' && sectionSpecifier.charAt(pos) != ')') {
-            char ch = sectionSpecifier.charAt(pos);
-            if (ch == '(' || ch == '"') {
-                throw new ProtocolException("Invalid character '" + ch + "' in header field name: " + sectionSpecifier);
-            }
-            pos++;
-        }
-        headerNames.add(sectionSpecifier.substring(start, pos));
-        return pos;
-    }
-
     private void addHeaders(Enumeration<?> inum, Charset charset, StringBuilder response, Partial partial) {
+        byte[] bytes = serializeHeaderLines(inum, charset);
+        bytes = doPartial(partial, bytes, response);
+        addLiteral(bytes, response);
+    }
+
+    private static byte[] serializeHeaderLines(Enumeration<?> inum, Charset charset) {
         StringBuilder buf = new StringBuilder();
         while (inum.hasMoreElements()) {
             String line = (String) inum.nextElement();
@@ -621,10 +476,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
         // RFC 3501 §6.4.5 & §7.4.2: header responses always include the delimiting blank line.
         buf.append("\r\n");
-
-        byte[] bytes = buf.toString().getBytes(charset);
-        bytes = doPartial(partial, bytes, response);
-        addLiteral(bytes, response);
+        return buf.toString().getBytes(charset);
     }
 
     /**
@@ -663,7 +515,57 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         return SimpleMessageAttributes.formatInternalDate(receivedDate != null ? receivedDate : new Date());
     }
 
+    private enum SectionTextType {
+        NONE,
+        HEADER,
+        HEADER_FIELDS,
+        HEADER_FIELDS_NOT,
+        TEXT,
+        MIME
+    }
+
+    private static final class SectionSpec {
+        private static final long[] EMPTY_PARTS = new long[0];
+        static final SectionSpec EMPTY = new SectionSpec(EMPTY_PARTS, SectionTextType.NONE, null, "");
+        static final SectionSpec HEADER = new SectionSpec(EMPTY_PARTS, SectionTextType.HEADER, null, "HEADER");
+        static final SectionSpec TEXT = new SectionSpec(EMPTY_PARTS, SectionTextType.TEXT, null, "TEXT");
+
+        final long[] partNumbers;
+        final SectionTextType textType;
+        final String[] headerFieldNames;
+        final String canonicalWireSection;
+
+        SectionSpec(long[] partNumbers,
+                    SectionTextType textType,
+                    String[] headerFieldNames,
+                    String canonicalWireSection) {
+            this.partNumbers = partNumbers;
+            this.textType = textType;
+            this.headerFieldNames = headerFieldNames;
+            this.canonicalWireSection = canonicalWireSection;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof SectionSpec)) {
+                return false;
+            }
+            SectionSpec other = (SectionSpec) o;
+            return Objects.equals(canonicalWireSection, other.canonicalWireSection);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(canonicalWireSection);
+        }
+    }
+
     private static class FetchCommandParser extends CommandParser {
+        private final AtomCharValidator atomCharValidator = new AtomCharValidator();
+        private final AstringCharValidator astringCharValidator = new AstringCharValidator();
 
         FetchRequest fetchRequest(ImapRequestLineReader request)
             throws ProtocolException {
@@ -758,11 +660,11 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                 } else if ("UID".equalsIgnoreCase(name)) {
                     fetch.uid = true;
                 } else if ("RFC822".equalsIgnoreCase(name)) {
-                    fetch.add(new BodyFetchElement("RFC822", ""), false);
+                    fetch.add(new BodyFetchElement("RFC822", SectionSpec.EMPTY), false);
                 } else if ("RFC822.HEADER".equalsIgnoreCase(name)) {
-                    fetch.add(new BodyFetchElement("RFC822.HEADER", "HEADER"), true);
+                    fetch.add(new BodyFetchElement("RFC822.HEADER", SectionSpec.HEADER), true);
                 } else if ("RFC822.TEXT".equalsIgnoreCase(name)) {
-                    fetch.add(new BodyFetchElement("RFC822.TEXT", "TEXT"), false);
+                    fetch.add(new BodyFetchElement("RFC822.TEXT", SectionSpec.TEXT), false);
                 } else {
                     throw new ProtocolException("Invalid fetch attribute: " + name);
                 }
@@ -776,22 +678,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                     throw new ProtocolException("Invalid fetch attribute: " + name + "[]");
                 }
 
-                consumeChar(command, '[');
-
-                StringBuilder sectionIdentifier = new StringBuilder();
-                next = nextCharInLine(command);
-                while (next != ']') {
-                    if (sectionIdentifier.length() >= MAX_TOKEN_LENGTH) {
-                        throw new ProtocolException(
-                            "Fetch section specifier exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
-                    }
-                    sectionIdentifier.append(next);
-                    command.consume();
-                    next = nextCharInLine(command);
-                }
-                consumeChar(command, ']');
-
-                String parameter = sectionIdentifier.toString();
+                SectionSpec sectionSpec = parseSection(command);
 
                 Partial partial = null;
                 next = command.nextChar(); // Can be end of line if single option
@@ -799,9 +686,340 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                     partial = parsePartial(command);
                 }
 
-                validateSectionSpecifier(parameter);
-                fetch.add(new BodyFetchElement("BODY[" + parameter + ']', parameter, partial), peek);
+                fetch.add(new BodyFetchElement("BODY[" + sectionSpec.canonicalWireSection + ']', sectionSpec, partial),
+                    peek);
             }
+        }
+
+        /**
+         * Parses an RFC 3501 §9 {@code section}:
+         * <pre>
+         * section         = "[" [section-spec] "]"
+         * section-spec    = section-msgtext / (section-part ["." section-text])
+         * section-msgtext = "HEADER" / "HEADER.FIELDS" [".NOT"] SP header-list / "TEXT"
+         * section-part    = nz-number *("." nz-number)
+         * section-text    = section-msgtext / "MIME"
+         * header-list     = "(" header-fld-name *(SP header-fld-name) ")"
+         * header-fld-name = astring
+         * </pre>
+         */
+        private SectionSpec parseSection(ImapRequestLineReader command) throws ProtocolException {
+            consumeChar(command, '[');
+
+            char next = nextCharInLine(command);
+            if (next == ']') {
+                command.consume();
+                return SectionSpec.EMPTY;
+            }
+
+            int sectionChars = 0;
+            List<Long> partNumbers = new ArrayList<>();
+            boolean expectSectionText = false;
+
+            if (isAsciiDigit(next)) {
+                while (true) {
+                    String digits = consumeSectionDigits(command, sectionChars);
+                    sectionChars += digits.length();
+                    long partNumber = parseNonZeroUint32(digits, "part number");
+                    partNumbers.add(partNumber);
+
+                    next = nextCharInLine(command);
+                    if (next == '.') {
+                        sectionChars = incrementSectionLength(sectionChars, 1);
+                        command.consume();
+                        next = nextCharInLine(command);
+                        if (!isAsciiDigit(next)) {
+                            expectSectionText = true;
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                expectSectionText = true;
+            }
+
+            SectionTextType textType = SectionTextType.NONE;
+            String[] headerFieldNames = null;
+            if (expectSectionText) {
+                StringBuilder keywordBuf = new StringBuilder();
+                next = nextCharInLine(command);
+                while (next != ' ' && next != ']') {
+                    sectionChars = incrementSectionLength(sectionChars, 1);
+                    keywordBuf.append(next);
+                    command.consume();
+                    next = nextCharInLine(command);
+                }
+                String keyword = keywordBuf.toString();
+                if ("HEADER".equalsIgnoreCase(keyword)) {
+                    textType = SectionTextType.HEADER;
+                } else if ("TEXT".equalsIgnoreCase(keyword)) {
+                    textType = SectionTextType.TEXT;
+                } else if ("MIME".equalsIgnoreCase(keyword)) {
+                    if (partNumbers.isEmpty()) {
+                        throw new ProtocolException("MIME section specifier requires a part number.");
+                    }
+                    textType = SectionTextType.MIME;
+                } else if (SECTION_HEADER_FIELDS.equalsIgnoreCase(keyword)) {
+                    textType = SectionTextType.HEADER_FIELDS;
+                    headerFieldNames = parseHeaderList(command, sectionChars);
+                } else if (SECTION_HEADER_FIELDS_NOT.equalsIgnoreCase(keyword)) {
+                    textType = SectionTextType.HEADER_FIELDS_NOT;
+                    headerFieldNames = parseHeaderList(command, sectionChars);
+                } else {
+                    throw new ProtocolException("Invalid body section specifier: " + keyword);
+                }
+            }
+
+            next = nextCharInLine(command);
+            if (next != ']') {
+                throw new ProtocolException(
+                    "Expected ']' at end of body section specifier, found: '" + next + '\'');
+            }
+            command.consume();
+
+            return buildSectionSpec(partNumbers, textType, headerFieldNames);
+        }
+
+        private String[] parseHeaderList(ImapRequestLineReader command, int initialSectionChars)
+            throws ProtocolException {
+            int sectionChars = initialSectionChars;
+            char next = nextCharInLine(command);
+            if (next != ' ') {
+                throw new ProtocolException("Expected space before header field list, found: '" + next + '\'');
+            }
+            sectionChars = incrementSectionLength(sectionChars, 1);
+            command.consume();
+
+            next = nextCharInLine(command);
+            if (next != '(') {
+                throw new ProtocolException("Expected '(' in header field list, found: '" + next + '\'');
+            }
+            sectionChars = incrementSectionLength(sectionChars, 1);
+            command.consume();
+
+            next = nextCharInLine(command);
+            if (next == ')') {
+                throw new ProtocolException("Empty header field list in section specifier.");
+            }
+            if (next == ' ') {
+                throw new ProtocolException("Unexpected leading space in header field list.");
+            }
+
+            List<String> headerNames = new ArrayList<>();
+            while (true) {
+                next = nextCharInLine(command);
+                String fieldName;
+                if (next == '"') {
+                    fieldName = consumeQuoted(command);
+                    if (fieldName.isEmpty()) {
+                        throw new ProtocolException("Empty header field name in section specifier.");
+                    }
+                    sectionChars = incrementSectionLength(sectionChars, fieldName.length());
+                } else if (next == '{') {
+                    int remainingBudget = Math.max(0, MAX_TOKEN_LENGTH - sectionChars);
+                    LiteralHeader header = parseLiteralHeader(command, remainingBudget);
+                    if (header.size == 0) {
+                        if (!header.synchronizedLiteral) {
+                            discardLiteralPayload(command, header);
+                        }
+                        throw new ProtocolException("Empty header field name in section specifier.");
+                    }
+                    byte[] payload = readLiteralPayload(command, header);
+                    fieldName = new String(payload, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+                    if (fieldName.indexOf('\0') >= 0) {
+                        throw new ProtocolException("Invalid character in header field name: NUL is not allowed.");
+                    }
+                    sectionChars = incrementSectionLength(sectionChars, fieldName.length());
+                } else {
+                    StringBuilder atom = new StringBuilder();
+                    while (next != ' ' && next != ')') {
+                        if (!astringCharValidator.isValid(next)) {
+                            throw new ProtocolException("Invalid character '" + next + "' in header field name.");
+                        }
+                        sectionChars = incrementSectionLength(sectionChars, 1);
+                        atom.append(next);
+                        command.consume();
+                        next = nextCharInLine(command);
+                    }
+                    if (atom.length() == 0) {
+                        throw new ProtocolException("Empty header field name in section specifier.");
+                    }
+                    fieldName = atom.toString();
+                }
+
+                headerNames.add(fieldName);
+
+                next = nextCharInLine(command);
+                if (next == ')') {
+                    command.consume();
+                    break;
+                }
+                if (next != ' ') {
+                    throw new ProtocolException(
+                        "Expected space or ')' in header field list, found: '" + next + '\'');
+                }
+                sectionChars = incrementSectionLength(sectionChars, 1);
+                command.consume();
+
+                next = nextCharInLine(command);
+                if (next == ')') {
+                    throw new ProtocolException("Unexpected trailing space in header field list.");
+                }
+                if (next == ' ') {
+                    throw new ProtocolException("Unexpected consecutive space in header field list.");
+                }
+            }
+
+            return headerNames.toArray(new String[0]);
+        }
+
+        private SectionSpec buildSectionSpec(List<Long> partNumberList,
+                                             SectionTextType textType,
+                                             String[] headerFieldNames) {
+            if (partNumberList.isEmpty()) {
+                if (textType == SectionTextType.HEADER) {
+                    return SectionSpec.HEADER;
+                }
+                if (textType == SectionTextType.TEXT) {
+                    return SectionSpec.TEXT;
+                }
+            }
+
+            long[] parts = new long[partNumberList.size()];
+            StringBuilder canonical = new StringBuilder();
+            for (int i = 0; i < parts.length; i++) {
+                parts[i] = partNumberList.get(i);
+                if (i > 0) {
+                    canonical.append('.');
+                }
+                canonical.append(parts[i]);
+            }
+
+            if (textType != SectionTextType.NONE) {
+                if (parts.length > 0) {
+                    canonical.append('.');
+                }
+                switch (textType) {
+                    case HEADER:
+                        canonical.append("HEADER");
+                        break;
+                    case TEXT:
+                        canonical.append("TEXT");
+                        break;
+                    case MIME:
+                        canonical.append("MIME");
+                        break;
+                    case HEADER_FIELDS:
+                        canonical.append(SECTION_HEADER_FIELDS);
+                        appendFormattedHeaderList(headerFieldNames, canonical);
+                        break;
+                    case HEADER_FIELDS_NOT:
+                        canonical.append(SECTION_HEADER_FIELDS_NOT);
+                        appendFormattedHeaderList(headerFieldNames, canonical);
+                        break;
+                    case NONE:
+                    default:
+                        break;
+                }
+            }
+
+            return new SectionSpec(parts, textType, headerFieldNames, canonical.toString());
+        }
+
+        private void appendFormattedHeaderList(String[] headerFieldNames, StringBuilder out) {
+            out.append(" (");
+            for (int i = 0; i < headerFieldNames.length; i++) {
+                if (i > 0) {
+                    out.append(' ');
+                }
+                appendFormattedHeaderFieldName(headerFieldNames[i], out);
+            }
+            out.append(')');
+        }
+
+        private void appendFormattedHeaderFieldName(String name, StringBuilder out) {
+            if (isWireAtom(name)) {
+                out.append(name);
+            } else if (isWireQuotedSafe(name)) {
+                out.append('"').append(CommandParser.escapeQuotedSpecials(name)).append('"');
+            } else {
+                // Literal framing keeps 8-bit octets RFC-3501-valid and prevents CR/LF line injection.
+                byte[] bytes = name.getBytes(EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
+                out.append('{').append(bytes.length).append("}\r\n").append(name);
+            }
+        }
+
+        private static boolean isWireQuotedSafe(String value) {
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                if (c < 0x01 || c > 0x7f || c == '\r' || c == '\n') {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean isWireAtom(String value) {
+            if (value.isEmpty()) {
+                return false;
+            }
+            for (int i = 0; i < value.length(); i++) {
+                if (!atomCharValidator.isValid(value.charAt(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private int incrementSectionLength(int currentLength, int delta) throws ProtocolException {
+            int updated = currentLength + delta;
+            if (updated > MAX_TOKEN_LENGTH) {
+                throw new ProtocolException(
+                    "Fetch section specifier exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+            }
+            return updated;
+        }
+
+        private String consumeSectionDigits(ImapRequestLineReader command, int sectionChars)
+            throws ProtocolException {
+            StringBuilder digits = new StringBuilder();
+            int len = sectionChars;
+            char next = command.nextChar();
+            while (isAsciiDigit(next)) {
+                len = incrementSectionLength(len, 1);
+                digits.append(next);
+                command.consume();
+                next = command.nextChar();
+            }
+            return digits.toString();
+        }
+
+        private String consumeAsciiDigits(ImapRequestLineReader command) throws ProtocolException {
+            StringBuilder digits = new StringBuilder();
+            char next = command.nextChar();
+            while (isAsciiDigit(next)) {
+                if (digits.length() >= MAX_TOKEN_LENGTH) {
+                    throw new ProtocolException("Number exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+                }
+                digits.append(next);
+                command.consume();
+                next = command.nextChar();
+            }
+            return digits.toString();
+        }
+
+        private static long parseNonZeroUint32(String digits, String description) throws ProtocolException {
+            if (digits.isEmpty() || digits.charAt(0) == '0') {
+                throw new ProtocolException("Invalid " + description + " '" + digits
+                    + "': zero and leading zeros are not permitted.");
+            }
+            return parseUnsigned32BitNumber(digits);
+        }
+
+        private static boolean isAsciiDigit(char c) {
+            return c >= '0' && c <= '9';
         }
 
         private void requireMacrosAllowed(boolean allowMacros, String macroName) throws ProtocolException {
@@ -812,14 +1030,31 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
         private Partial parsePartial(ImapRequestLineReader command) throws ProtocolException {
             consumeChar(command, '<');
-            long size = consumeLong(command); // Assume <size>
-            long start = 0;
-            if (command.nextChar() == '.') {
-                consumeChar(command, '.');
-                start = size; // Assume <start.size>, so switch fields
-                size = consumeLong(command);
+            // RFC 3501 §9: "<" number "." nz-number ">"
+            // GreenMail also intentionally accepts "<" nz-number ">" as shorthand for "<0.nz-number>"
+            // for backward compatibility (see ImapProtocolTest#testFetchSpaceBeforeSize).
+            String firstDigits = consumeAsciiDigits(command);
+            if (firstDigits.isEmpty()) {
+                throw new ProtocolException("Missing number in partial fetch specifier.");
             }
-            consumeChar(command, '>');
+            char next = nextCharInLine(command);
+            long start;
+            long size;
+            if (next == '.') {
+                command.consume();
+                start = parseUnsigned32BitNumber(firstDigits);
+                String sizeDigits = consumeAsciiDigits(command);
+                size = parseNonZeroUint32(sizeDigits, "partial octet count");
+                next = nextCharInLine(command);
+            } else {
+                start = 0;
+                size = parseNonZeroUint32(firstDigits, "partial octet count");
+            }
+            if (next != '>') {
+                throw new ProtocolException(
+                    "Expected '>' at end of partial fetch specifier, found: '" + next + '\'');
+            }
+            command.consume();
             return Partial.as(start, size);
         }
 
@@ -917,21 +1152,21 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
 
     private static class BodyFetchElement {
         private final String name;
-        private final String sectionIdentifier;
+        private final SectionSpec sectionSpec;
         private final Partial partial;
 
-        public BodyFetchElement(String name, String sectionIdentifier) {
-            this(name, sectionIdentifier, null);
+        public BodyFetchElement(String name, SectionSpec sectionSpec) {
+            this(name, sectionSpec, null);
         }
 
-        public BodyFetchElement(String name, String sectionIdentifier, Partial partial) {
+        public BodyFetchElement(String name, SectionSpec sectionSpec, Partial partial) {
             this.name = name;
-            this.sectionIdentifier = sectionIdentifier;
+            this.sectionSpec = sectionSpec;
             this.partial = partial;
         }
 
-        public String getParameters() {
-            return this.sectionIdentifier;
+        public SectionSpec getSectionSpec() {
+            return this.sectionSpec;
         }
 
         public String getResponseName() {
@@ -952,13 +1187,13 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             }
             BodyFetchElement other = (BodyFetchElement) o;
             return Objects.equals(name, other.name)
-                && Objects.equals(sectionIdentifier, other.sectionIdentifier)
+                && Objects.equals(sectionSpec, other.sectionSpec)
                 && Objects.equals(partial, other.partial);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(name, sectionIdentifier, partial);
+            return Objects.hash(name, sectionSpec, partial);
         }
     }
 
