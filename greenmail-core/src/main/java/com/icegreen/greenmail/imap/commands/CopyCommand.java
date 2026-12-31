@@ -9,8 +9,6 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
-import com.icegreen.greenmail.store.StoredMessage;
-import com.icegreen.greenmail.user.GreenMailUser;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,8 +24,6 @@ import java.util.List;
 class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "COPY";
     public static final String ARGS = "<message-set> <mailbox>";
-
-    private static final String TRYCREATE = "TRYCREATE";
 
     CopyCommand() {
         super(NAME, ARGS);
@@ -68,7 +64,7 @@ class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         ImapCommand responseCmd = responseCommand(useUids);
-        MailFolder toFolder = resolveDestinationFolder(mailboxName, session, responseCmd, response);
+        MailFolder toFolder = resolveSelectableDestination(mailboxName, session, responseCmd, response);
         if (toFolder == null) {
             return;
         }
@@ -89,49 +85,6 @@ class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
             response.commandComplete(responseCmd,
                 generateCopyUidResponseCode(toFolder, copiedSourceUids, copiedDestUids));
         }
-    }
-
-    private MailFolder resolveDestinationFolder(String mailboxName,
-                                                ImapSession session,
-                                                ImapCommand responseCmd,
-                                                ImapResponse response)
-        throws FolderException {
-        GreenMailUser user = session.getUser();
-        if (user == null) {
-            throw new FolderException("No authenticated user");
-        }
-        ImapHostManager host = getHost(session);
-        MailFolder toFolder = host.getFolder(user, mailboxName, false);
-        if (toFolder == null) {
-            response.commandFailed(responseCmd, TRYCREATE, "No such mailbox");
-            return null;
-        }
-        if (!toFolder.isSelectable()) {
-            // RFC 3501 §§6.4.7, 7.2.2: \Noselect hierarchy placeholders cannot hold messages,
-            // but CREATE can upgrade them to selectable, so hint with [TRYCREATE].
-            response.commandFailed(responseCmd, TRYCREATE, "Mailbox is not selectable");
-            return null;
-        }
-        return toFolder;
-    }
-
-    private List<Long> collectMatchingUids(ImapSessionFolder.MessageSnapshot snapshot,
-                                           IdRange[] idSet,
-                                           boolean useUids) {
-        List<StoredMessage> messages = snapshot.getMessages();
-        int visibleMessageCount = snapshot.getVisibleMessageCount();
-        List<Long> matchedUids = new ArrayList<>();
-        for (int i = 0; i < messages.size(); i++) {
-            long uid = messages.get(i).getUid();
-            int clientMsn = snapshot.getClientMsn(i);
-            // For non-UID COPY, '*' refers to the session's client-visible last MSN (visibleMessageCount),
-            // NOT the last surviving message when the tail was expunged by another session.
-            boolean isLastMessage = useUids ? (i == messages.size() - 1) : (clientMsn == visibleMessageCount);
-            if (includes(idSet, useUids ? uid : clientMsn, isLastMessage)) {
-                matchedUids.add(uid);
-            }
-        }
-        return matchedUids;
     }
 
     private static void copyMatchedMessages(ImapSessionFolder currentMailbox,

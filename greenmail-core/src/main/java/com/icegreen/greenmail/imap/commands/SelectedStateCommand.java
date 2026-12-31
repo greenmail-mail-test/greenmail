@@ -11,6 +11,10 @@ import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
+import com.icegreen.greenmail.store.StoredMessage;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A base class for ImapCommands only valid in the SELECTED state.
@@ -74,6 +78,29 @@ abstract class SelectedStateCommand extends CommandTemplate {
      */
     protected boolean includes(IdRange[] idSet, long id, boolean isLastMessage) {
         return IdRange.containsUid(idSet, id, isLastMessage);
+    }
+
+    /**
+     * Collects the UIDs of messages in {@code snapshot} matching {@code idSet} in ascending mailbox
+     * order. For non-UID commands, {@code *} refers to the session's client-visible last MSN
+     * ({@code visibleMessageCount}), not the last surviving message when the tail was expunged by
+     * another session.
+     */
+    protected List<Long> collectMatchingUids(ImapSessionFolder.MessageSnapshot snapshot,
+                                             IdRange[] idSet,
+                                             boolean useUids) {
+        List<StoredMessage> messages = snapshot.getMessages();
+        int visibleMessageCount = snapshot.getVisibleMessageCount();
+        List<Long> matchedUids = new ArrayList<>();
+        for (int i = 0; i < messages.size(); i++) {
+            long uid = messages.get(i).getUid();
+            int clientMsn = snapshot.getClientMsn(i);
+            boolean isLastMessage = useUids ? (i == messages.size() - 1) : (clientMsn == visibleMessageCount);
+            if (includes(idSet, useUids ? uid : clientMsn, isLastMessage)) {
+                matchedUids.add(uid);
+            }
+        }
+        return matchedUids;
     }
 
     /**
