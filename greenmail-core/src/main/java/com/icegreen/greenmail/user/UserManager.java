@@ -210,7 +210,12 @@ public class UserManager {
 
     public void deliver(MovingMessage msg, MailAddress mailAddress) throws MessagingException, UserException {
         if (discardAttachmentsEnabled) {
+            String messageId = msg.getMessage().getMessageID();
             stripAttachments(msg.getMessage());
+            if (messageId != null) {
+                // Saving the stripped message replaces the sender's Message-ID with a generated one
+                msg.getMessage().setHeader("Message-ID", messageId);
+            }
         }
         messageDeliveryHandler.handle(msg, mailAddress).deliver(msg);
     }
@@ -219,14 +224,9 @@ public class UserManager {
         try {
             Object content = message.getContent();
             if (content instanceof Multipart) {
-                String messageId = message.getMessageID();
                 stripAttachmentParts((Multipart) content);
                 message.setContent((Multipart) content);
                 message.saveChanges();
-                if (messageId != null) {
-                    // saveChanges() replaces the sender's Message-ID with a generated one
-                    message.setHeader("Message-ID", messageId);
-                }
             }
         } catch (IOException e) {
             throw new MessagingException("Failed to strip attachments from message", e);
