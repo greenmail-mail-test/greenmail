@@ -9,6 +9,7 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.user.GreenMailUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -157,6 +158,8 @@ abstract class CommandTemplate
         return argSyntax;
     }
 
+    protected static final String TRYCREATE = "TRYCREATE";
+
     protected ImapHostManager getHost(ImapSession session) throws FolderException {
         ImapHostManager host = session.getHost();
         if (host == null) {
@@ -170,6 +173,35 @@ abstract class CommandTemplate
                                     boolean mustExist)
             throws FolderException {
         return getHost(session).getFolder(session.getUser(), mailboxName, mustExist);
+    }
+
+    /**
+     * Resolves a selectable destination mailbox for commands such as {@code COPY} and {@code MOVE},
+     * emitting a tagged {@code NO [TRYCREATE]} response and returning {@code null} if the mailbox
+     * does not exist or is marked {@code \Noselect} (RFC 3501 §§6.4.7, 7.2.2; RFC 6851 §3.3).
+     */
+    protected MailFolder resolveSelectableDestination(String mailboxName,
+                                                      ImapSession session,
+                                                      ImapCommand responseCmd,
+                                                      ImapResponse response)
+            throws FolderException {
+        GreenMailUser user = session.getUser();
+        if (user == null) {
+            throw new FolderException("No authenticated user");
+        }
+        ImapHostManager host = getHost(session);
+        MailFolder toFolder = host.getFolder(user, mailboxName, false);
+        if (toFolder == null) {
+            response.commandFailed(responseCmd, TRYCREATE, "No such mailbox");
+            return null;
+        }
+        if (!toFolder.isSelectable()) {
+            // RFC 3501 §§6.4.7, 7.2.2; RFC 6851 §3.3: \Noselect hierarchy placeholders cannot hold
+            // messages, but CREATE can upgrade them to selectable, so hint with [TRYCREATE].
+            response.commandFailed(responseCmd, TRYCREATE, "Mailbox is not selectable");
+            return null;
+        }
+        return toFolder;
     }
 
     public CommandParser getParser() {

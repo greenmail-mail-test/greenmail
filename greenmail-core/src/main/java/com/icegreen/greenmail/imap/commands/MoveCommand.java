@@ -9,21 +9,19 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
-import com.icegreen.greenmail.store.StoredMessage;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Handles MOVE imap command.
+ * Handles processing for the {@code MOVE} and {@code UID MOVE} IMAP commands
+ * (<a href="https://www.rfc-editor.org/rfc/rfc6851#section-3.1">RFC 6851 §§3.1–3.3, 4.3</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc4315#section-3">RFC 4315 §3 {@code COPYUID}</a>).
  * <p>
- * See <a href="https://www.rfc-editor.org/rfc/rfc6851">RFC 6851</a>
- * <p>
- * capability     =/ "MOVE"
- * <p>
- * command-select =/ move
- * move           = "MOVE" SP sequence-set SP mailbox
- * uid            = "UID" SP (copy / fetch / search / store / move)
+ * {@code capability     =/ "MOVE"}<br>
+ * {@code command-select =/ move}<br>
+ * {@code move           = "MOVE" SP sequence-set SP mailbox}<br>
+ * {@code uid            = "UID" SP (copy / fetch / search / store / move)}
  */
 class MoveCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "MOVE";
@@ -55,45 +53,78 @@ class MoveCommand extends SelectedStateCommand implements UidEnabledCommand {
         String mailboxName = parser.mailbox(request);
         parser.endLine(request);
 
-        ImapSessionFolder currentMailbox = session.getSelected();
-        if (!useUids) {
-            validateMsnSequenceSet(idSet, currentMailbox);
-        }
-        if (currentMailbox.isReadonly()) {
-            response.commandFailed(responseCommand(useUids), "Mailbox selected read only.");
+        if (isSessionClosing(session)) {
             return;
         }
-        MailFolder toFolder;
-        try {
-            toFolder = getMailbox(mailboxName, session, true);
-        } catch (FolderException e) {
-            e.setResponseCode("TRYCREATE");
-            throw e;
+        ImapSessionFolder currentMailbox = requireSelectedFolder(session);
+        ImapSessionFolder.MessageSnapshot snapshot = currentMailbox.captureSnapshot();
+        if (snapshot == null) {
+            throw new FolderException("No mailbox selected.");
         }
 
-        List<Long> uidsFilteredByIdSet = new ArrayList<>();
-        final List<StoredMessage> messages = currentMailbox.getMessages();
-        for (int i = 0; i < messages.size(); i++) {
-            final long uid = messages.get(i).getUid();
-            final boolean isLastMessage = i == messages.size() - 1;
-            if (includes(idSet, useUids ? uid : currentMailbox.getMsn(uid), isLastMessage)) {
-                uidsFilteredByIdSet.add(uid);
+        if (!useUids) {
+            validateMsnSequenceSet(idSet, snapshot.getVisibleMessageCount());
+        }
+
+        ImapCommand responseCmd = responseCommand(useUids);
+        if (currentMailbox.isReadonly()) {
+            response.commandFailed(responseCmd, "Mailbox selected read only.");
+            return;
+        }
+
+        MailFolder toFolder = resolveSelectableDestination(mailboxName, session, responseCmd, response);
+        if (toFolder == null) {
+            return;
+        }
+
+        List<Long> matchedUids = collectMatchingUids(snapshot, idSet, useUids);
+        List<Long> movedSourceUids = new ArrayList<>(matchedUids.size());
+        List<Long> movedDestUids = new ArrayList<>(matchedUids.size());
+        moveMatchedMessages(currentMailbox, toFolder, matchedUids, movedSourceUids, movedDestUids, response, session);
+
+        if (isSessionClosing(session)) {
+            return;
+        }
+
+        // RFC 6851 §§3.3, 4.3 & RFC 4315 §3: Send COPYUID in an untagged OK response BEFORE
+        // EXPUNGE responses when at least one message was moved, and do not repeat it on tagged OK.
+        if (!movedSourceUids.isEmpty()) {
+            response.okResponse(
+                CopyCommand.generateCopyUidResponseCode(toFolder, movedSourceUids, movedDestUids), "Moved");
+        }
+
+        session.unsolicitedResponses(response); // EXISTS/RECENT/FETCH + EXPUNGE responses
+        response.commandComplete(responseCmd);
+    }
+
+    private void moveMatchedMessages(ImapSessionFolder currentMailbox,
+                                     MailFolder toFolder,
+                                     List<Long> matchedUids,
+                                     List<Long> movedSourceUids,
+                                     List<Long> movedDestUids,
+                                     ImapResponse response,
+                                     ImapSession session)
+        throws FolderException {
+        for (long uid : matchedUids) {
+            try {
+                long destUid = currentMailbox.moveMessage(uid, toFolder);
+                movedSourceUids.add(uid);
+                movedDestUids.add(destUid);
+            } catch (FolderException e) {
+                if (currentMailbox.getUnderlyingFolder() != null && currentMailbox.getMessage(uid) == null) {
+                    // Message was concurrently expunged or moved by another session; skip it and
+                    // omit its UID from COPYUID so source and destination UID sets stay equal in length.
+                    continue;
+                }
+                // RFC 6851 §3.3: If MOVE fails partway through after moving earlier messages,
+                // report COPYUID and EXPUNGE for the already-moved subset before returning tagged NO.
+                if (!movedSourceUids.isEmpty() && !isSessionClosing(session)) {
+                    response.okResponse(
+                        CopyCommand.generateCopyUidResponseCode(toFolder, movedSourceUids, movedDestUids), "Moved");
+                    session.unsolicitedResponses(response);
+                }
+                throw e;
             }
         }
-
-        List<Long> uidsAfterAction = new ArrayList<>();
-        for(long uid:uidsFilteredByIdSet) {
-            // Track new uid
-            long copiedUid = currentMailbox.moveMessage(uid, toFolder);
-            uidsAfterAction.add(copiedUid);
-        }
-
-        // Send COPYUID when at least one message was moved (RFC 4315 §3, RFC 6851 §3.3).
-        if (!uidsFilteredByIdSet.isEmpty()) {
-            response.okResponse(CopyCommand.generateCopyUidResponseCode(toFolder, uidsFilteredByIdSet, uidsAfterAction), "Moved");
-        }
-
-        session.unsolicitedResponses(response);  // EXPUNGE responses
-        response.commandComplete(responseCommand(useUids));
     }
 }

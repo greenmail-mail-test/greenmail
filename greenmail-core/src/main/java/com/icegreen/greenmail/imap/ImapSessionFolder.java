@@ -503,7 +503,11 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public long moveMessage(long uid, MailFolder toFolder) throws FolderException {
-        return folder.moveMessage(uid, toFolder);
+        MailFolder currentFolder = folder;
+        if (currentFolder == null) {
+            throw new FolderException("No mailbox selected.");
+        }
+        return currentFolder.moveMessage(uid, toFolder);
     }
 
     @Override

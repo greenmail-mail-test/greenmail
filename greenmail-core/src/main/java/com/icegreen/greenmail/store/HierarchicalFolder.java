@@ -42,7 +42,9 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     private static final long MAX_UID_VALIDITY = 0xFFFFFFFFL;
     private static final AtomicLong LAST_UID_VALIDITY = new AtomicLong(0);
+    private static final AtomicLong NEXT_FOLDER_ID = new AtomicLong(1);
 
+    private final long folderId = NEXT_FOLDER_ID.getAndIncrement();
     private final StoredMessageCollection mailMessages = new ListBasedStoredMessageCollection();
     private final List<FolderListener> _mailboxListeners = Collections.synchronizedList(new ArrayList<>());
     protected volatile String name;
@@ -332,13 +334,34 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         }
 
         // Notify all the listeners of the new message
-        synchronized (_mailboxListeners) {
-            for (FolderListener _mailboxListener : _mailboxListeners) {
-                _mailboxListener.added(newMsn);
-            }
-        }
+        notifyAdded(newMsn);
 
         return uid;
+    }
+
+    private long appendPreparedUnderLock(StoredMessage storedMessage) {
+        long uid = nextUid.getAndIncrement();
+        storedMessage.setUid(uid);
+        mailMessages.add(storedMessage);
+        int newMsn = mailMessages.size();
+        notifyAdded(newMsn);
+        return uid;
+    }
+
+    private void notifyAdded(int newMsn) {
+        synchronized (_mailboxListeners) {
+            for (FolderListener listener : _mailboxListeners) {
+                listener.added(newMsn);
+            }
+        }
+    }
+
+    private void notifyExpunged(int msn) {
+        synchronized (_mailboxListeners) {
+            for (FolderListener listener : _mailboxListeners) {
+                listener.expunged(msn);
+            }
+        }
     }
 
     @Override
@@ -488,22 +511,106 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public long moveMessage(long uid, MailFolder toFolder) throws FolderException {
-        final int msn;
-        final StoredMessage msg;
-        synchronized (mailMessages) {
-            msn = mailMessages.getMsn(uid);
-            msg = mailMessages.remove(uid);
+        if (toFolder == null) {
+            throw new FolderException("Destination folder is null");
         }
-        synchronized (_mailboxListeners) { // Notify listeners of message deleted
-            for (FolderListener _mailboxListener : _mailboxListeners) {
-                _mailboxListener.expunged(msn);
+        final MimeMessage newMime;
+        final Flags copiedFlags;
+        final Date copiedDate;
+        synchronized (mailMessages) {
+            StoredMessage originalMessage = getMessage(uid);
+            if (originalMessage == null) {
+                throw new FolderException("No such message with uid " + uid + " in folder " + name);
+            }
+            copiedFlags = originalMessage.getFlags();
+            Date originalDate = originalMessage.getReceivedDate();
+            copiedDate = originalDate != null ? new Date(originalDate.getTime()) : new Date();
+            try {
+                newMime = new MimeMessage(originalMessage.getMimeMessage());
+            } catch (MessagingException e) {
+                throw new FolderException("Can not move message " + uid + " to folder " + toFolder.getName(), e);
             }
         }
 
-        final HierarchicalFolder targetFolder = (HierarchicalFolder) toFolder;
-        StoredMessage storedMessage = new StoredMessage(msg.getMimeMessage(), msg.getReceivedDate(), 0L);
-        storedMessage.setFlag(Flags.Flag.RECENT, true); // Behaves as COPY
-        return targetFolder.assignUidStoreAndNotifyListeners(storedMessage);
+        if (toFolder instanceof HierarchicalFolder) {
+            return moveMessageToHierarchicalFolder(uid, (HierarchicalFolder) toFolder, newMime, copiedFlags, copiedDate);
+        }
+
+        // Fallback for non-HierarchicalFolder MailFolder implementations: copy to destination
+        // before expunging from source so a failed append never loses the message (RFC 6851 §3.3).
+        final long targetUid;
+        try {
+            targetUid = toFolder.appendMessage(newMime, copiedFlags, copiedDate);
+        } catch (IllegalStateException e) {
+            throw new FolderException("Can not move message " + uid + " to folder " + toFolder.getName(), e);
+        }
+        synchronized (mailMessages) {
+            if (getMessage(uid) != null) {
+                int oldMsn = mailMessages.getMsn(uid);
+                mailMessages.remove(uid);
+                notifyExpunged(oldMsn);
+            }
+        }
+        return targetUid;
+    }
+
+    private long moveMessageToHierarchicalFolder(long uid,
+                                                 HierarchicalFolder targetFolder,
+                                                 MimeMessage newMime,
+                                                 Flags copiedFlags,
+                                                 Date copiedDate) throws FolderException {
+        // Prepare the destination StoredMessage (flags, \Recent, and MIME attributes) before
+        // mutating either folder so any parsing/flag failure leaves both folders untouched (RFC 6851 §3.3).
+        final StoredMessage newStoredMessage;
+        try {
+            if (copiedFlags != null) {
+                newMime.setFlags(copiedFlags, true);
+            }
+            newMime.setFlag(Flags.Flag.RECENT, true);
+            newStoredMessage = new StoredMessage(newMime, copiedDate, 0L);
+        } catch (MessagingException | IllegalStateException e) {
+            throw new FolderException("Can not move message " + uid + " to folder " + targetFolder.getName(), e);
+        }
+
+        if (targetFolder == this) {
+            synchronized (mailMessages) {
+                return completeAtomicMoveUnderLocks(uid, this, newStoredMessage, copiedFlags);
+            }
+        }
+
+        // Acquire both mailMessages monitors in deterministic folderId order so concurrent
+        // bidirectional moves cannot deadlock while preventing concurrent-MOVE duplicates and message loss.
+        final Object firstLock = this.folderId < targetFolder.folderId ? this.mailMessages : targetFolder.mailMessages;
+        final Object secondLock = this.folderId < targetFolder.folderId ? targetFolder.mailMessages : this.mailMessages;
+        synchronized (firstLock) {
+            synchronized (secondLock) {
+                return completeAtomicMoveUnderLocks(uid, targetFolder, newStoredMessage, copiedFlags);
+            }
+        }
+    }
+
+    private long completeAtomicMoveUnderLocks(long uid,
+                                              HierarchicalFolder targetFolder,
+                                              StoredMessage newStoredMessage,
+                                              Flags snapshottedFlags) throws FolderException {
+        StoredMessage current = getMessage(uid);
+        if (current == null) {
+            throw new FolderException("No such message with uid " + uid + " in folder " + name);
+        }
+        Flags latestFlags = current.getFlags();
+        if (!latestFlags.equals(snapshottedFlags)) {
+            Flags currentNewFlags = newStoredMessage.getFlags();
+            currentNewFlags.remove(Flags.Flag.RECENT);
+            newStoredMessage.setFlags(currentNewFlags, false);
+            newStoredMessage.setFlags(latestFlags, true);
+            newStoredMessage.setFlag(Flags.Flag.RECENT, true);
+        }
+        targetFolder.recordUserFlags(latestFlags);
+        long targetUid = targetFolder.appendPreparedUnderLock(newStoredMessage);
+        int oldMsn = mailMessages.getMsn(uid);
+        mailMessages.remove(uid);
+        notifyExpunged(oldMsn);
+        return targetUid;
     }
 
     @Override
