@@ -1,16 +1,20 @@
 package com.icegreen.greenmail.imap.commands;
 
-import com.icegreen.greenmail.imap.*;
+import com.icegreen.greenmail.imap.ImapRequestLineReader;
+import com.icegreen.greenmail.imap.ImapResponse;
+import com.icegreen.greenmail.imap.ImapSession;
+import com.icegreen.greenmail.imap.ImapSessionFolder;
+import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
-import com.icegreen.greenmail.store.MailFolder;
-import com.icegreen.greenmail.store.StoredMessage;
 
-import java.io.IOException;
 import java.nio.charset.UnsupportedCharsetException;
-import java.util.*;
+import java.util.List;
 
 /**
- * Implements SORT command described in <a href="https://www.rfc-editor.org/rfc/rfc5256">RFC 5256</a>
+ * Handles processing for the {@code SORT} and {@code UID SORT} IMAP commands
+ * (<a href="https://www.rfc-editor.org/rfc/rfc5256">RFC 5256</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8">RFC 3501 §6.4.8</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.4.1">§7.4.1</a>).
  * <br><br>
  * Created on 10/03/2016.
  *
@@ -22,7 +26,7 @@ class SortCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String ARGS = "(<sort criteria>) <charset specification> <search term>";
     public static final String CAPABILITY = "SORT";
 
-    private final SortCommandParser sortCommandParser = new SortCommandParser();
+    private static final SortCommandParser SORT_PARSER = new SortCommandParser();
 
     SortCommand() {
         super(NAME, ARGS);
@@ -32,7 +36,7 @@ class SortCommand extends SelectedStateCommand implements UidEnabledCommand {
     protected void doProcess(ImapRequestLineReader request,
                              ImapResponse response,
                              ImapSession session)
-            throws ProtocolException, FolderException, AuthorizationException {
+            throws ProtocolException, FolderException {
         doProcess(request, response, session, false);
     }
 
@@ -43,47 +47,46 @@ class SortCommand extends SelectedStateCommand implements UidEnabledCommand {
                           boolean useUids) throws ProtocolException, FolderException {
         final SortTerm sortTerm;
         try {
-            sortTerm = sortCommandParser.sortTerm(request);
+            sortTerm = SORT_PARSER.sortTerm(request);
         } catch (UnsupportedCharsetException e) {
             // Unsupported charset => return "NO [BADCHARSET]" (RFC 5256 §3, RFC 3501 §6.4.4)
             response.commandFailed(responseCommand(useUids), "BADCHARSET",
                     "Sort command does not support charset " + e.getMessage());
             return;
-        } catch (IllegalArgumentException e) {
-            // Unknown sort key or search key => return "BAD"
-            response.commandError("Sort/search command not supported");
+        }
+
+        if (isSessionClosing(session)) {
             return;
-        } catch (ProtocolException e) {
-            if (e.isCloseConnection() || e.getCause() instanceof IOException) {
-                throw e;
+        }
+
+        ImapSessionFolder folder = requireSelectedFolder(session);
+        ImapSessionFolder.MessageSnapshot snapshot = folder.captureSnapshot();
+        if (snapshot == null) {
+            if (!isSessionClosing(session)) {
+                throw new FolderException("No mailbox selected.");
             }
-            // Malformed => return "BAD"
-            response.commandError("Sort/search command failed to parse: "+e.getMessage());
             return;
         }
 
-        final MailFolder folder = session.getSelected();
-
-        long[] uids = folder.search(sortTerm.getSearchTerm());
-        List<StoredMessage> messages = new ArrayList<>();
-        for (long uid : uids) {
-            messages.add(folder.getMessage(uid));
+        List<ImapSessionFolder.MatchedMessage> matched =
+                ImapSessionFolder.matchMessages(snapshot, sortTerm.getSearchTerm());
+        if (isSessionClosing(session)) {
+            return;
         }
 
-        messages.sort(new StoredMessageSorter(sortTerm));
+        StoredMessageSorter sorter = new StoredMessageSorter(sortTerm);
+        matched.sort((m1, m2) -> {
+            int cmp = sorter.compare(m1.getMessage(), m2.getMessage());
+            return cmp != 0 ? cmp : Integer.compare(m1.getClientMsn(), m2.getClientMsn());
+        });
 
         StringBuilder idList = new StringBuilder();
-        for (int i = 0; i < messages.size(); i++) {
+        for (int i = 0; i < matched.size(); i++) {
             if (i > 0) {
                 idList.append(SP);
             }
-            StoredMessage message = messages.get(i);
-            if (useUids) {
-                idList.append(message.getUid());
-            } else {
-                int msn = folder.getMsn(message.getUid());
-                idList.append(msn);
-            }
+            ImapSessionFolder.MatchedMessage entry = matched.get(i);
+            idList.append(useUids ? entry.getMessage().getUid() : entry.getClientMsn());
         }
 
         response.commandResponse(this, idList.toString());

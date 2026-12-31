@@ -61,8 +61,9 @@ class SearchCommandParser extends CommandParser {
         String unsupportedCharset;
         int depth;
 
-        ParseState(Charset initialCharset) {
+        ParseState(Charset initialCharset, String unsupportedCharset) {
             this.charset = initialCharset;
+            this.unsupportedCharset = unsupportedCharset;
         }
     }
 
@@ -74,12 +75,18 @@ class SearchCommandParser extends CommandParser {
      */
     public SearchTerm searchTerm(ImapRequestLineReader request)
             throws ProtocolException {
-        return searchTerm(request, StandardCharsets.US_ASCII, true);
+        return searchTerm(request, StandardCharsets.US_ASCII, null, true);
     }
 
     SearchTerm searchTerm(ImapRequestLineReader request, Charset initialCharset, boolean allowCharsetClause)
             throws ProtocolException {
-        ParseState state = new ParseState(initialCharset);
+        return searchTerm(request, initialCharset, null, allowCharsetClause);
+    }
+
+    SearchTerm searchTerm(ImapRequestLineReader request, Charset initialCharset,
+                          String unsupportedCharset, boolean allowCharsetClause)
+            throws ProtocolException {
+        ParseState state = new ParseState(initialCharset, unsupportedCharset);
         List<SearchTerm> terms = new ArrayList<>();
 
         char next = request.consumeAll(CHR_SPACE);
@@ -372,7 +379,7 @@ class SearchCommandParser extends CommandParser {
         return c == ' ' || c == ')' || c == '\r' || c == '\n';
     }
 
-    private static String formatChar(char c) {
+    static String formatChar(char c) {
         if (c < 0x20 || c >= 0x7f) {
             return String.format("0x%02x", (int) c);
         }
