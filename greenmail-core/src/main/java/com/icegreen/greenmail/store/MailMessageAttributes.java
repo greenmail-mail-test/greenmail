@@ -13,11 +13,12 @@ import java.util.Date;
  * Attributes should be set when a message enters a mailbox. Implementations
  * are encouraged to implement and store MessageAttributes apart from the
  * underlying message. This allows the Mailbox to respond to questions about
- * very large message without needing to access them directly.
- * <p> Note that the message in a mailbox have the same order using either
+ * very large messages without needing to access them directly.
+ * <p>Note that the messages in a mailbox have the same order using either
  * Message Sequence Numbers or UIDs.
  * <p>
- * Reference: RFC 3501 - section 2.3
+ * Reference: <a href="https://www.rfc-editor.org/rfc/rfc3501#section-2.3">RFC 3501 §2.3</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.4.2">RFC 3501 §7.4.2</a>
  *
  * @author <a href="mailto:charles@benett1.demon.co.uk">Charles Benett</a>
  */
@@ -27,24 +28,24 @@ public interface MailMessageAttributes {
      * Provides the date and time at which the message was received. In the
      * case of delivery by SMTP, this SHOULD be the date and time of final
      * delivery as defined for SMTP. In the case of messages copied from
-     * another mailbox, it shuld be the internalDate of the source message. In
-     * the case of messages Appended to the mailbox, example drafts,  the
-     * internalDate is either specified in the Append command or is the
-     * current dat and time at the time of the Append.
+     * another mailbox, it should be the internalDate of the source message. In
+     * the case of messages appended to the mailbox (for example drafts), the
+     * internalDate is either specified in the APPEND command or is the
+     * current date and time at the time of the APPEND.
      *
-     * @return Date imap internal date
+     * @return Date IMAP internal date
      */
     Date getReceivedDate();
 
     /**
-     * Returns IMAP formatted String representation of Date
+     * Returns IMAP formatted String representation of Date.
      *
      * @return the formatted date
      */
     String getReceivedDateAsString();
 
     /**
-     * Provides the sizeof the message in octets.
+     * Provides the size of the message in octets.
      *
      * @return int number of octets in message.
      */
