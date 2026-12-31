@@ -1850,12 +1850,14 @@ public class ImapProtocolTest {
             assertThat(response1.isNO()).isTrue(); // No quota
             assertThat(response1.toString()).contains("NO GETQUOTA failed. No such quota root: unknown");
 
-            // 2. Test set quota
+            // 2. Test set quota (RFC 2087 §4.1 emits untagged QUOTA before tagged OK)
             String quotaRoot = "#user/alice";
             IMAPFolder.ProtocolCommand cmd2 = protocol -> protocol.command("SETQUOTA \"#user/alice\" (STORAGE 510)", null);
             Response[] ret2 = (Response[]) folder.doCommand(cmd2);
-            IMAPResponse response2 = (IMAPResponse) ret2[0];
-            assertThat(response2.isOK()).isTrue(); // No quota
+            assertThat(ret2).hasSize(2);
+            assertThat((IMAPResponse) ret2[0]).hasToString("* QUOTA \"#user/alice\" (STORAGE 0 510)");
+            IMAPResponse response2 = (IMAPResponse) ret2[1];
+            assertThat(response2.isOK()).isTrue();
             assertThat(response2.toString()).contains("OK SETQUOTA completed.");
 
             // 3. Test get newly-set quota
@@ -1880,10 +1882,12 @@ public class ImapProtocolTest {
             IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
             folder.open(Folder.READ_ONLY);
 
-            // Set a quota on the default (empty) root.
+            // Set a quota on the default (empty) root (RFC 2087 §4.1 emits untagged QUOTA before tagged OK).
             IMAPFolder.ProtocolCommand set = protocol -> protocol.command("SETQUOTA \"\" (STORAGE 111)", null);
             Response[] setRet = (Response[]) folder.doCommand(set);
-            assertThat(setRet[0].isOK()).isTrue();
+            assertThat(setRet).hasSize(2);
+            assertThat((IMAPResponse) setRet[0]).hasToString("* QUOTA \"\" (STORAGE 0 111)");
+            assertThat(setRet[1].isOK()).isTrue();
 
             // GETQUOTA on an unknown root must be rejected, not answered with the default root's quota.
             IMAPFolder.ProtocolCommand unknown = protocol -> protocol.command("GETQUOTA \"whatever\"", null);

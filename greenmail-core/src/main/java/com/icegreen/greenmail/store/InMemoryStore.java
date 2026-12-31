@@ -9,7 +9,6 @@ package com.icegreen.greenmail.store;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
-import jakarta.mail.MessagingException;
 import jakarta.mail.Quota;
 
 import com.icegreen.greenmail.imap.ImapConstants;
@@ -25,9 +24,11 @@ public class InMemoryStore
     implements Store, ImapConstants {
     volatile boolean quotaSupported = true;
     private final Object hierarchyLock = new Object();
+    private final Object quotaLock = new Object();
     private final RootFolder rootMailbox = new RootFolder();
     private final Map<String, Long> retiredUidValidity = new ConcurrentHashMap<>();
-    private final Map<String, Set<Quota>> quotaMap = new HashMap<>();
+    // Maps qualifiedRootPrefix -> (quotaRoot -> Quota) so sibling user prefixes never collide.
+    private final Map<String, Map<String, Quota>> quotaMap = new HashMap<>();
 
 
     @Override
@@ -326,89 +327,169 @@ public class InMemoryStore
 
     @Override
     public Quota[] getQuota(final String root, final String qualifiedRootPrefix, final boolean includeDefaultRoot) {
-        Set<String> rootPaths = new HashSet<>();
-        if (!root.contains(ImapConstants.HIERARCHY_DELIMITER)) {
-            rootPaths.add(qualifiedRootPrefix + root);
+        if (qualifiedRootPrefix == null) {
+            return new Quota[0];
+        }
+        String lookupRoot = root == null ? "" : root;
+
+        List<String> candidateRoots = new ArrayList<>();
+        if (!includeDefaultRoot) {
+            // RFC 2087 §4.2: GETQUOTA queries a single named quota root verbatim.
+            candidateRoots.add(lookupRoot);
         } else {
-            for (String r : root.split(ImapConstants.HIERARCHY_DELIMITER)) {
-                rootPaths.add(qualifiedRootPrefix + r);
+            // RFC 2087 §4.3: GETQUOTAROOT returns all quota roots applying to the mailbox,
+            // walking exact path -> ancestor hierarchy prefixes -> default root "".
+            String current = lookupRoot;
+            while (!current.isEmpty()) {
+                candidateRoots.add(current);
+                int dot = current.lastIndexOf(HIERARCHY_DELIMITER_CHAR);
+                if (dot <= 0) {
+                    break;
+                }
+                current = current.substring(0, dot);
             }
-        }
-        if (includeDefaultRoot) {
-            rootPaths.add(qualifiedRootPrefix); // Add default root
+            candidateRoots.add("");
         }
 
-        Set<Quota> collectedQuotas = new HashSet<>();
-        for (String p : rootPaths) {
-            Set<Quota> quotas = quotaMap.get(p);
-            if (null != quotas) {
-                collectedQuotas.addAll(quotas);
-            }
-        }
-        updateQuotas(collectedQuotas, qualifiedRootPrefix);
-        return collectedQuotas.toArray(new Quota[0]);
-    }
-
-    private void updateQuotas(final Set<Quota> quotas,
-                              final String qualifiedRootPrefix) {
-        for (Quota q : quotas) {
-            updateQuota(q, qualifiedRootPrefix);
-        }
-    }
-
-    private void updateQuota(final Quota quota, final String pQualifiedRootPrefix) {
-        MailFolder folder = getMailbox(
-            ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER +
-                pQualifiedRootPrefix + ImapConstants.HIERARCHY_DELIMITER +
-                quota.quotaRoot);
-        try {
-            for (Quota.Resource r : quota.resources) {
-                if (STORAGE.equals(r.name)) {
-                    long size = 0;
-                    if (null != folder) { // Could be deleted
-                        for (StoredMessage m : folder.getMessages()) {
-                            size += m.getMimeMessage().getSize();
-                        }
+        List<Quota> matched = new ArrayList<>();
+        synchronized (quotaLock) {
+            Map<String, Quota> userQuotas = quotaMap.get(qualifiedRootPrefix);
+            if (userQuotas != null) {
+                for (String candidate : candidateRoots) {
+                    Quota stored = userQuotas.get(candidate);
+                    if (stored != null) {
+                        matched.add(copyQuota(stored));
                     }
-                    r.usage = size;
-                } else if (MESSAGES.equals(r.name)) {
-                    if (null != folder) { // Could be deleted
-                        r.usage = folder.getMessageCount();
-                    } else {
-                        r.usage = 0L;
-                    }
-                } else {
-                    throw new IllegalStateException("Quota " + r.name + " not supported");
                 }
             }
-        } catch (MessagingException ex) {
-            throw new IllegalStateException("Can not update/verify quota " + quota, ex);
         }
+
+        for (Quota q : matched) {
+            updateQuotaUsage(q, qualifiedRootPrefix);
+        }
+        return matched.toArray(new Quota[0]);
+    }
+
+    private void updateQuotaUsage(final Quota quota, final String qualifiedRootPrefix) {
+        if (quota.resources == null || quota.resources.length == 0) {
+            return;
+        }
+
+        boolean needStorage = false;
+        boolean needMessages = false;
+        for (Quota.Resource r : quota.resources) {
+            if (STORAGE.equalsIgnoreCase(r.name)) {
+                needStorage = true;
+            } else if (MESSAGES.equalsIgnoreCase(r.name)) {
+                needMessages = true;
+            } else {
+                throw new IllegalArgumentException("Quota " + r.name + " not supported");
+            }
+        }
+
+        MailFolder folder = resolveQuotaRootFolder(quota.quotaRoot, qualifiedRootPrefix);
+        long[] totals = new long[2]; // [0] = totalOctets, [1] = totalMessages
+        if (folder != null) {
+            accumulateFolderUsage(folder, needStorage, totals);
+        }
+
+        // RFC 2087 §3: STORAGE is the sum of messages' RFC822.SIZE in units of 1024 octets.
+        long storageUnits = totals[0] == 0L ? 0L : ((totals[0] - 1L) / 1024L) + 1L;
+        for (Quota.Resource r : quota.resources) {
+            if (STORAGE.equalsIgnoreCase(r.name)) {
+                r.usage = storageUnits;
+            } else if (needMessages && MESSAGES.equalsIgnoreCase(r.name)) {
+                r.usage = totals[1];
+            }
+        }
+    }
+
+    private MailFolder resolveQuotaRootFolder(final String quotaRoot, final String qualifiedRootPrefix) {
+        if (quotaRoot == null || quotaRoot.isEmpty()) {
+            // Default user quota root "" covers the entire user account subtree.
+            return getMailbox(USER_NAMESPACE + HIERARCHY_DELIMITER + qualifiedRootPrefix);
+        }
+        if (hasEmptyPathSegment(quotaRoot) || quotaRoot.indexOf('\0') >= 0) {
+            return null;
+        }
+        return getMailbox(USER_NAMESPACE + HIERARCHY_DELIMITER
+            + qualifiedRootPrefix + HIERARCHY_DELIMITER + quotaRoot);
+    }
+
+    private void accumulateFolderUsage(final MailFolder folder, final boolean needStorage, final long[] totals) {
+        if (needStorage) {
+            List<StoredMessage> messages = folder.getMessages();
+            totals[1] += messages.size();
+            for (StoredMessage m : messages) {
+                totals[0] += Math.max(0L, m.getAttributes().getSize());
+            }
+        } else {
+            totals[1] += folder.getMessageCount();
+        }
+        if (folder instanceof HierarchicalFolder) {
+            for (HierarchicalFolder child : ((HierarchicalFolder) folder).getChildren()) {
+                accumulateFolderUsage(child, needStorage, totals);
+            }
+        }
+    }
+
+    private static Quota copyQuota(final Quota source) {
+        Quota copy = new Quota(source.quotaRoot == null ? "" : source.quotaRoot);
+        if (source.resources == null || source.resources.length == 0) {
+            copy.resources = new Quota.Resource[0];
+        } else {
+            copy.resources = new Quota.Resource[source.resources.length];
+            for (int i = 0; i < source.resources.length; i++) {
+                Quota.Resource r = source.resources[i];
+                copy.resources[i] = new Quota.Resource(r.name, r.usage, r.limit);
+            }
+        }
+        return copy;
     }
 
     @Override
     public void setQuota(final Quota quota, String qualifiedRootPrefix) {
-        // Validate
-        for (Quota.Resource r : quota.resources) {
-            if (!STORAGE.equals(r.name) && !MESSAGES.equals(r.name)) {
-                throw new IllegalStateException("Quota " + r.name + " not supported");
+        if (quota == null) {
+            throw new IllegalArgumentException("Quota must not be null");
+        }
+        if (qualifiedRootPrefix == null) {
+            throw new IllegalArgumentException("Qualified root prefix must not be null");
+        }
+
+        String root = quota.quotaRoot == null ? "" : quota.quotaRoot;
+        Quota sanitized = new Quota(root);
+        sanitized.resources = new Quota.Resource[0];
+        if (quota.resources != null) {
+            for (Quota.Resource r : quota.resources) {
+                if (r == null || r.name == null) {
+                    throw new IllegalArgumentException("Quota resource must not be null");
+                }
+                String canonicalName = r.name.toUpperCase(Locale.ROOT);
+                if (!STORAGE.equals(canonicalName) && !MESSAGES.equals(canonicalName)) {
+                    throw new IllegalArgumentException("Quota " + r.name + " not supported");
+                }
+                if (r.limit < 0) {
+                    throw new IllegalArgumentException("Quota limit for " + r.name + " must be non-negative: " + r.limit);
+                }
+                sanitized.setResourceLimit(canonicalName, r.limit);
             }
         }
 
-        // Save quota
-        Set<Quota> quotas = quotaMap.get(qualifiedRootPrefix + quota.quotaRoot);
-        if (null == quotas) {
-            quotas = new HashSet<>();
-            quotaMap.put(qualifiedRootPrefix + quota.quotaRoot, quotas);
-        } else {
-            quotas.clear(); // " Any previous resource limits for the named quota root are discarded"
+        // Save quota, discarding any previous resource limits for the named quota root (RFC 2087 §4.1).
+        synchronized (quotaLock) {
+            quotaMap.computeIfAbsent(qualifiedRootPrefix, k -> new HashMap<>())
+                .put(root, sanitized);
         }
-        quotas.add(quota);
     }
 
     @Override
     public void deleteQuota(String qualifiedRootPrefix) {
-        quotaMap.keySet().removeIf(key -> key.startsWith(qualifiedRootPrefix));
+        if (qualifiedRootPrefix == null) {
+            return;
+        }
+        synchronized (quotaLock) {
+            quotaMap.remove(qualifiedRootPrefix);
+        }
     }
 
     @Override

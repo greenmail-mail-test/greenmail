@@ -181,7 +181,8 @@ public class ImapServerTest {
                  assertThat(quotas[0].quotaRoot).isEqualTo(testQuota.quotaRoot);
                  assertThat(quotas[0].resources[0].name).isEqualTo("STORAGE");
                  assertThat(quotas[0].resources[0].limit).isEqualTo(testQuota.resources[0].limit);
-                 assertThat(quotas[0].resources[0].usage).isEqualTo(12L);
+                 // RFC 2087 §3: STORAGE is reported in 1024-octet units of RFC822.SIZE (1 small message -> 1 KiB).
+                 assertThat(quotas[0].resources[0].usage).isEqualTo(1L);
                  assertThat(quotas[0].resources[1].name).isEqualTo("MESSAGES");
                  assertThat(quotas[0].resources[1].limit).isEqualTo(testQuota.resources[1].limit);
                  assertThat(quotas[0].resources[1].usage).isEqualTo(1L);
@@ -211,10 +212,12 @@ public class ImapServerTest {
             store.connect("foo@localhost", "pwd");
             Quota testQuota = new Quota("INBOX");
             testQuota.setResourceLimit("MESSAGES", -5L);
+            // RFC 2087 §4.1: invalid negative limit returns tagged BAD (Angus Mail maps BAD to BadCommandException).
             assertThatThrownBy(() -> store.setQuota(testQuota))
-                .hasMessageContaining("NO SETQUOTA failed. Can not parse command SETQUOTA: " +
-                    "Failed to parse quota INBOX resource limit MESSAGES value:" +
-                    " Expected number (positive integer) but got -5");
+                .hasCauseInstanceOf(org.eclipse.angus.mail.iap.BadCommandException.class)
+                .getCause()
+                .hasMessageContaining("BAD")
+                .hasMessageContaining("Invalid resource limit for MESSAGES");
             testQuota.setResourceLimit("MESSAGES", 5L);
             store.setQuota(testQuota);
         }

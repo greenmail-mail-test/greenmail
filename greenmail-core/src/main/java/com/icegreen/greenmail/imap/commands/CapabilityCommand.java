@@ -49,7 +49,7 @@ class CapabilityCommand extends CommandTemplate {
         if (session.getHost() != null
                 && session.getHost().getStore() != null
                 && session.getHost().getStore().isQuotaSupported()) {
-            capabilities.append(SP).append("QUOTA");
+            capabilities.append(SP).append(AbstractQuotaCommand.CAPABILITY);
         }
         // StartTLS? (RFC 3501 §6.2.1: only valid in NON_AUTHENTICATED state)
         if (session.getState() == ImapSessionState.NON_AUTHENTICATED

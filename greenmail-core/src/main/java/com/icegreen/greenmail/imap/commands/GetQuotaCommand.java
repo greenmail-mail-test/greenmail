@@ -8,87 +8,54 @@ import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
+import com.icegreen.greenmail.store.Store;
+import com.icegreen.greenmail.user.GreenMailUser;
 
 /**
- * Implements IMAP Quota Extension.
+ * Implements IMAP Quota Extension {@code GETQUOTA} command.
  * <p>
- * See <a href="https://www.rfc-editor.org/rfc/rfc2087#section-4.2">RFC 2087 Section 4.2</a>
+ * See <a href="https://www.rfc-editor.org/rfc/rfc2087#section-4.2">RFC 2087 Section 4.2</a>.
  */
-public class GetQuotaCommand extends AuthenticatedStateCommand {
+public class GetQuotaCommand extends AbstractQuotaCommand {
     public static final String NAME = "GETQUOTA";
+    public static final String ARGS = "<quota-root>";
 
     GetQuotaCommand() {
-        super(NAME, null);
+        super(NAME, ARGS);
     }
 
     public GetQuotaCommand(String name) {
-        super(name, null);
+        super(name, ARGS);
+    }
+
+    GetQuotaCommand(String name, String argSyntax) {
+        super(name, argSyntax);
     }
 
     @Override
     protected void doProcess(final ImapRequestLineReader request, final ImapResponse response,
                              final ImapSession session) throws ProtocolException, FolderException, AuthorizationException {
-        if(!session.getHost().getStore().isQuotaSupported()) {
-            response.commandFailed(this,"Quota is not supported. Activate quota capability first");
+        String quotaRoot = parser.astring(request);
+        parser.endLine(request);
+
+        GreenMailUser user = requireAuthenticatedUser(session);
+        Store store = requireQuotaStore(session, response);
+        if (store == null) {
             return;
         }
 
-        String quotaRoot = parser.astring(request);
-        // NAME root (name usage limit)
+        // QUOTA root (name usage limit)
         // GETQUOTA resolves a single named quota root, so do not fall back to the
         // default root: an unknown root must be rejected (RFC 2087 section 4.2).
-        Quota[] quota = session.getHost().getStore().getQuota(
-            quotaRoot, session.getUser().getQualifiedMailboxName(), false);
-        if(null==quota||quota.length==0) {
-            response.commandFailed(this, "No such quota root: "+quotaRoot);
-        } else {
-            for (Quota q : quota) {
-                StringBuilder buf = new StringBuilder();
-                appendQuota(q, buf);
-                response.untaggedResponse(buf.toString());
-            }
-            response.commandComplete(this);
+        Quota[] quotas = store.getQuota(quotaRoot, user.getQualifiedMailboxName(), false);
+        if (null == quotas || quotas.length == 0) {
+            response.commandFailed(this, "No such quota root: " + quotaRoot);
+            return;
         }
-    }
 
-    protected void appendQuota(Quota quota, StringBuilder buf) {
-        buf.append("QUOTA ");
-        appendQuotaRootName(quota, buf);
-        buf.append(SP);
-        buf.append('(');
-        boolean pad = false;
-        for(Quota.Resource resource:quota.resources) {
-            if(pad) {
-               buf.append(SP);
-            }
-            buf.append(resource.name);
-            buf.append(SP).append(resource.usage);
-            buf.append(SP).append(resource.limit);
-            pad = true;
-        }
-        buf.append(')');
-    }
-
-    protected void appendQuotaRootName(Quota quota, StringBuilder buf) {
-        String rootName = quota.quotaRoot;
-        if (null == rootName) {
-            rootName = "";
-        }
-        buf.append(quoteName(rootName));
-    }
-
-    /**
-     * Renders a client-supplied quota root / mailbox name as an IMAP quoted string,
-     * escaping the quoted-specials and dropping CR/LF so it cannot terminate the
-     * quoted string early or inject extra response lines.
-     */
-    protected static String quoteName(String name) {
-        String escaped = name
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\r", "")
-            .replace("\n", "");
-        return '"' + escaped + '"';
+        emitQuotaResponses(quotas, response);
+        session.unsolicitedResponses(response);
+        response.commandComplete(this);
     }
 }
 
@@ -97,20 +64,20 @@ public class GetQuotaCommand extends AuthenticatedStateCommand {
 
    Arguments:  quota root
 
-   Data:       untagged responses: NAME
+   Data:       untagged responses: QUOTA
 
    Result:     OK - getquota completed
                NO - getquota  error:  no  such  quota  root,  permission
                denied
                BAD - command unknown or arguments invalid
 
-The GETQUOTA command takes the name of a quota root and returns the quota root's resource usage and limits in an untagged NAME response.
+The GETQUOTA command takes the name of a quota root and returns the quota root's resource usage and limits in an untagged QUOTA response.
 
    Example:    C: A003 GETQUOTA ""
-               S: * NAME "" (STORAGE 10 512)
+               S: * QUOTA "" (STORAGE 10 512)
                S: A003 OK Getquota completed
 
-5.1. NAME Response
+5.1. QUOTA Response
 
    Data:       quota root name
                list of resource names, usages, and limits
@@ -121,6 +88,6 @@ The name is followed by a S-expression format list of the resource usage and lim
 
 Resources not named in the list are not limited in the quota root. Thus, an empty list means there are no administrative resource limits in the quota root.
 
-      Example:    S: * NAME "" (STORAGE 10 512)
+      Example:    S: * QUOTA "" (STORAGE 10 512)
 
 */
