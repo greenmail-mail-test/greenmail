@@ -467,10 +467,11 @@ public class GreenMail extends ConfiguredGreenMail {
 
     private String getUserBaseMailboxName(ImapHostManager imapHostManager, GreenMailUser user) throws FolderException {
         String inbox = imapHostManager.getInbox(user).getFullName();
-        if (!inbox.toUpperCase(Locale.ROOT).endsWith(ImapConstants.INBOX_NAME)) {
+        String inboxSuffix = ImapConstants.HIERARCHY_DELIMITER + ImapConstants.INBOX_NAME;
+        if (!inbox.toUpperCase(Locale.ROOT).endsWith(inboxSuffix)) {
             throw new IllegalStateException("Mail folder '" + inbox + "' is not expected " + ImapConstants.INBOX_NAME + " folder");
         }
-        return inbox.substring(0, inbox.length() - ImapConstants.INBOX_NAME.length());
+        return inbox.substring(0, inbox.length() - inboxSuffix.length());
     }
 
     /**

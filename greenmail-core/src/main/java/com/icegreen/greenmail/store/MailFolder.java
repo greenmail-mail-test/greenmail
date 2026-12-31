@@ -17,11 +17,9 @@ import java.util.Date;
 import java.util.List;
 
 /**
- * Represents a mailbox within an {@link com.icegreen.greenmail.store.Store}.
- * May provide storage for MovingMessage objects, or be a non-selectable placeholder in the
- * Mailbox hierarchy.
- * TODO this is a "grown" interface, which needs some more design and thought re:
- * how it will fit in with the other mail storage in James.
+ * Represents a mailbox within a {@link com.icegreen.greenmail.store.Store}.
+ * May provide storage for {@link MovingMessage} / {@link MimeMessage} objects, or be a
+ * non-selectable placeholder in the mailbox hierarchy (RFC 3501 §§5.1, 7.2.2).
  *
  * @author <a href="mailto:darrell@apache.org">Darrell DeBoer</a>
  */
@@ -42,9 +40,9 @@ public interface MailFolder {
     /**
      * Permanent flags are those which the client can add or remove from the
      * message flags permanently; that is, concurrent and subsequent
-     * sessions will see any change in permanent flags
+     * sessions will see any change in permanent flags.
      *
-     * @see <a href="https://datatracker.ietf.org/doc/html/rfc3501#page-12">rfc3501#page-12</a>
+     * @see <a href="https://datatracker.ietf.org/doc/html/rfc3501#section-7.1">RFC 3501 §7.1</a>
      *
      * @return the permanent (persisting across sessions) flags
      */
@@ -63,7 +61,10 @@ public interface MailFolder {
     boolean isSelectable();
 
     /**
-     * {@inheritDoc}
+     * Returns the predicted next unique identifier value to be assigned to a new message
+     * in this mailbox (RFC 3501 §§2.3.1.1, 7.1).
+     *
+     * @return the strictly ascending unsigned 32-bit next UID value
      */
     long getUIDNext();
 

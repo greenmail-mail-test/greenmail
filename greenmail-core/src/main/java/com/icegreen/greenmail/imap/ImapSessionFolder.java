@@ -308,7 +308,7 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
             return 0;
         }
         // Read message count outside pendingUpdatesLock to match HierarchicalFolder lock ordering
-        // (mailMessages -> _mailboxListeners -> pendingUpdatesLock) and avoid deadlock.
+        // (mailMessages -> mailboxListeners -> pendingUpdatesLock) and avoid deadlock.
         int currentCount = currentFolder.getMessageCount();
         synchronized (pendingUpdatesLock) {
             return currentCount + expungedMsns.size();

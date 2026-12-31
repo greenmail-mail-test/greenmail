@@ -97,8 +97,8 @@ public class FolderException extends Exception {
     }
 
     public boolean isRemote() {
-        return status.equals(ALREADY_EXISTS_REMOTELY)
-                || status.equals(IF_CREATED_REMOTE);
+        return ALREADY_EXISTS_REMOTELY.equals(status)
+                || IF_CREATED_REMOTE.equals(status);
     }
 
     public String getResponseCode() {
