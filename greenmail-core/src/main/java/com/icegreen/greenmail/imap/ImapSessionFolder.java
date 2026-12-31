@@ -486,7 +486,11 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
     @Override
     public long copyMessage(long uid, MailFolder toFolder) throws FolderException {
-        return folder.copyMessage(uid, toFolder);
+        MailFolder currentFolder = folder;
+        if (currentFolder == null) {
+            throw new FolderException("No mailbox selected.");
+        }
+        return currentFolder.copyMessage(uid, toFolder);
     }
 
     @Override
