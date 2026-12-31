@@ -25,7 +25,14 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.StringJoiner;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -132,8 +139,10 @@ public abstract class SearchTermBuilder {
                 builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.SEEN, false));
                 break;
             case KEYWORD:
+                builder = createKeywordSearchTermBuilder(true);
+                break;
             case UNKEYWORD:
-                builder = createKeywordSearchTermBuilder(key);
+                builder = createKeywordSearchTermBuilder(false);
                 break;
             case SEQUENCE_SET:
                 builder = createSequenceSetTermBuilder();
@@ -342,7 +351,7 @@ public abstract class SearchTermBuilder {
         return new FlagTerm(new Flags(flag), value);
     }
 
-    private static SearchTermBuilder createKeywordSearchTermBuilder(final SearchKey key) {
+    private static SearchTermBuilder createKeywordSearchTermBuilder(final boolean match) {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
@@ -352,7 +361,7 @@ public abstract class SearchTermBuilder {
                 }
                 Flags flags = new Flags();
                 flags.add(keyword);
-                return new FlagTerm(flags, key == SearchKey.KEYWORD);
+                return new FlagTerm(flags, match);
             }
         };
     }

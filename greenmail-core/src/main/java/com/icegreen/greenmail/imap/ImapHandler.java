@@ -16,7 +16,10 @@ import com.icegreen.greenmail.util.ServerSetup;
 
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
-import java.io.*;
+import java.io.BufferedInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.Socket;
 import java.net.SocketException;
 
@@ -149,8 +152,9 @@ public class ImapHandler extends AbstractSocketProtocolHandler implements ImapCo
                 return;
             }
 
-            while (!isQuitting() && requestHandler.handleRequest(ins, outs, currentSession)) {
-                // Continue to handle requests
+            boolean active = true;
+            while (!isQuitting() && active) {
+                active = requestHandler.handleRequest(ins, outs, currentSession);
             }
         } catch (SSLException e) {
             if (!isQuitting()) {

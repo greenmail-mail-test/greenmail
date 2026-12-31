@@ -328,7 +328,7 @@ public abstract class AbstractServer extends Thread implements Service {
             //it's possible that the thread exits between the lines keepRunning=false and interrupt above
             log.warn("Got interrupted while stopping {}", this, e);
 
-            Thread.currentThread().interrupt();
+            currentThread().interrupt();
         }
     }
 

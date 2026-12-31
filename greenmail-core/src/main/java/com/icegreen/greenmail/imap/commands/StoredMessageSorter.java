@@ -194,7 +194,8 @@ class StoredMessageSorter implements Comparator<StoredMessage> {
         // Step 1: Convert tabs/continuations to SP and collapse multiple spaces to a single SP.
         String s = WHITESPACE_NORMALIZE.matcher(subject).replaceAll(" ");
 
-        while (true) {
+        boolean repeat;
+        do {
             // Step 2: Remove trailing subj-trailer ("(fwd)" / WSP).
             while (true) {
                 if (s.endsWith(" ")) {
@@ -207,35 +208,38 @@ class StoredMessageSorter implements Comparator<StoredMessage> {
             }
 
             // Steps 3, 4, 5: Remove subj-leader / non-emptying subj-blob repeatedly.
-            while (true) {
+            boolean stripped;
+            do {
+                stripped = false;
                 if (s.startsWith(" ")) {
                     s = s.substring(1);
-                    continue;
-                }
-                Matcher lm = LEADER_PATTERN.matcher(s);
-                if (lm.find()) {
-                    s = s.substring(lm.end());
-                    continue;
-                }
-                Matcher bm = BLOB_PATTERN.matcher(s);
-                if (bm.find()) {
-                    String remaining = s.substring(bm.end());
-                    if (!remaining.isEmpty()) {
-                        s = remaining;
-                        continue;
+                    stripped = true;
+                } else {
+                    Matcher lm = LEADER_PATTERN.matcher(s);
+                    if (lm.find()) {
+                        s = s.substring(lm.end());
+                        stripped = true;
+                    } else {
+                        Matcher bm = BLOB_PATTERN.matcher(s);
+                        if (bm.find()) {
+                            String remaining = s.substring(bm.end());
+                            if (!remaining.isEmpty()) {
+                                s = remaining;
+                                stripped = true;
+                            }
+                        }
                     }
                 }
-                break;
-            }
+            } while (stripped);
 
             // Step 6: Unwrap "[fwd: ...]" and repeat from Step 2.
             if (s.length() >= 6 && s.regionMatches(true, 0, "[fwd:", 0, 5) && s.endsWith("]")) {
                 s = s.substring(5, s.length() - 1);
-                continue;
+                repeat = true;
+            } else {
+                repeat = false;
             }
-
-            break;
-        }
+        } while (repeat);
         return s;
     }
 }

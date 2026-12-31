@@ -188,21 +188,21 @@
             <minimumTokens>100</minimumTokens>
             <targetJdk>1.8</targetJdk>
             <analysisCache>true</analysisCache>
+            <printFailingErrors>true</printFailingErrors>
           </configuration>
         </plugin>
         <plugin>
           <artifactId>maven-javadoc-plugin</artifactId>
           <version>3.12.0</version>
           <configuration>
+            <!-- Java 8 API links are automatically added via -linkoffline by detectJavaApiLink=true -->
             <links>
-              <link>https://docs.oracle.com/javase/8/docs/api/</link>
               <link>https://jakarta.ee/specifications/mail/2.1/apidocs/</link>
               <link>https://jakarta.ee/specifications/activation/2.1/apidocs/</link>
               <link>https://jakarta.ee/specifications/servlet/6.0/apidocs/</link>
               <link>https://junit.org/junit4/javadoc/latest/</link>
-              <link>https://junit.org/junit5/docs/current/api/</link>
+              <link>https://docs.junit.org/${junit5.version}/api/</link>
             </links>
-            <failOnError>false</failOnError>
           </configuration>
         </plugin>
         <plugin>

@@ -76,7 +76,7 @@ public class DataCommand extends SmtpCommand {
                 conn.getServerGreetingsName() + "; " +
                 RFC_5322_DATE_TIME.format(ZonedDateTime.now()) + "\r\n";
 
-            try (final InputStream messageIs = conn.readData(initialContent.getBytes(StandardCharsets.UTF_8))) {
+            try (InputStream messageIs = conn.readData(initialContent.getBytes(StandardCharsets.UTF_8))) {
                 if (messageIs == null) {
                     conn.quit();
                     return;

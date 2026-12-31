@@ -16,7 +16,7 @@ import static java.lang.String.format;
  * @param <K> the type of keys maintained by this map
  * @param <V> the type of mapped values
  *
- * @author Raimund Klein <raimund.klein@gmx.de>
+ * @author Raimund Klein &lt;raimund.klein@gmx.de&gt;
  */
 public class MaxSizeLinkedHashMap<K, V> extends LinkedHashMap<K, V> {
     static final long serialVersionUID = 7736880402696612355L;

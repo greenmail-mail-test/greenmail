@@ -11,6 +11,7 @@ package com.icegreen.greenmail.util;
  * The ports for the various protocols are the default ones plus an offset which is 3000.
  * I.e.
  * <table>
+ * <caption>Default test protocol ports (offset by 3000)</caption>
  * <tr><td>smtp</td><td>3025</td></tr>
  * <tr><td>smtps</td><td>3465</td></tr>
  * <tr><td>pop3</td><td>3110</td></tr>
@@ -18,10 +19,11 @@ package com.icegreen.greenmail.util;
  * <tr><td>imap</td><td>3143</td></tr>
  * <tr><td>imaps</td><td>3993</td></tr>
  * </table>
- * Use {@link ServerSetup} for default ports
+ * Use {@link ServerSetup} for default ports.
+ *
  * @author Wael Chatila
  * @since Jan 28, 2006
- * {@link ServerSetup}
+ * @see ServerSetup
  */
 public class ServerSetupTest {
     public static final int portOffset = 3000;

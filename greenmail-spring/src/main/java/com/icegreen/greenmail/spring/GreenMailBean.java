@@ -410,6 +410,15 @@ public class GreenMailBean implements InitializingBean, DisposableBean, BeanName
     }
 
     /**
+     * Getter for the Spring bean name.
+     *
+     * @return the bean name, or {@code null} if not set.
+     */
+    public String getBeanName() {
+        return name;
+    }
+
+    /**
      * Timeout to wait for server startup in millis
      *
      * @return Value for property 'serverStartupTimeout'

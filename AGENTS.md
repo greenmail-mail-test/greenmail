@@ -32,8 +32,8 @@
 
 ### Code quality
 - `maven-compiler-plugin` runs with `-Xlint`, warnings, and deprecation warnings enabled
-- PMD plugin is configured in `<pluginManagement>` in `pom.xml` (`./mvnw pmd:check`; not bound to the default lifecycle or CI)
-- Check Javadoc locally with `./mvnw javadoc:javadoc` (Javadoc JAR generation is attached in the `release` profile, which also invokes `maven-gpg-plugin:sign` during `verify`; use `./mvnw verify -Prelease -Dgpg.skip=true` to test the profile locally)
+- PMD (`./mvnw pmd:check`) and Javadoc (`./mvnw javadoc:javadoc`, failing on Javadoc errors by default) are configured in `<pluginManagement>` in `pom.xml` and gated in CI (not bound to the default local lifecycle)
+- Javadoc JAR generation is attached in the `release` profile, which also invokes `maven-gpg-plugin:sign` during `verify`; use `./mvnw verify -Prelease -Dgpg.skip=true` to test the profile locally
 
 ## Architecture Overview
 
@@ -137,6 +137,6 @@ Before implementing changes, review [CONTRIBUTING.md](CONTRIBUTING.md):
 ## CI/CD
 
 The CI pipeline in `.github/workflows/ci.yml`:
-- Runs on Ubuntu across Java 11, 17, 21, and 25 with `-Pdocker` enabled (plus an optional manual `workflow_dispatch` Windows Java 25 job without `-Pdocker`)
+- Runs on Ubuntu across Java 11, 17, 21, and 25 with `-Pdocker` enabled (plus an optional manual `workflow_dispatch` Windows Java 25 job without `-Pdocker`), followed by `javadoc:javadoc` and `pmd:check` gates
 - Runs on push to `master`, `releases/2.0.x`, `releases/1.6.x`, and all PRs (ignoring `**/*.md` and `docs/**` changes)
 - Uses Maven caching for faster builds

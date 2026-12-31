@@ -417,7 +417,7 @@ public class GreenMailUtil {
      * @param quota the quota.
      */
     public static void setQuota(final GreenMailUser user, final Quota quota) {
-        Session session = GreenMailUtil.getSession(ServerSetupTest.IMAP);
+        Session session = getSession(ServerSetupTest.IMAP);
         try {
             Store store = session.getStore("imap");
             store.connect(user.getEmail(), user.getPassword());
@@ -440,7 +440,7 @@ public class GreenMailUtil {
      * @return array of current quotas, or an empty array if not set.
      */
     public static Quota[] getQuota(final GreenMailUser user, final String quotaRoot) {
-        Session session = GreenMailUtil.getSession(ServerSetupTest.IMAP);
+        Session session = getSession(ServerSetupTest.IMAP);
         try {
             Store store = session.getStore("imap");
             store.connect(user.getEmail(), user.getPassword());
