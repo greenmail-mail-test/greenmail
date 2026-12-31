@@ -9,20 +9,24 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.FolderListener;
+import com.icegreen.greenmail.store.StoredMessage;
 
 import jakarta.mail.Flags;
 
+import java.util.List;
 
 /**
- * Handles processing for the STORE imap command.
+ * Handles processing for the {@code STORE} and {@code UID STORE} IMAP commands
+ * (<a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.6">RFC 3501 §6.4.6</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8">RFC 3501 §6.4.8</a>).
  *
  * @author Darrell DeBoer <darrell@apache.org>
  */
 class StoreCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "STORE";
-    public static final String ARGS = "<Message-set> ['+'|'-']FLAG[.SILENT] <flag-list>";
+    public static final String ARGS = "<message-set> ['+'|'-']FLAGS[.SILENT] (<flag-list> | <flag>+)";
 
-    private final StoreCommandParser storeParser = new StoreCommandParser();
+    private static final StoreCommandParser STORE_PARSER = new StoreCommandParser();
 
     StoreCommand() {
         super(NAME, ARGS);
@@ -42,103 +46,185 @@ class StoreCommand extends SelectedStateCommand implements UidEnabledCommand {
                           ImapSession session,
                           boolean useUids)
             throws ProtocolException, FolderException {
-        IdRange[] idSet = storeParser.parseIdRange(request);
-        StoreDirective directive = storeParser.storeDirective(request);
-        Flags flags = storeParser.flagList(request);
-        storeParser.endLine(request);
+        IdRange[] idSet = STORE_PARSER.parseIdRange(request);
+        StoreDirective directive = STORE_PARSER.storeDirective(request);
+        Flags flags = STORE_PARSER.storeFlags(request);
+        STORE_PARSER.endLine(request);
 
-        ImapSessionFolder mailbox = session.getSelected();
+        if (isSessionClosing(session)) {
+            return;
+        }
+        ImapSessionFolder mailbox = requireSelectedFolder(session);
+        ImapSessionFolder.MessageSnapshot snapshot = mailbox.captureSnapshot();
+        if (snapshot == null) {
+            throw new FolderException("No mailbox selected.");
+        }
+
+        int visibleMessageCount = snapshot.getVisibleMessageCount();
         if (!useUids) {
-            validateMsnSequenceSet(idSet, mailbox);
+            validateMsnSequenceSet(idSet, visibleMessageCount);
         }
         if (mailbox.isReadonly()) {
             response.commandFailed(responseCommand(useUids), "Mailbox selected read only.");
             return;
         }
-//        IdRange[] uidSet;
-//        if (useUids) {
-//           uidSet = idSet;
-//        } else {
-//            uidSet = mailbox.msnsToUids(idSet);
-//        }
-//        if (directive.getSign() < 0) {
-//            mailbox.setFlags(flags, false, uidSet, directive.isSilent());
-//        }
-//        else if (directive.getSign() > 0) {
-//            mailbox.setFlags(flags, true, uidSet, directive.isSilent());
-//        }
-//        else {
-//            mailbox.replaceFlags(flags, uidSet, directive.isSilent());
-//        }
 
-        FolderListener silentListener = null;
-        if (directive.isSilent()) {
-            silentListener = mailbox;
-        }
+        FolderListener silentListener = directive.isSilent() ? mailbox : null;
+        List<StoredMessage> messages = snapshot.getMessages();
+        for (int i = 0; i < messages.size(); i++) {
+            long uid = messages.get(i).getUid();
+            int clientMsn = snapshot.getClientMsn(i);
+            // For non-UID STORE, '*' refers to the session's client-visible last MSN (visibleMessageCount),
+            // NOT the last surviving message when the tail was expunged by another session.
+            boolean isLastMessage = useUids ? (i == messages.size() - 1) : (clientMsn == visibleMessageCount);
 
-        // TODO do this in one hit.
-        long[] uids = mailbox.getMessageUids();
-        for (int i = 0; i < uids.length; i++) {
-            long uid = uids[i];
-            int msn = mailbox.getMsn(uid);
-            boolean isLastMessage = i == uids.length - 1;
-
-            if (includes(idSet, useUids ? uid : msn, isLastMessage)) {
-                if (directive.getSign() < 0) {
-                    mailbox.setFlags(flags, false, uid, silentListener, useUids);
-                } else if (directive.getSign() > 0) {
-                    mailbox.setFlags(flags, true, uid, silentListener, useUids);
-                } else {
-                    mailbox.replaceFlags(flags, uid, silentListener, useUids);
-                }
+            if (includes(idSet, useUids ? uid : clientMsn, isLastMessage)) {
+                applyStoreDirective(mailbox, directive, flags, uid, silentListener, useUids);
             }
         }
 
+        if (isSessionClosing(session)) {
+            return;
+        }
+        // RFC 3501 §7.4.1: EXPUNGE MUST NOT be sent during STORE; UID STORE MAY emit EXPUNGE
+        // after FETCH responses (which already carry pre-EXPUNGE client-visible MSNs).
         boolean omitExpunged = !useUids;
         session.unsolicitedResponses(response, omitExpunged);
         response.commandComplete(responseCommand(useUids));
     }
 
-    private static class StoreCommandParser extends CommandParser {
-        StoreDirective storeDirective(ImapRequestLineReader request) throws ProtocolException {
-            int sign = 0;
-            boolean silent;
-
-            char next = request.nextWordChar();
-            if (next == '+') {
-                sign = 1;
-                request.consume();
-            } else if (next == '-') {
-                sign = -1;
-                request.consume();
-            } // else default 0
-
-            String directive = consumeWord(request, new NoopCharValidator());
-            if ("FLAGS".equalsIgnoreCase(directive)) {
-                silent = false;
-            } else if ("FLAGS.SILENT".equalsIgnoreCase(directive)) {
-                silent = true;
-            } else {
-                throw new ProtocolException("Invalid Store Directive: '" + directive + '\'');
+    private static void applyStoreDirective(ImapSessionFolder mailbox,
+                                            StoreDirective directive,
+                                            Flags flags,
+                                            long uid,
+                                            FolderListener silentListener,
+                                            boolean useUids) throws FolderException {
+        try {
+            switch (directive.getOperation()) {
+                case REMOVE:
+                    mailbox.setFlags(flags, false, uid, silentListener, useUids);
+                    break;
+                case ADD:
+                    mailbox.setFlags(flags, true, uid, silentListener, useUids);
+                    break;
+                case REPLACE:
+                    mailbox.replaceFlags(flags, uid, silentListener, useUids);
+                    break;
             }
-            return new StoreDirective(sign, silent);
+        } catch (FolderException e) {
+            if (mailbox.getUnderlyingFolder() != null && mailbox.getMessage(uid) == null) {
+                // Message was expunged concurrently by another session; per RFC 2180 §4.1.1 /
+                // RFC 3501 §6.4.6, skip expunged messages without failing the STORE command.
+                return;
+            }
+            throw e;
         }
     }
 
-    private static class StoreDirective {
-        private int sign;
-        private boolean silent;
+    private enum StoreOperation {
+        REPLACE,
+        ADD,
+        REMOVE
+    }
 
-        public StoreDirective(int sign, boolean silent) {
-            this.sign = sign;
+    private static class StoreCommandParser extends CommandParser {
+        private final CharacterValidator atomValidator = new AtomCharValidator();
+
+        /**
+         * Parses the RFC 3501 §9 store data item name: {@code ["+" / "-"] "FLAGS" [".SILENT"]}.
+         */
+        StoreDirective storeDirective(ImapRequestLineReader request) throws ProtocolException {
+            String rawDirective = consumeWord(request, atomValidator);
+            if (rawDirective.isEmpty()) {
+                throw new ProtocolException("Missing Store Directive");
+            }
+
+            StoreOperation operation = StoreOperation.REPLACE;
+            String baseDirective = rawDirective;
+            char first = rawDirective.charAt(0);
+            if (first == '+') {
+                operation = StoreOperation.ADD;
+                baseDirective = rawDirective.substring(1);
+            } else if (first == '-') {
+                operation = StoreOperation.REMOVE;
+                baseDirective = rawDirective.substring(1);
+            }
+
+            boolean silent;
+            if ("FLAGS".equalsIgnoreCase(baseDirective)) {
+                silent = false;
+            } else if ("FLAGS.SILENT".equalsIgnoreCase(baseDirective)) {
+                silent = true;
+            } else {
+                throw new ProtocolException("Invalid Store Directive: '" + rawDirective + '\'');
+            }
+            return new StoreDirective(operation, silent);
+        }
+
+        /**
+         * Parses the RFC 3501 §9 store flag value: {@code flag-list / (flag *(SP flag))}.
+         */
+        Flags storeFlags(ImapRequestLineReader request) throws ProtocolException {
+            char next = request.nextWordChar();
+            if (isCrOrLf(next)) {
+                throw new ProtocolException("Missing flag list");
+            }
+            if (next == '(') {
+                return flagList(request);
+            }
+
+            Flags flags = new Flags();
+            while (true) {
+                String flagToken = consumeUnparenthesizedFlagToken(request);
+                setFlag(flagToken, flags);
+
+                char after = request.nextChar();
+                if (isCrOrLf(after)) {
+                    return flags;
+                }
+                if (after != ' ') {
+                    throw new ProtocolException("Expected space or end-of-line after flag, found: '" + after + '\'');
+                }
+                request.consume();
+                char peek = request.nextChar();
+                if (isCrOrLf(peek)) {
+                    throw new ProtocolException("Unexpected trailing space after flag list");
+                }
+                if (peek == ' ') {
+                    throw new ProtocolException("Unexpected consecutive space in flag list");
+                }
+            }
+        }
+
+        private String consumeUnparenthesizedFlagToken(ImapRequestLineReader request) throws ProtocolException {
+            StringBuilder token = new StringBuilder();
+            char next = request.nextChar();
+            while (next != ' ' && next != '\r' && next != '\n') {
+                if (token.length() >= MAX_TOKEN_LENGTH) {
+                    throw new ProtocolException("Flag token exceeds maximum length of " + MAX_TOKEN_LENGTH + " characters");
+                }
+                token.append(next);
+                request.consume();
+                next = request.nextChar();
+            }
+            return token.toString();
+        }
+    }
+
+    private static final class StoreDirective {
+        private final StoreOperation operation;
+        private final boolean silent;
+
+        StoreDirective(StoreOperation operation, boolean silent) {
+            this.operation = operation;
             this.silent = silent;
         }
 
-        public int getSign() {
-            return sign;
+        StoreOperation getOperation() {
+            return operation;
         }
 
-        public boolean isSilent() {
+        boolean isSilent() {
             return silent;
         }
     }
