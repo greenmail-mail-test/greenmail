@@ -454,15 +454,35 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     @Override
     public long copyMessage(long uid, MailFolder toFolder)
             throws FolderException {
-        StoredMessage originalMessage = getMessage(uid);
-        MimeMessage newMime;
-        try {
-            newMime = new MimeMessage(originalMessage.getMimeMessage());
-        } catch (MessagingException e) {
-            throw new FolderException("Can not copy message " + uid + " to folder " + toFolder, e);
+        if (toFolder == null) {
+            throw new FolderException("Destination folder is null");
+        }
+        final MimeMessage newMime;
+        final Flags copiedFlags;
+        final Date copiedDate;
+        // Snapshot the source message, flags, and received date under mailMessages so concurrent
+        // flag updates or expunges cannot race with MimeMessage copying; release mailMessages
+        // before appending to toFolder to avoid AB-BA deadlocks across bidirectional COPY.
+        synchronized (mailMessages) {
+            StoredMessage originalMessage = getMessage(uid);
+            if (originalMessage == null) {
+                throw new FolderException("No such message with uid " + uid + " in folder " + name);
+            }
+            copiedFlags = originalMessage.getFlags();
+            Date originalDate = originalMessage.getReceivedDate();
+            copiedDate = originalDate != null ? new Date(originalDate.getTime()) : null;
+            try {
+                newMime = new MimeMessage(originalMessage.getMimeMessage());
+            } catch (MessagingException e) {
+                throw new FolderException("Can not copy message " + uid + " to folder " + toFolder.getName(), e);
+            }
         }
 
-        return toFolder.appendMessage(newMime, originalMessage.getFlags(), originalMessage.getReceivedDate());
+        try {
+            return toFolder.appendMessage(newMime, copiedFlags, copiedDate);
+        } catch (IllegalStateException e) {
+            throw new FolderException("Can not copy message " + uid + " to folder " + toFolder.getName(), e);
+        }
     }
 
     @Override
