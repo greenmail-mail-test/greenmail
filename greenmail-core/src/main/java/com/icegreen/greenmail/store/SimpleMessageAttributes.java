@@ -7,7 +7,6 @@
 package com.icegreen.greenmail.store;
 
 import com.icegreen.greenmail.mail.MailAddress;
-import org.eclipse.angus.mail.imap.protocol.INTERNALDATE;
 import jakarta.mail.BodyPart;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.*;
@@ -18,6 +17,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
@@ -43,6 +45,8 @@ public class SimpleMessageAttributes
     private static final String RB = ")";
     private static final String MULTIPART = "MULTIPART";
     private static final String MESSAGE = "MESSAGE";
+    private static final DateTimeFormatter INTERNAL_DATE_FORMATTER =
+            DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss Z", Locale.US);
 
     private int uid;
     private int messageSequenceNumber;
@@ -80,9 +84,9 @@ public class SimpleMessageAttributes
     SimpleMessageAttributes(MimeMessage msg, Date receivedDate) throws MessagingException {
         Date sentDate = getSentDate(msg, receivedDate);
 
-        if(null != receivedDate) {
+        if (null != receivedDate) {
             this.receivedDate = receivedDate;
-            receivedDateString = INTERNALDATE.format(receivedDate);
+            receivedDateString = formatInternalDate(receivedDate);
         }
         if(null != sentDate) {
             sentDateEnvelopeString = new MailDateFormat().format(sentDate);
@@ -321,8 +325,7 @@ public class SimpleMessageAttributes
         }
         response.add(SP);
         if (messageID != null && messageID.length > 0) {
-            messageID[0] = escapeHeader(messageID[0]);
-            response.add(Q + messageID[0] + Q);
+            response.add(Q + escapeHeader(messageID[0]) + Q);
         } else {
             response.add(NIL);
         }
@@ -642,6 +645,15 @@ public class SimpleMessageAttributes
     @Override
     public Date getReceivedDate() {
         return receivedDate;
+    }
+
+    /**
+     * Formats an IMAP {@code INTERNALDATE} value per RFC 3501 §9 ({@code dd-MMM-yyyy HH:mm:ss ±hhmm})
+     * using {@link Locale#US} English month abbreviations and the current system default timezone.
+     */
+    public static String formatInternalDate(Date date) {
+        return INTERNAL_DATE_FORMATTER.format(
+                ZonedDateTime.ofInstant(date.toInstant(), ZoneId.systemDefault()));
     }
 
     @Override
