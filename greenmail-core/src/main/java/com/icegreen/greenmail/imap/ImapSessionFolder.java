@@ -469,25 +469,35 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
     }
 
     /**
-     * Evaluates {@code searchTerm} against a pre-captured {@link MessageSnapshot}.
+     * Evaluates {@code searchTerm} against a pre-captured {@link MessageSnapshot}, returning each
+     * matched {@link StoredMessage} paired with its pre-EXPUNGE client-visible MSN in ascending
+     * mailbox order.
      */
-    public static long[] search(MessageSnapshot snapshot, SearchTerm searchTerm, boolean useUids) {
+    public static List<MatchedMessage> matchMessages(MessageSnapshot snapshot, SearchTerm searchTerm) {
         List<StoredMessage> messages = snapshot.getMessages();
         int visibleCount = snapshot.getVisibleMessageCount();
-        List<Long> matchedIds = new ArrayList<>();
+        List<MatchedMessage> matched = new ArrayList<>();
         for (int i = 0; i < messages.size(); i++) {
             StoredMessage mailMessage = messages.get(i);
             int adjustedMsn = snapshot.getClientMsn(i);
             boolean isLastMsn = adjustedMsn == visibleCount;
             boolean isLastUid = i == messages.size() - 1;
             if (mailMessage.match(searchTerm, adjustedMsn, isLastMsn, isLastUid)) {
-                matchedIds.add(useUids ? mailMessage.getUid() : (long) adjustedMsn);
+                matched.add(new MatchedMessage(mailMessage, adjustedMsn));
             }
         }
+        return matched;
+    }
 
-        long[] result = new long[matchedIds.size()];
+    /**
+     * Evaluates {@code searchTerm} against a pre-captured {@link MessageSnapshot}.
+     */
+    public static long[] search(MessageSnapshot snapshot, SearchTerm searchTerm, boolean useUids) {
+        List<MatchedMessage> matched = matchMessages(snapshot, searchTerm);
+        long[] result = new long[matched.size()];
         for (int i = 0; i < result.length; i++) {
-            result[i] = matchedIds.get(i);
+            MatchedMessage entry = matched.get(i);
+            result[i] = useUids ? entry.getMessage().getUid() : (long) entry.getClientMsn();
         }
         return result;
     }
@@ -624,6 +634,28 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
 
         public int getClientMsn(int index) {
             return adjustMsnForExpunged(index + 1, expungedMsns);
+        }
+    }
+
+    /**
+     * A {@link StoredMessage} matched against a {@link MessageSnapshot}, paired with its
+     * session-consistent pre-EXPUNGE message sequence number.
+     */
+    public static final class MatchedMessage {
+        private final StoredMessage message;
+        private final int clientMsn;
+
+        MatchedMessage(StoredMessage message, int clientMsn) {
+            this.message = message;
+            this.clientMsn = clientMsn;
+        }
+
+        public StoredMessage getMessage() {
+            return message;
+        }
+
+        public int getClientMsn() {
+            return clientMsn;
         }
     }
 
