@@ -385,8 +385,8 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         if (part instanceof MimePart) {
             Charset charset = part instanceof MimeMessage
                 ? headerCharset((MimeMessage) part)
-                : (Boolean.getBoolean("mail.mime.allowutf8")
-                    ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1);
+                : Boolean.getBoolean("mail.mime.allowutf8")
+                    ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
             return serializeHeaderLines(((MimePart) part).getAllHeaderLines(), charset);
         }
         byte[] all = writePartToBytes(part);
@@ -943,7 +943,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             if (isWireAtom(name)) {
                 out.append(name);
             } else if (isWireQuotedSafe(name)) {
-                out.append('"').append(CommandParser.escapeQuotedSpecials(name)).append('"');
+                out.append('"').append(escapeQuotedSpecials(name)).append('"');
             } else {
                 // Literal framing keeps 8-bit octets RFC-3501-valid and prevents CR/LF line injection.
                 byte[] bytes = name.getBytes(EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);

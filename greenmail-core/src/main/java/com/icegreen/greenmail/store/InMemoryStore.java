@@ -149,7 +149,7 @@ public class InMemoryStore
             throw new FolderException("Invalid target mailbox name " + newName);
         }
 
-        String[] path = newName.split('\\' + ImapConstants.HIERARCHY_DELIMITER, -1);
+        String[] path = newName.split('\\' + HIERARCHY_DELIMITER, -1);
         for (String segment : path) {
             if (segment.isEmpty()) {
                 throw new FolderException("Invalid target mailbox name " + newName);

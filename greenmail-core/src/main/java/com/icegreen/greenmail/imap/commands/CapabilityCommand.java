@@ -14,15 +14,24 @@ import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
 
 /**
- * Handles processing for the CAPABILITY imap command.
+ * Handles processing for the {@code CAPABILITY} IMAP command
+ * (<a href="https://www.rfc-editor.org/rfc/rfc3501#section-6.1.1">RFC 3501 §§6.1.1, 7.2.1</a>).
+ * <p>
+ * Advertises {@code IMAP4rev1} plus GreenMail's supported extensions:
+ * {@code LITERAL+} (RFC 2088), {@code UIDPLUS} (RFC 4315), {@code SORT} (RFC 5256),
+ * {@code IDLE} (RFC 2177), {@code MOVE} (RFC 6851), {@code SASL-IR} (RFC 4959),
+ * {@code AUTH=XOAUTH2}, and conditionally {@code QUOTA} (RFC 2087) and {@code STARTTLS} (RFC 2595).
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 class CapabilityCommand extends CommandTemplate {
     public static final String NAME = "CAPABILITY";
     public static final String ARGS = null;
 
-    public static final String CAPABILITIES = "LITERAL+" + SP + "UIDPLUS"
+    static final String LITERAL_PLUS_CAPABILITY = "LITERAL+";
+    static final String UIDPLUS_CAPABILITY = "UIDPLUS";
+
+    public static final String CAPABILITIES = LITERAL_PLUS_CAPABILITY + SP + UIDPLUS_CAPABILITY
         + SP + SortCommand.CAPABILITY
         + SP + IdleCommand.CAPABILITY
         + SP + MoveCommand.CAPABILITY

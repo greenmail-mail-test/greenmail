@@ -16,7 +16,7 @@ import jakarta.mail.Flags;
 import java.util.List;
 
 /**
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public final class ImapSessionImpl implements ImapSession {
     private volatile ImapSessionState state = ImapSessionState.NON_AUTHENTICATED;

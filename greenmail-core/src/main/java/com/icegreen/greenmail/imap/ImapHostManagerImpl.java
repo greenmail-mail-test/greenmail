@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * An initial implementation of an ImapHost. By default, uses,
  * the {@link com.icegreen.greenmail.store.InMemoryStore} implementation of {@link com.icegreen.greenmail.store.Store}.
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public class ImapHostManagerImpl
     implements ImapHostManager, ImapConstants {

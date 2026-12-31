@@ -20,7 +20,7 @@ import java.io.OutputStream;
 import java.net.SocketTimeoutException;
 
 /**
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public final class ImapRequestHandler {
     static final int MAX_DRAIN_LINE_LENGTH = 65536;

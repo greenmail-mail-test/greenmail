@@ -210,7 +210,7 @@ public abstract class SearchTermBuilder {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                long size = SearchTermBuilder.parseSize(getParameters());
+                long size = parseSize(getParameters());
                 if (size <= Integer.MAX_VALUE) {
                     return new SizeTerm(comparison, (int) size);
                 }

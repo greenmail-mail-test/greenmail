@@ -5,6 +5,7 @@ import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.util.GreenMailUtil;
+import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
@@ -14,18 +15,25 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Protocol tests for IMAP CAPABILITY command (RFC 3501 §§6.1.1, 7.2.1, 7.4.1, 9; RFC 2595; RFC 2087; RFC 4959).
+ * Protocol tests for IMAP CAPABILITY command (RFC 3501 §§6.1.1, 7.2.1, 7.4.1, 9;
+ * RFC 2088; RFC 2177; RFC 2595; RFC 2087; RFC 4315; RFC 4959; RFC 5256; RFC 6851).
  */
 public class CapabilityCommandTest {
     private static final String CRLF = "\r\n";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(new ServerSetup[]{
+        ServerSetupTest.SMTP.dynamicPort(),
+        ServerSetupTest.IMAP.dynamicPort(),
+        ServerSetupTest.IMAPS.dynamicPort()
+    });
 
     @Test
     public void capabilityListsExactSupportedTokensAcrossSessionStates() throws Exception {
@@ -203,6 +211,89 @@ public class CapabilityCommandTest {
             assertThat(select).anyMatch(line -> line.equals("* 1 RECENT"));
             assertThat(select.get(select.size() - 1)).startsWith("a4 OK [READ-WRITE]");
         }
+    }
+
+    @Test
+    public void capabilityOmitsStartTlsOnImapsAndAfterStartTlsUpgrade() throws Exception {
+        // IMAPS (implicit TLS): STARTTLS must be omitted even in NON_AUTHENTICATED state
+        try (ImapTestClient imapsClient = ImapTestClient.connectSsl(greenMail.getImaps())) {
+            assertThat(imapsClient.readGreeting()).startsWith("* OK");
+            List<String> imapsCaps = imapsClient.command("a1", "CAPABILITY");
+            assertThat(imapsCaps).hasSize(2);
+            List<String> tokens = parseCapabilityTokens(imapsCaps.get(0));
+            assertThat(tokens).containsExactly(
+                "IMAP4rev1", "LITERAL+", "UIDPLUS", "SORT", "IDLE", "MOVE",
+                "SASL-IR", "AUTH=XOAUTH2", "QUOTA");
+            assertValidCapabilityTokens(tokens);
+            assertThat(imapsCaps.get(1)).isEqualTo("a1 OK CAPABILITY completed.");
+        }
+
+        // Plaintext IMAP upgraded via STARTTLS: STARTTLS advertised before upgrade, omitted after
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(parseCapabilityTokens(client.command("b1", "CAPABILITY").get(0)))
+                .contains("STARTTLS");
+
+            assertThat(client.lastLine("b2", "STARTTLS")).startsWith("b2 OK");
+            client.upgradeToTls();
+
+            List<String> postTlsCaps = client.command("b3", "CAPABILITY");
+            assertThat(postTlsCaps).hasSize(2);
+            assertThat(parseCapabilityTokens(postTlsCaps.get(0))).containsExactly(
+                "IMAP4rev1", "LITERAL+", "UIDPLUS", "SORT", "IDLE", "MOVE",
+                "SASL-IR", "AUTH=XOAUTH2", "QUOTA");
+            assertThat(postTlsCaps.get(1)).isEqualTo("b3 OK CAPABILITY completed.");
+        }
+    }
+
+    @Test
+    public void registeredCommandsAndUidEnabledCommandsMatchCapabilityMatrix() {
+        ImapCommandFactory factory = new ImapCommandFactory();
+
+        // Exact 31 registered commands: 25 RFC 3501 + IDLE (RFC 2177) + SORT (RFC 5256)
+        // + MOVE (RFC 6851) + GETQUOTA/GETQUOTAROOT/SETQUOTA (RFC 2087)
+        Set<String> anyState = Set.of("CAPABILITY", "NOOP", "LOGOUT");
+        Set<String> nonAuthOnly = Set.of("STARTTLS", "AUTHENTICATE", "LOGIN");
+        Set<String> authAndSelected = Set.of(
+            "SELECT", "EXAMINE", "CREATE", "DELETE", "RENAME",
+            "SUBSCRIBE", "UNSUBSCRIBE", "LIST", "LSUB", "STATUS", "APPEND",
+            "IDLE", "GETQUOTA", "GETQUOTAROOT", "SETQUOTA");
+        Set<String> selectedOnly = Set.of(
+            "CHECK", "CLOSE", "EXPUNGE", "COPY", "SEARCH", "FETCH", "STORE", "UID",
+            "SORT", "MOVE");
+
+        Set<String> expectedAll = new TreeSet<>();
+        expectedAll.addAll(anyState);
+        expectedAll.addAll(nonAuthOnly);
+        expectedAll.addAll(authAndSelected);
+        expectedAll.addAll(selectedOnly);
+
+        assertThat(factory.getRegisteredCommandNames())
+            .containsExactlyInAnyOrderElementsOf(expectedAll);
+
+        Set<String> uidEnabled = new TreeSet<>();
+        for (String name : expectedAll) {
+            ImapCommand cmd = factory.getCommand(name);
+            assertThat(cmd).as("command %s", name).isNotNull();
+            assertThat(cmd.getName()).isEqualTo(name);
+            if (cmd instanceof UidEnabledCommand) {
+                uidEnabled.add(name);
+            }
+            if (anyState.contains(name)) {
+                assertValidStates(cmd, ImapSessionState.NON_AUTHENTICATED,
+                    ImapSessionState.AUTHENTICATED, ImapSessionState.SELECTED);
+            } else if (nonAuthOnly.contains(name)) {
+                assertValidStates(cmd, ImapSessionState.NON_AUTHENTICATED);
+            } else if (authAndSelected.contains(name)) {
+                assertValidStates(cmd, ImapSessionState.AUTHENTICATED, ImapSessionState.SELECTED);
+            } else {
+                assertValidStates(cmd, ImapSessionState.SELECTED);
+            }
+        }
+
+        // Exact 7 UID-enabled commands: 4 RFC 3501 + UID EXPUNGE (RFC 4315) + UID SORT (RFC 5256) + UID MOVE (RFC 6851)
+        assertThat(uidEnabled).containsExactly(
+            "COPY", "EXPUNGE", "FETCH", "MOVE", "SEARCH", "SORT", "STORE");
     }
 
     @Test
