@@ -13,7 +13,7 @@ import java.util.Collection;
  * Represents the complete mail store for an IMAP server, providing access to
  * and manipulation of all {@link com.icegreen.greenmail.store.MailFolder Mailboxes} stored on this server.
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public interface Store {
     /**

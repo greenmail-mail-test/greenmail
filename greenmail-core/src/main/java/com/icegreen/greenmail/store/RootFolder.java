@@ -16,6 +16,6 @@ class RootFolder extends HierarchicalFolder {
 
     @Override
     public String getFullName() {
-        return name;
+        return getName();
     }
 }

@@ -18,7 +18,7 @@ import com.icegreen.greenmail.imap.ImapHostManagerImpl;
  * A simple in-memory implementation of {@link Store}, used for testing
  * and development. Note: this implementation does not persist *anything* to disk.
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public class InMemoryStore
     implements Store, ImapConstants {
@@ -33,26 +33,52 @@ public class InMemoryStore
 
     @Override
     public MailFolder getMailbox(String absoluteMailboxName) {
-        // #mail.3564001.INBOX
-        StringTokenizer tokens = new StringTokenizer(absoluteMailboxName, HIERARCHY_DELIMITER);
-
-        // The first token must be "#mail"
-        if (!tokens.hasMoreTokens() ||
-            !tokens.nextToken().equalsIgnoreCase(USER_NAMESPACE)) {
-            throw new IllegalStateException("Can not extract mail root '" + USER_NAMESPACE + "' from  " + absoluteMailboxName);
+        if (absoluteMailboxName == null || absoluteMailboxName.isEmpty()) {
+            throw new IllegalStateException("Can not extract mail root '" + USER_NAMESPACE + "' from " + absoluteMailboxName);
         }
 
-        HierarchicalFolder parent = rootMailbox;
-        while (parent != null && tokens.hasMoreTokens()) {
-            String childName = tokens.nextToken();
-            parent = parent.getChild(childName);
+        // #mail.3564001.INBOX — split strictly on HIERARCHY_DELIMITER so leading, trailing,
+        // or consecutive delimiters are never silently collapsed into a different mailbox.
+        int firstDelimiter = absoluteMailboxName.indexOf(HIERARCHY_DELIMITER_CHAR);
+        String rootToken = firstDelimiter < 0
+            ? absoluteMailboxName
+            : absoluteMailboxName.substring(0, firstDelimiter);
+        if (!USER_NAMESPACE.equalsIgnoreCase(rootToken)) {
+            throw new IllegalStateException("Can not extract mail root '" + USER_NAMESPACE + "' from " + absoluteMailboxName);
         }
-        return parent;
+        if (firstDelimiter < 0) {
+            return rootMailbox;
+        }
+
+        synchronized (hierarchyLock) {
+            HierarchicalFolder parent = rootMailbox;
+            int start = firstDelimiter + 1;
+            while (parent != null) {
+                int nextDelimiter = absoluteMailboxName.indexOf(HIERARCHY_DELIMITER_CHAR, start);
+                String childName = nextDelimiter < 0
+                    ? absoluteMailboxName.substring(start)
+                    : absoluteMailboxName.substring(start, nextDelimiter);
+                if (childName.isEmpty()) {
+                    return null;
+                }
+                parent = parent.getChild(childName);
+                if (nextDelimiter < 0) {
+                    break;
+                }
+                start = nextDelimiter + 1;
+            }
+            return parent;
+        }
     }
 
     @Override
     public MailFolder getMailbox(MailFolder parent, String name) {
-        return ((HierarchicalFolder) parent).getChild(name);
+        if (!(parent instanceof HierarchicalFolder) || name == null) {
+            return null;
+        }
+        synchronized (hierarchyLock) {
+            return ((HierarchicalFolder) parent).getChild(name);
+        }
     }
 
     @Override
@@ -60,6 +86,9 @@ public class InMemoryStore
                                     String mailboxName,
                                     boolean selectable)
         throws FolderException {
+        if (!(parent instanceof HierarchicalFolder)) {
+            throw new FolderException("Parent mailbox is invalid.");
+        }
         if (mailboxName == null || mailboxName.isEmpty()
             || mailboxName.indexOf(HIERARCHY_DELIMITER_CHAR) != -1
             || mailboxName.indexOf('\0') != -1) {
@@ -76,19 +105,23 @@ public class InMemoryStore
 
     @Override
     public void deleteMailbox(MailFolder folder) throws FolderException {
+        if (!(folder instanceof HierarchicalFolder)) {
+            throw new FolderException("Invalid mailbox " + folder);
+        }
         HierarchicalFolder toDelete = (HierarchicalFolder) folder;
         synchronized (hierarchyLock) {
-            if (toDelete.hasChildren()) {
-                throw new FolderException("Cannot delete mailbox " + folder.getName() + " with children.");
-            }
-
-            if (toDelete.getMessageCount() != 0) {
-                throw new FolderException("Cannot delete non-empty mailbox " + folder.getName());
-            }
-
             HierarchicalFolder parent = toDelete.getParent();
             if (parent == null) {
                 throw new FolderException("Cannot delete root mailbox " + folder.getName());
+            }
+            if (!isAttachedToRoot(toDelete)) {
+                throw new FolderException("Mailbox " + folder.getName() + " does not exist.");
+            }
+            if (toDelete.hasChildren()) {
+                throw new FolderException("Cannot delete mailbox " + folder.getName() + " with children.");
+            }
+            if (toDelete.getMessageCount() != 0) {
+                throw new FolderException("Cannot delete non-empty mailbox " + folder.getName());
             }
             if (!parent.removeChild(toDelete)) {
                 throw new FolderException("Mailbox " + folder.getName() + " does not exist.");
@@ -105,6 +138,9 @@ public class InMemoryStore
 
     @Override
     public void renameMailbox(MailFolder existingFolder, String newName) throws FolderException {
+        if (!(existingFolder instanceof HierarchicalFolder)) {
+            throw new FolderException("Invalid mailbox " + existingFolder);
+        }
         HierarchicalFolder toRename = (HierarchicalFolder) existingFolder;
         if (newName == null || newName.isEmpty() ||
             newName.indexOf('\0') != -1 ||
@@ -123,8 +159,11 @@ public class InMemoryStore
 
         synchronized (hierarchyLock) {
             HierarchicalFolder parent = toRename.getParent();
-            if (parent == null || parent == rootMailbox || !parent.getChildren().contains(toRename)) {
+            if (parent == null || parent == rootMailbox) {
                 throw new FolderException("Cannot rename root or account mailbox " + toRename.getName());
+            }
+            if (!isAttachedToRoot(toRename)) {
+                throw new FolderException("Mailbox " + toRename.getName() + " does not exist.");
             }
 
             HierarchicalFolder userRoot = getUserRootFolder(toRename);
@@ -233,11 +272,20 @@ public class InMemoryStore
 
     @Override
     public Collection<MailFolder> getChildren(MailFolder parent) {
+        if (!(parent instanceof HierarchicalFolder)) {
+            return Collections.emptyList();
+        }
         return Collections.unmodifiableCollection(((HierarchicalFolder) parent).getChildren());
     }
 
     @Override
     public MailFolder setSelectable(MailFolder folder, boolean selectable) {
+        if (!(folder instanceof HierarchicalFolder)) {
+            throw new IllegalArgumentException("Invalid mailbox " + folder);
+        }
+        if (folder == rootMailbox && selectable) {
+            throw new IllegalArgumentException("Cannot make root mailbox selectable");
+        }
         ((HierarchicalFolder) folder).setSelectable(selectable);
         return folder;
     }
@@ -256,32 +304,34 @@ public class InMemoryStore
         int firstWildcard = findFirstWildcard(qualifiedPattern);
         if (firstWildcard < 0) {
             if (hasEmptyPathSegment(qualifiedPattern) || !startsWithUserNamespace(qualifiedPattern)) {
-                return mailboxes;
+                return Collections.emptyList();
             }
             MailFolder folder = getMailbox(qualifiedPattern);
             if (folder != null) {
                 mailboxes.add(folder);
             }
-            return mailboxes;
+            return Collections.unmodifiableList(mailboxes);
         }
 
-        // Start traversal from the deepest non-wildcard ancestor folder for efficiency.
-        HierarchicalFolder startFolder = rootMailbox;
-        int lastDelimiterBeforeWildcard = qualifiedPattern.lastIndexOf(HIERARCHY_DELIMITER_CHAR, firstWildcard);
-        if (lastDelimiterBeforeWildcard > 0) {
-            String ancestorPath = qualifiedPattern.substring(0, lastDelimiterBeforeWildcard);
-            if (hasEmptyPathSegment(ancestorPath) || !startsWithUserNamespace(ancestorPath)) {
-                return mailboxes;
+        synchronized (hierarchyLock) {
+            // Start traversal from the deepest non-wildcard ancestor folder for efficiency.
+            HierarchicalFolder startFolder = rootMailbox;
+            int lastDelimiterBeforeWildcard = qualifiedPattern.lastIndexOf(HIERARCHY_DELIMITER_CHAR, firstWildcard);
+            if (lastDelimiterBeforeWildcard > 0) {
+                String ancestorPath = qualifiedPattern.substring(0, lastDelimiterBeforeWildcard);
+                if (hasEmptyPathSegment(ancestorPath) || !startsWithUserNamespace(ancestorPath)) {
+                    return Collections.emptyList();
+                }
+                MailFolder ancestor = getMailbox(ancestorPath);
+                if (!(ancestor instanceof HierarchicalFolder)) {
+                    return Collections.emptyList();
+                }
+                startFolder = (HierarchicalFolder) ancestor;
             }
-            MailFolder ancestor = getMailbox(ancestorPath);
-            if (!(ancestor instanceof HierarchicalFolder)) {
-                return mailboxes;
-            }
-            startFolder = (HierarchicalFolder) ancestor;
-        }
 
-        collectMatchingMailboxes(startFolder, qualifiedPattern, mailboxes);
-        return mailboxes;
+            collectMatchingMailboxes(startFolder, qualifiedPattern, mailboxes);
+        }
+        return Collections.unmodifiableList(mailboxes);
     }
 
     private static int findFirstWildcard(String pattern) {
@@ -405,6 +455,9 @@ public class InMemoryStore
     }
 
     private MailFolder resolveQuotaRootFolder(final String quotaRoot, final String qualifiedRootPrefix) {
+        if (qualifiedRootPrefix == null || qualifiedRootPrefix.isEmpty() || hasEmptyPathSegment(qualifiedRootPrefix)) {
+            return null;
+        }
         if (quotaRoot == null || quotaRoot.isEmpty()) {
             // Default user quota root "" covers the entire user account subtree.
             return getMailbox(USER_NAMESPACE + HIERARCHY_DELIMITER + qualifiedRootPrefix);

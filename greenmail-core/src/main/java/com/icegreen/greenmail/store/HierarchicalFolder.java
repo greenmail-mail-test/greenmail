@@ -22,10 +22,19 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
+ * In-memory mailbox node implementing {@link MailFolder} and {@link UIDFolder}.
+ * <p>
+ * Lock hierarchy (outermost to innermost):
+ * {@code InMemoryStore.hierarchyLock} &rarr; {@code mailMessages} (ordered by {@code folderId}
+ * for two-folder moves) &rarr; inner collection monitor &rarr; {@code mailboxListeners} &rarr;
+ * listener locks (e.g. {@code ImapSessionFolder.pendingUpdatesLock}).
+ * {@code permanentFlags} is a leaf lock that never acquires any other monitor.
+ *
  * @author Raimund Klein <raimund.klein@gmx.de>
  */
 class HierarchicalFolder implements MailFolder, UIDFolder {
@@ -39,17 +48,26 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     }
     private final Flags permanentFlags = new Flags();
 
-
+    private static final long MAX_UID = 0xFFFFFFFFL;
     private static final long MAX_UID_VALIDITY = 0xFFFFFFFFL;
     private static final AtomicLong LAST_UID_VALIDITY = new AtomicLong(0);
     private static final AtomicLong NEXT_FOLDER_ID = new AtomicLong(1);
 
+    private static final class HierarchyPosition {
+        final HierarchicalFolder parent;
+        final String name;
+
+        HierarchyPosition(HierarchicalFolder parent, String name) {
+            this.parent = parent;
+            this.name = name;
+        }
+    }
+
     private final long folderId = NEXT_FOLDER_ID.getAndIncrement();
     private final StoredMessageCollection mailMessages = new ListBasedStoredMessageCollection();
-    private final List<FolderListener> _mailboxListeners = Collections.synchronizedList(new ArrayList<>());
-    protected volatile String name;
+    private final CopyOnWriteArrayList<FolderListener> mailboxListeners = new CopyOnWriteArrayList<>();
     private final Collection<HierarchicalFolder> children = new CopyOnWriteArrayList<>();
-    private volatile HierarchicalFolder parent;
+    private volatile HierarchyPosition position;
     private volatile boolean isSelectable;
     private final AtomicLong nextUid = new AtomicLong(1);
     private volatile long uidValidity;
@@ -59,8 +77,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     }
 
     protected HierarchicalFolder(HierarchicalFolder parent, String name, boolean selectable) {
-        this.name = name;
-        this.parent = parent;
+        this.position = new HierarchyPosition(parent, name);
         this.isSelectable = selectable;
         this.uidValidity = nextUidValidity();
 
@@ -86,28 +103,23 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     }
 
     /**
-     * An immutable collection of children.
+     * An unmodifiable view of this folder's direct children.
      *
      * @return the children.
      */
     public Collection<HierarchicalFolder> getChildren() {
-        return children;
+        return Collections.unmodifiableCollection(children);
     }
 
     public HierarchicalFolder getParent() {
-        return parent;
+        return position.parent;
     }
 
     void moveToNewParent(HierarchicalFolder newParent, String newName) {
-        this.parent = newParent;
-        this.name = newName;
+        this.position = new HierarchyPosition(newParent, newName);
         if (!newParent.children.contains(this)) {
             newParent.children.add(this);
         }
-    }
-
-    void moveToNewParent(HierarchicalFolder newParent) {
-        moveToNewParent(newParent, this.name);
     }
 
     HierarchicalFolder getChild(String name) {
@@ -121,8 +133,8 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
 
     synchronized HierarchicalFolder createChild(String mailboxName, boolean selectable) throws FolderException {
-        if (children.stream().anyMatch(it -> mailboxName.equalsIgnoreCase(it.name))) {
-            throw new FolderException("Mailbox " + mailboxName + " already exists in " + children);
+        if (children.stream().anyMatch(it -> mailboxName.equalsIgnoreCase(it.getName()))) {
+            throw new FolderException("Mailbox " + mailboxName + " already exists in " + getName());
         }
         HierarchicalFolder child = new HierarchicalFolder(this, mailboxName, selectable);
         children.add(child);
@@ -139,16 +151,19 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public String getName() {
-        return name;
+        return position.name;
     }
 
     public void setName(String name) {
-        this.name = name;
+        this.position = new HierarchyPosition(this.position.parent, name);
     }
 
     @Override
     public String getFullName() {
-        return parent.getFullName() + ImapConstants.HIERARCHY_DELIMITER_CHAR + name;
+        HierarchyPosition current = this.position;
+        return current.parent == null
+                ? current.name
+                : current.parent.getFullName() + ImapConstants.HIERARCHY_DELIMITER_CHAR + current.name;
     }
 
     @Override
@@ -182,6 +197,10 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     }
 
     void setUidValidity(long uidValidity) {
+        if (uidValidity < 1L || uidValidity > MAX_UID_VALIDITY) {
+            throw new IllegalArgumentException(
+                    "UIDVALIDITY value " + uidValidity + " must be in range 1.." + MAX_UID_VALIDITY);
+        }
         this.uidValidity = uidValidity;
     }
 
@@ -212,7 +231,9 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
      */
     @Override
     public int getFirstUnseen() {
-        return mailMessages.getFirstUnseen();
+        synchronized (mailMessages) {
+            return mailMessages.getFirstUnseen();
+        }
     }
 
     @Override
@@ -233,30 +254,35 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public int getMsn(long uid) throws FolderException {
-        return mailMessages.getMsn(uid);
+        synchronized (mailMessages) {
+            return mailMessages.getMsn(uid);
+        }
     }
 
     @Override
     public void signalDeletion() {
-        // Snapshot listeners before notifying so callbacks can safely detach without
-        // ConcurrentModificationException or performing socket I/O while holding _mailboxListeners.
-        final List<FolderListener> listenersSnapshot;
-        synchronized (_mailboxListeners) {
-            listenersSnapshot = new ArrayList<>(_mailboxListeners);
-        }
-        for (FolderListener listener : listenersSnapshot) {
+        // CopyOnWriteArrayList iterates a point-in-time snapshot without holding mailboxListeners,
+        // so callbacks can safely detach or perform socket I/O without deadlock or CME.
+        for (FolderListener listener : mailboxListeners) {
             listener.mailboxDeleted();
         }
     }
 
     @Override
     public List<StoredMessage> getMessages(MsgRangeFilter range) {
-        return mailMessages.getMessages(range);
+        if (range == null) {
+            return Collections.emptyList();
+        }
+        synchronized (mailMessages) {
+            return mailMessages.getMessages(range);
+        }
     }
 
     @Override
     public List<StoredMessage> getMessages() {
-        return mailMessages.getMessages();
+        synchronized (mailMessages) {
+            return mailMessages.getMessages();
+        }
     }
 
     @Override
@@ -265,7 +291,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
         synchronized (mailMessages) {
             for (StoredMessage mailMessage : mailMessages) {
-                if (!mailMessage.getFlags().contains(Flags.Flag.DELETED)) {
+                if (!mailMessage.isSet(Flags.Flag.DELETED)) {
                     ret.add(mailMessage);
                 }
             }
@@ -287,6 +313,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     public long appendMessage(MimeMessage message,
                               Flags flags,
                               Date receivedDate) {
+        Objects.requireNonNull(message, "message must not be null");
         try {
             if (flags != null) {
                 message.setFlags(flags, true);
@@ -295,7 +322,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         } catch (MessagingException e) {
             throw new IllegalStateException("Can not set flags", e);
         }
-        Date effectiveReceivedDate = receivedDate != null ? receivedDate : new Date();
+        Date effectiveReceivedDate = receivedDate != null ? new Date(receivedDate.getTime()) : new Date();
         StoredMessage storedMessage = new StoredMessage(message,
                 effectiveReceivedDate, 0L);
         return assignUidStoreAndNotifyListeners(storedMessage);
@@ -316,31 +343,31 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         }
     }
 
+    private long allocateUidUnderLock() {
+        long uid = nextUid.get();
+        if (uid > MAX_UID) {
+            throw new IllegalStateException(
+                    "UID value " + uid + " exceeds unsigned 32-bit maximum " + MAX_UID);
+        }
+        nextUid.set(uid + 1);
+        return uid;
+    }
+
     private long assignUidStoreAndNotifyListeners(StoredMessage storedMessage) {
         // Record any new user keywords before making the message visible so concurrent
         // SELECT/FETCH observers see both the message and its defined keywords.
         recordUserFlags(storedMessage.getFlags());
 
-        final long uid;
-        final int newMsn;
         synchronized (mailMessages) {
-            // Allocate UID and append under mailMessages monitor so UIDs are strictly
-            // ascending with MSNs and UIDNEXT never advances ahead of visible messages
-            // under concurrent APPEND / delivery / MOVE (RFC 3501 §2.3.1.1).
-            uid = nextUid.getAndIncrement();
-            storedMessage.setUid(uid);
-            mailMessages.add(storedMessage);
-            newMsn = mailMessages.size();
+            // Allocate UID, append, and notify listeners atomically under mailMessages so UIDs are
+            // strictly ascending with MSNs, UIDNEXT never advances ahead of visible messages, and
+            // EXISTS/EXPUNGE listener events remain strictly linearized (RFC 3501 §§2.3.1.1, 5.2).
+            return appendPreparedUnderLock(storedMessage);
         }
-
-        // Notify all the listeners of the new message
-        notifyAdded(newMsn);
-
-        return uid;
     }
 
     private long appendPreparedUnderLock(StoredMessage storedMessage) {
-        long uid = nextUid.getAndIncrement();
+        long uid = allocateUidUnderLock();
         storedMessage.setUid(uid);
         mailMessages.add(storedMessage);
         int newMsn = mailMessages.size();
@@ -349,31 +376,43 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     }
 
     private void notifyAdded(int newMsn) {
-        synchronized (_mailboxListeners) {
-            for (FolderListener listener : _mailboxListeners) {
+        synchronized (mailboxListeners) {
+            for (FolderListener listener : mailboxListeners) {
                 listener.added(newMsn);
             }
         }
     }
 
     private void notifyExpunged(int msn) {
-        synchronized (_mailboxListeners) {
-            for (FolderListener listener : _mailboxListeners) {
+        synchronized (mailboxListeners) {
+            for (FolderListener listener : mailboxListeners) {
                 listener.expunged(msn);
             }
         }
     }
 
+    private static Flags sanitizeClientMutableFlags(Flags flags) {
+        if (flags == null) {
+            return new Flags();
+        }
+        Flags sanitized = new Flags(flags);
+        // RFC 3501 §2.3.2: \Recent cannot be altered by clients; \* (USER) is only a PERMANENTFLAGS indicator.
+        sanitized.remove(Flags.Flag.RECENT);
+        sanitized.remove(Flags.Flag.USER);
+        return sanitized;
+    }
+
     @Override
     public void setFlags(Flags flags, boolean value, long uid, FolderListener silentListener, boolean addUid) throws FolderException {
+        Flags effectiveFlags = sanitizeClientMutableFlags(flags);
         synchronized (mailMessages) {
             int msn = getMsn(uid);
             StoredMessage message = mailMessages.get(msn - 1);
 
-            message.setFlags(flags, value);
+            message.setFlags(effectiveFlags, value);
 
             if (value) {
-                recordUserFlags(flags);
+                recordUserFlags(effectiveFlags);
             }
 
             Long uidNotification = addUid ? uid : null;
@@ -383,6 +422,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public void replaceFlags(Flags flags, long uid, FolderListener silentListener, boolean addUid) throws FolderException {
+        Flags effectiveFlags = sanitizeClientMutableFlags(flags);
         synchronized (mailMessages) {
             int msn = getMsn(uid);
             StoredMessage message = mailMessages.get(msn - 1);
@@ -393,9 +433,9 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
             Flags flagsToClear = message.getFlags();
             flagsToClear.remove(Flags.Flag.RECENT);
             message.setFlags(flagsToClear, false);
-            message.setFlags(flags, true);
+            message.setFlags(effectiveFlags, true);
 
-            recordUserFlags(flags);
+            recordUserFlags(effectiveFlags);
 
             Long uidNotification = addUid ? uid : null;
             notifyFlagUpdate(msn, message.getFlags(), uidNotification, silentListener);
@@ -403,12 +443,13 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     }
 
     private void notifyFlagUpdate(int msn, Flags flags, Long uidNotification, FolderListener silentListener) {
-        synchronized (_mailboxListeners) {
-            for (FolderListener listener : _mailboxListeners) {
+        synchronized (mailboxListeners) {
+            for (FolderListener listener : mailboxListeners) {
+                Flags listenerCopy = new Flags(flags);
                 if (listener == silentListener) {
-                    listener.flagsUpdatedSilently(msn, flags, uidNotification);
+                    listener.flagsUpdatedSilently(msn, listenerCopy, uidNotification);
                 } else {
-                    listener.flagsUpdated(msn, flags, uidNotification);
+                    listener.flagsUpdated(msn, listenerCopy, uidNotification);
                 }
             }
         }
@@ -423,6 +464,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public void store(MovingMessage mail) {
+        Objects.requireNonNull(mail, "mail must not be null");
         store(mail.getMessage());
     }
 
@@ -448,11 +490,16 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public long[] getMessageUids() {
-        return mailMessages.getMessageUids();
+        synchronized (mailMessages) {
+            return mailMessages.getMessageUids();
+        }
     }
 
     @Override
     public long[] search(SearchTerm searchTerm) {
+        if (searchTerm == null) {
+            return new long[0];
+        }
         List<StoredMessage> matchedMessages = new ArrayList<>();
 
         synchronized (mailMessages) {
@@ -490,7 +537,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         synchronized (mailMessages) {
             StoredMessage originalMessage = getMessage(uid);
             if (originalMessage == null) {
-                throw new FolderException("No such message with uid " + uid + " in folder " + name);
+                throw new FolderException("No such message with uid " + uid + " in folder " + getName());
             }
             copiedFlags = originalMessage.getFlags();
             Date originalDate = originalMessage.getReceivedDate();
@@ -520,7 +567,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
         synchronized (mailMessages) {
             StoredMessage originalMessage = getMessage(uid);
             if (originalMessage == null) {
-                throw new FolderException("No such message with uid " + uid + " in folder " + name);
+                throw new FolderException("No such message with uid " + uid + " in folder " + getName());
             }
             copiedFlags = originalMessage.getFlags();
             Date originalDate = originalMessage.getReceivedDate();
@@ -595,7 +642,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
                                               Flags snapshottedFlags) throws FolderException {
         StoredMessage current = getMessage(uid);
         if (current == null) {
-            throw new FolderException("No such message with uid " + uid + " in folder " + name);
+            throw new FolderException("No such message with uid " + uid + " in folder " + getName());
         }
         Flags latestFlags = current.getFlags();
         if (!latestFlags.equals(snapshottedFlags)) {
@@ -616,36 +663,43 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     @Override
     public void expunge() {
         synchronized (mailMessages) {
-            mailMessages.expunge(_mailboxListeners);
+            mailMessages.expunge(mailboxListeners);
         }
     }
 
     @Override
     public void expunge(IdRange[] idRanges) {
         synchronized (mailMessages) {
-            mailMessages.expunge(_mailboxListeners, idRanges);
+            mailMessages.expunge(mailboxListeners, idRanges);
         }
     }
 
     @Override
     public void addListener(FolderListener listener) {
-        synchronized (_mailboxListeners) {
-            _mailboxListeners.add(listener);
+        if (listener == null) {
+            return;
+        }
+        synchronized (mailboxListeners) {
+            mailboxListeners.addIfAbsent(listener);
         }
     }
 
     @Override
     public void removeListener(FolderListener listener) {
-        synchronized (_mailboxListeners) {
-            _mailboxListeners.remove(listener);
+        if (listener == null) {
+            return;
+        }
+        synchronized (mailboxListeners) {
+            mailboxListeners.remove(listener);
         }
     }
 
     @Override
     public String toString() {
+        HierarchyPosition current = this.position;
         return "HierarchicalFolder{" +
-                "name='" + name + '\'' +
-                ", parent=" + parent +
+                "name='" + current.name + '\'' +
+                ", parent=" + current.parent +
                 ", isSelectable=" + isSelectable +
                 '}';
     }
@@ -657,16 +711,18 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public Message getMessageByUID(long uid) {
-        return getMessage(uid).getMimeMessage();
+        StoredMessage storedMessage = getMessage(uid);
+        return storedMessage != null ? storedMessage.getMimeMessage() : null;
     }
 
     @Override
     public Message[] getMessagesByUID(long start, long end) {
+        long effectiveEnd = end == UIDFolder.LASTUID ? Long.MAX_VALUE : end;
         synchronized (mailMessages) {
             List<Message> messages = new ArrayList<>();
             for (StoredMessage mailMessage : mailMessages) {
                 final long uid = mailMessage.getUid();
-                if (uid >= start && uid <= end) {
+                if (uid >= start && uid <= effectiveEnd) {
                     messages.add(mailMessage.getMimeMessage());
                 }
             }
@@ -676,19 +732,22 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
 
     @Override
     public Message[] getMessagesByUID(long[] uids) {
+        if (uids == null) {
+            return new Message[0];
+        }
         synchronized (mailMessages) {
-            List<Message> messages = new ArrayList<>(uids.length);
+            Message[] messages = new Message[uids.length];
             Map<Long, StoredMessage> uid2Msg = new HashMap<>(mailMessages.size());
             for (StoredMessage mailMessage : mailMessages) {
                 uid2Msg.put(mailMessage.getUid(), mailMessage);
             }
-            for (long uid : uids) {
-                final StoredMessage storedMessage = uid2Msg.get(uid);
+            for (int i = 0; i < uids.length; i++) {
+                final StoredMessage storedMessage = uid2Msg.get(uids[i]);
                 if (storedMessage != null) {
-                    messages.add(storedMessage.getMimeMessage());
+                    messages[i] = storedMessage.getMimeMessage();
                 }
             }
-            return messages.toArray(new Message[0]);
+            return messages;
         }
     }
 
