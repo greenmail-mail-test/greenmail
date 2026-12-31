@@ -7,9 +7,12 @@ import com.icegreen.greenmail.test.MailTestSupport.AttachmentSpec;
 import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
+import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Multipart;
 import jakarta.mail.Part;
+import jakarta.mail.Transport;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
@@ -102,7 +105,8 @@ public class DiscardAttachmentsTest {
     }
 
     @Test
-    public void messageWithOnlyAttachmentsInNestedMultipartIsAccepted() throws MessagingException, IOException {
+    public void messageWithOnlyAttachmentsInNestedMultipartPrunesEmptyNestedPart()
+        throws MessagingException, IOException {
         MimeBodyPart text = new MimeBodyPart();
         text.setText("body text");
         MimeMultipart onlyAttachment = new MimeMultipart();
@@ -116,9 +120,89 @@ public class DiscardAttachmentsTest {
         MimeMessage[] received = greenMail.getReceivedMessages();
         assertThat(received).hasSize(1);
         Multipart multipart = (Multipart) received[0].getContent();
-        assertThat(multipart.getCount()).isEqualTo(2);
+        assertThat(multipart.getCount()).isEqualTo(1);
+        assertThat(multipart.getBodyPart(0).getContentType()).startsWith("text/plain");
         assertThat(multipart.getBodyPart(0).getContent()).isEqualTo("body text");
-        assertThatOnlyEmptyTextRemains((Multipart) multipart.getBodyPart(1).getContent());
+    }
+
+    @Test
+    public void messageWithOnlyNestedAttachmentsIsAccepted() throws MessagingException, IOException {
+        MimeMultipart innerAttachments = new MimeMultipart();
+        innerAttachments.addBodyPart(newAttachment());
+        MimeBodyPart nested = new MimeBodyPart();
+        nested.setContent(innerAttachments);
+
+        GreenMailUtil.sendMessageBody(TO, FROM, "only nested attachment", new MimeMultipart(nested), null,
+            greenMail.getSmtp().getServerSetup());
+
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(1);
+        assertThat(received[0].getSubject()).isEqualTo("only nested attachment");
+        assertThatOnlyEmptyTextRemains((Multipart) received[0].getContent());
+    }
+
+    @Test
+    public void nestedMultipartWithTextAndAttachmentPreservesText() throws MessagingException, IOException {
+        MimeBodyPart outerText = new MimeBodyPart();
+        outerText.setText("outer text");
+        MimeBodyPart innerText = new MimeBodyPart();
+        innerText.setText("inner text");
+        MimeMultipart nestedMultipart = new MimeMultipart(innerText, newAttachment());
+        MimeBodyPart nested = new MimeBodyPart();
+        nested.setContent(nestedMultipart);
+
+        GreenMailUtil.sendMessageBody(TO, FROM, "nested mixed", new MimeMultipart(outerText, nested), null,
+            greenMail.getSmtp().getServerSetup());
+
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(1);
+        Multipart outer = (Multipart) received[0].getContent();
+        assertThat(outer.getCount()).isEqualTo(2);
+        assertThat(outer.getBodyPart(0).getContent()).isEqualTo("outer text");
+        Multipart inner = (Multipart) outer.getBodyPart(1).getContent();
+        assertThat(inner.getCount()).isEqualTo(1);
+        assertThat(inner.getBodyPart(0).getContentType()).startsWith("text/plain");
+        assertThat(inner.getBodyPart(0).getContent()).isEqualTo("inner text");
+    }
+
+    @Test
+    public void singlePartAttachmentMessageIsDiscarded() throws MessagingException, IOException {
+        MimeMessage message = new MimeMessage(greenMail.getSmtp().createSession());
+        message.setFrom(new InternetAddress(FROM));
+        message.setRecipient(Message.RecipientType.TO, new InternetAddress(TO));
+        message.setSubject("single part attachment");
+        message.setContent("pdf-bytes", "application/octet-stream");
+        message.setDisposition(Part.ATTACHMENT);
+        message.setFileName("report.pdf");
+        Transport.send(message);
+
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(1);
+        MimeMessage stored = received[0];
+        assertThat(stored.getSubject()).isEqualTo("single part attachment");
+        assertThat(stored.getContentType()).startsWith("text/plain");
+        assertThat(stored.getDisposition()).isNull();
+        assertThat(stored.getFileName()).isNull();
+        assertThat(stored.getContent()).isEqualTo("");
+    }
+
+    @Test
+    public void multipartWithoutAttachmentsIsUnaffected() throws MessagingException, IOException {
+        MimeBodyPart plain = new MimeBodyPart();
+        plain.setText("plain body");
+        MimeBodyPart html = new MimeBodyPart();
+        html.setContent("<p>html body</p>", "text/html; charset=us-ascii");
+        MimeMultipart alternative = new MimeMultipart("alternative", plain, html);
+
+        GreenMailUtil.sendMessageBody(TO, FROM, "alternative", alternative, null,
+            greenMail.getSmtp().getServerSetup());
+
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(1);
+        Multipart multipart = (Multipart) received[0].getContent();
+        assertThat(multipart.getCount()).isEqualTo(2);
+        assertThat(multipart.getBodyPart(0).getContent()).isEqualTo("plain body");
+        assertThat(multipart.getBodyPart(1).getContent()).isEqualTo("<p>html body</p>");
     }
 
     private static MimeBodyPart newAttachment() throws MessagingException {

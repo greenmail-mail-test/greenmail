@@ -218,10 +218,24 @@ public class UserManager {
 
     private static void stripAttachments(MimeMessage message) throws MessagingException {
         try {
-            Object content = message.getContent();
-            if (content instanceof Multipart) {
-                stripAttachmentParts((Multipart) content);
-                message.setContent((Multipart) content);
+            if (message.isMimeType("multipart/*")) {
+                Object content = message.getContent();
+                if (content instanceof Multipart) {
+                    Multipart multipart = (Multipart) content;
+                    if (stripAttachmentParts(multipart)) {
+                        if (multipart.getCount() == 0) {
+                            // RFC 2046 5.1 requires at least one body part, and an empty multipart can not be written
+                            BodyPart emptyText = new MimeBodyPart();
+                            emptyText.setText("");
+                            multipart.addBodyPart(emptyText);
+                        }
+                        message.setContent(multipart);
+                        message.saveChanges();
+                    }
+                }
+            } else if (isAttachment(message)) {
+                message.removeHeader("Content-Disposition");
+                message.setText("");
                 message.saveChanges();
             }
         } catch (IOException e) {
@@ -229,22 +243,33 @@ public class UserManager {
         }
     }
 
-    private static void stripAttachmentParts(Multipart multipart) throws MessagingException, IOException {
+    private static boolean stripAttachmentParts(Multipart multipart) throws MessagingException, IOException {
+        boolean modified = false;
         for (int i = multipart.getCount() - 1; i >= 0; i--) {
             BodyPart part = multipart.getBodyPart(i);
-            String disposition = part.getDisposition();
-            if (Part.ATTACHMENT.equalsIgnoreCase(disposition) || part.getFileName() != null) {
+            if (isAttachment(part)) {
                 multipart.removeBodyPart(i);
-            } else if (part.getContent() instanceof Multipart) {
-                stripAttachmentParts((Multipart) part.getContent());
+                modified = true;
+            } else if (part.isMimeType("multipart/*")) {
+                Object partContent = part.getContent();
+                if (partContent instanceof Multipart) {
+                    Multipart nested = (Multipart) partContent;
+                    if (stripAttachmentParts(nested)) {
+                        modified = true;
+                        if (nested.getCount() == 0) {
+                            multipart.removeBodyPart(i);
+                        } else {
+                            part.setContent(nested);
+                        }
+                    }
+                }
             }
         }
-        if (multipart.getCount() == 0) {
-            // RFC 2046 5.1 requires at least one body part, and an empty multipart can not be written
-            BodyPart emptyText = new MimeBodyPart();
-            emptyText.setText("");
-            multipart.addBodyPart(emptyText);
-        }
+        return modified;
+    }
+
+    private static boolean isAttachment(Part part) throws MessagingException {
+        return Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition()) || part.getFileName() != null;
     }
 
     /**

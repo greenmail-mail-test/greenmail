@@ -124,8 +124,12 @@ public class GreenMailConfiguration {
      * Disables storing of email attachments.
      * <p>
      * Useful for performance tests where large attachments would otherwise exhaust memory.
-     * GreenMail still accepts the email and validates addresses but discards any MIME parts
-     * identified as attachments before storing the message.
+     * GreenMail still accepts the email, validates addresses, and preserves non-attachment parts,
+     * discarding MIME parts (and single-part attachment messages) identified by
+     * {@code Content-Disposition: attachment} or a filename before storing the message.
+     * Empty nested multiparts are pruned; if a message consists solely of attachments, an empty
+     * {@code text/plain} body (or body part for multipart messages) is retained so the stored
+     * message remains valid.
      *
      * @return Modified configuration.
      */
