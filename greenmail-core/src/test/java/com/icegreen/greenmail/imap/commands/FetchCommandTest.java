@@ -1361,6 +1361,88 @@ public class FetchCommandTest {
         }
     }
 
+    @Test
+    public void envelopeGroupsPreservedDateAndBodyStructureExtensionsWireAndJakartaMailInterop() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        String inner = "Date: Thu, 02 Jan 2025 08:30:00 -0700\r\n" +
+                "From: inner@example.com\r\n" +
+                "Subject: Forwarded Inner\r\n" +
+                "Content-Type: text/plain; charset=utf-8\r\n" +
+                "Content-Disposition: inline; filename=\"inner.txt\"\r\n" +
+                "Content-Language: en\r\n" +
+                "Content-Location: cid:inner\r\n" +
+                "\r\n" +
+                "inner content\r\n";
+        String raw = "Date: Fri, 03 Jan 2025 14:00:00 -0500\r\n" +
+                "From: Alice <alice@example.com>, Bob <bob@example.com>\r\n" +
+                "To: Team: carol@example.com, dave@example.com;\r\n" +
+                "Cc: undisclosed-recipients:;\r\n" +
+                "Subject: \r\n" +
+                "Content-Type: message/rfc822\r\n" +
+                "Content-MD5: Q2hlY2s=\r\n" +
+                "Content-Disposition: attachment; filename=\"fwd.eml\"\r\n" +
+                "Content-Language: en-US, fr\r\n" +
+                "Content-Location: https://example.com/fwd\r\n" +
+                "\r\n" +
+                inner;
+        MimeMessage msg = new MimeMessage(greenMail.getSmtp().createSession(),
+                new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
+        user.deliver(msg);
+
+        // Raw wire verification
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("l1", "LOGIN u pwd")).startsWith("l1 OK ");
+            assertThat(client.lastLine("s1", "SELECT INBOX")).startsWith("s1 OK [READ-WRITE]");
+
+            List<String> envLines = client.command("f1", "FETCH 1 (ENVELOPE BODY BODYSTRUCTURE)");
+            assertThat(envLines).hasSize(2);
+            String line = envLines.get(0);
+            assertThat(line)
+                    // Preserved Date timezone + empty Subject as "" (not NIL)
+                    .contains("ENVELOPE (\"Fri, 03 Jan 2025 14:00:00 -0500\" \"\" ")
+                    // Group addresses encoded per RFC 3501 §7.4.2
+                    .contains("((NIL NIL \"Team\" NIL)(NIL NIL \"carol\" \"example.com\")(NIL NIL \"dave\" \"example.com\")(NIL NIL NIL NIL))")
+                    .contains("((NIL NIL \"undisclosed-recipients\" NIL)(NIL NIL NIL NIL))")
+                    // BODYSTRUCTURE includes inner and outer extensions
+                    .contains("\"Q2hlY2s=\" (\"attachment\" (\"filename\" \"fwd.eml\")) (\"en-US\" \"fr\") \"https://example.com/fwd\"")
+                    .contains("(\"inline\" (\"filename\" \"inner.txt\")) \"en\" \"cid:inner\"");
+            int bodyIdx = line.indexOf(" BODY (");
+            int bsIdx = line.indexOf(" BODYSTRUCTURE (");
+            assertThat(bodyIdx).isGreaterThan(0);
+            assertThat(bsIdx).isGreaterThan(bodyIdx);
+            assertThat(line.substring(bodyIdx, bsIdx)).doesNotContain("inner.txt").doesNotContain("fwd.eml");
+            assertThat(envLines.get(1)).isEqualTo("f1 OK FETCH completed.");
+        }
+
+        // Jakarta Mail / Angus Mail ENVELOPE + BODYSTRUCTURE parser interoperability
+        try (IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("u", "pwd");
+            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
+            folder.open(Folder.READ_ONLY);
+            Message[] msgs = folder.getMessages();
+            FetchProfile fp = new FetchProfile();
+            fp.add(FetchProfile.Item.ENVELOPE);
+            fp.add(FetchProfile.Item.CONTENT_INFO);
+            folder.fetch(msgs, fp);
+
+            Message fetched = msgs[0];
+            assertThat(fetched.getSubject()).isEmpty();
+            assertThat(fetched.getFrom()).hasSize(2);
+            assertThat(fetched.getReplyTo()).hasSize(2);
+            assertThat(fetched.getRecipients(Message.RecipientType.TO)).hasSize(1);
+            assertThat(fetched.getRecipients(Message.RecipientType.TO)[0].toString())
+                    .contains("Team:")
+                    .contains("carol@example.com")
+                    .contains("dave@example.com");
+            assertThat(fetched.getRecipients(Message.RecipientType.CC)).hasSize(1);
+            assertThat(fetched.getRecipients(Message.RecipientType.CC)[0].toString())
+                    .contains("undisclosed-recipients");
+            assertThat(fetched.getFileName()).isEqualTo("fwd.eml");
+            folder.close(false);
+        }
+    }
+
     private static Response[] doOkCommand(IMAPFolder folder, String command) throws MessagingException {
         Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
         assertThat(ret[ret.length - 1].isOK()).as(command).isTrue();

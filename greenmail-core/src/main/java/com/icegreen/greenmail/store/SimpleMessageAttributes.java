@@ -9,27 +9,39 @@ package com.icegreen.greenmail.store;
 import com.icegreen.greenmail.mail.MailAddress;
 import jakarta.mail.BodyPart;
 import jakarta.mail.MessagingException;
-import jakarta.mail.internet.*;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
+import jakarta.mail.internet.MimePart;
+import jakarta.mail.internet.MimeUtility;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * Attributes of a Message in IMAP4rev1 style. Message
  * Attributes should be set when a message enters a mailbox.
- * <p> Note that the message in a mailbox have the same order using either
+ * <p>Note that the messages in a mailbox have the same order using either
  * Message Sequence Numbers or UIDs.
- * <p> reinitialize() must be called on deserialization to reset Logger
  * <p>
- * Reference: <a href="https://www.rfc-editor.org/rfc/rfc3501#section-2.3">RFC 3501 - section 2.3</a>
+ * Reference: <a href="https://www.rfc-editor.org/rfc/rfc3501#section-2.3">RFC 3501 §2.3</a>,
+ * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.4.2">RFC 3501 §7.4.2</a>
  *
  * @author <a href="mailto:sascha@kulawik.de">Sascha Kulawik</a>
  * @author <a href="mailto:charles@benett1.demon.co.uk">Charles Benett</a>
@@ -45,21 +57,27 @@ public class SimpleMessageAttributes
     private static final String RB = ")";
     private static final String MULTIPART = "MULTIPART";
     private static final String MESSAGE = "MESSAGE";
+    private static final String DEFAULT_PRIMARY_TYPE = "text";
+    private static final String DEFAULT_SECONDARY_TYPE = "plain";
+    private static final String DEFAULT_ENCODING = "7BIT";
+    private static final int MAX_NESTING_DEPTH = 64;
     private static final DateTimeFormatter INTERNAL_DATE_FORMATTER =
             DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss Z", Locale.US);
+    private static final SimpleMessageAttributes EMPTY_ATTRIBUTES = new SimpleMessageAttributes();
 
     private int uid;
     private int messageSequenceNumber;
-    private Date receivedDate;
-    private String bodyStructure;
-    private String envelope;
+    private final Date receivedDate;
+    private final String receivedDateString;
+    private volatile String bodyStructure;
+    private volatile String bodyStructureWithExtensions;
+    private volatile String envelope;
     private int size;
     private int lineCount;
     public MailMessageAttributes[] parts;
-    private List<String> headers;
 
-    //rfc822 or MIME header fields
-    //arrays only if multiple values allowed under rfc822
+    // RFC 5322 / MIME header fields
+    private String date;
     private String subject;
     private String[] from;
     private String[] sender;
@@ -67,56 +85,39 @@ public class SimpleMessageAttributes
     private String[] to;
     private String[] cc;
     private String[] bcc;
-    private String[] inReplyTo;
-    private String[] date;
-    private String[] messageID;
-    private String contentType;
-    private String primaryType;   // parsed from contentType
-    private String secondaryType; // parsed from contentType
-    private Set<String> parameters;      // parsed from contentType
+    private String inReplyTo;
+    private String messageID;
+    private String primaryType = DEFAULT_PRIMARY_TYPE;
+    private String secondaryType = DEFAULT_SECONDARY_TYPE;
+    private Set<String> parameters;
     private String contentID;
     private String contentDesc;
-    private String contentEncoding;
-    private String receivedDateString;
-    private String sentDateEnvelopeString;
+    private String contentEncoding = DEFAULT_ENCODING;
+    private String contentMD5;
     private Header contentDisposition;
+    private String[] contentLanguages;
+    private String contentLocation;
 
-    SimpleMessageAttributes(MimeMessage msg, Date receivedDate) throws MessagingException {
-        Date sentDate = getSentDate(msg, receivedDate);
-
-        if (null != receivedDate) {
-            this.receivedDate = receivedDate;
-            receivedDateString = formatInternalDate(receivedDate);
-        }
-        if(null != sentDate) {
-            sentDateEnvelopeString = new MailDateFormat().format(sentDate);
-        }
-
-        if (msg != null) {
-            parseMimePart(msg);
-        }
+    private SimpleMessageAttributes() {
+        this.receivedDate = null;
+        this.receivedDateString = null;
     }
 
-    /**
-     * Compute "sent" date
-     *
-     * @param msg        Message to take sent date from. May be null to use default
-     * @param defaultVal Default if sent date is not present
-     * @return Sent date or now if no date could be found
-     */
-    private static Date getSentDate(MimeMessage msg, Date defaultVal) {
-        if (msg == null) {
-            return defaultVal;
+    SimpleMessageAttributes(MimeMessage msg, Date receivedDate) throws MessagingException {
+        this(msg, receivedDate, 0);
+    }
+
+    private SimpleMessageAttributes(MimePart part, Date receivedDate, int depth) {
+        if (receivedDate != null) {
+            this.receivedDate = new Date(receivedDate.getTime());
+            this.receivedDateString = formatInternalDate(this.receivedDate);
+        } else {
+            this.receivedDate = null;
+            this.receivedDateString = null;
         }
-        try {
-            Date sentDate = msg.getSentDate();
-            if (sentDate == null) {
-                return defaultVal;
-            } else {
-                return sentDate;
-            }
-        } catch (MessagingException me) {
-            return new Date();
+
+        if (part != null) {
+            parseMimePart(part, depth);
         }
     }
 
@@ -125,368 +126,411 @@ public class SimpleMessageAttributes
     }
 
     /**
-     * Parses key data items from a MimeMessage for separate storage.
-     * TODO this is a mess, and should be completely revamped.
+     * Parses key data items from a {@link MimePart} for separate storage.
      */
     void parseMimePart(MimePart part) {
+        parseMimePart(part, 0);
+    }
+
+    private void parseMimePart(MimePart part, int depth) {
+        invalidateCaches();
         // RFC822.SIZE must be the full RFC 5322 octet count (headers + blank line + body),
         // so GreenMailUtil.getBody(part).length() can not be used for size computation.
+        // Stream into a zero-allocation counter instead of buffering the full part bytes.
         try {
-            ByteArrayOutputStream sizeOut = new ByteArrayOutputStream();
-            part.writeTo(sizeOut);
-            size = sizeOut.size();
-
-            // Compute linecount
-            byte[] partBytes = sizeOut.toByteArray();
-            int lines = 0;
-            for (byte b : partBytes) {
-                if (b == '\n') lines++;
-            }
-            lineCount = lines;
+            CountingOutputStream counter = new CountingOutputStream();
+            part.writeTo(counter);
+            size = counter.size;
+            lineCount = counter.lineCount;
         } catch (IOException | MessagingException e) {
-            log.warn("Could not compute RFC822.SIZE//lineCount for part, falling back to 0", e);
+            log.warn("Could not compute RFC822.SIZE/lineCount for part, falling back to 0", e);
             size = 0;
             lineCount = 0;
         }
 
-        // Section 1 - Message Headers
+        // Section 1 - RFC 5322 envelope headers (only relevant for MimeMessage entities)
         if (part instanceof MimeMessage) {
-            try {
-                String[] subjects = part.getHeader("Subject");
-                if ((subjects != null) && (subjects.length > 0)) {
-                    subject = subjects[0];
-                }
-            } catch (MessagingException me) {
-//                if (DEBUG) getLogger().debug("Messaging Exception for getSubject: " + me);
-            }
+            date = getFirstHeader(part, "Date");
+            subject = getFirstHeader(part, "Subject");
+            from = getHeadersSafe(part, "From");
+            sender = getHeadersSafe(part, "Sender");
+            replyTo = getHeadersSafe(part, "Reply-To");
+            to = getHeadersSafe(part, "To");
+            cc = getHeadersSafe(part, "Cc");
+            bcc = getHeadersSafe(part, "Bcc");
+            inReplyTo = getFirstHeader(part, "In-Reply-To");
+            messageID = getFirstHeader(part, "Message-ID");
         }
-        try {
-            from = part.getHeader("From");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(From): " + me);
-        }
-        try {
-            sender = part.getHeader("Sender");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(Sender): " + me);
-        }
-        try {
-            replyTo = part.getHeader("Reply-To");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(Reply To): " + me);
-        }
-        try {
-            to = part.getHeader("To");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(To): " + me);
-        }
-        try {
-            cc = part.getHeader("Cc");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(To): " + me);
-        }
-        try {
-            bcc = part.getHeader("Bcc");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(To): " + me);
-        }
-        try {
-            inReplyTo = part.getHeader("In-Reply-To");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(In-Reply-To): " + me);
-        }
-        try {
-            date = part.getHeader("Date");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(Date): " + me);
-        }
-        try {
-            messageID = part.getHeader("Message-ID");
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getHeader(messageID): " + me);
-        }
+
+        // Section 2 - MIME entity headers
+        primaryType = DEFAULT_PRIMARY_TYPE;
+        secondaryType = DEFAULT_SECONDARY_TYPE;
+        parameters = null;
         String contentTypeLine = null;
         try {
             contentTypeLine = part.getContentType();
         } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getContentType(): " + me);
+            log.debug("Could not read Content-Type header", me);
         }
         if (contentTypeLine != null) {
             decodeContentType(contentTypeLine);
         }
+
+        contentID = getFirstHeader(part, "Content-ID");
+        contentDesc = getFirstHeader(part, "Content-Description");
+
+        contentEncoding = DEFAULT_ENCODING;
         try {
-            contentID = part.getContentID();
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getContentUD(): " + me);
-        }
-        try {
-            contentDesc = part.getDescription();
-        } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getDescription(): " + me);
-        }
-        try {
-            contentEncoding = part.getEncoding();
-            // default value.
-            if (contentEncoding == null) {
-                contentEncoding = "7BIT";
+            String encoding = part.getEncoding();
+            if (encoding != null && !encoding.trim().isEmpty()) {
+                contentEncoding = encoding.trim();
             }
         } catch (MessagingException me) {
-//            if (DEBUG) getLogger().debug("Messaging Exception for getEncoding(): " + me);
+            log.debug("Could not read Content-Transfer-Encoding header", me);
         }
 
+        contentMD5 = trimToNull(getFirstHeader(part, "Content-MD5"));
+        contentDisposition = Header.create(getHeadersSafe(part, "Content-Disposition"));
         try {
-//            contentDisposition = part.getDisposition();
-            contentDisposition = Header.create(part.getHeader("Content-Disposition"));
-        } catch (MessagingException me) {
-            if (log.isDebugEnabled()) {
-                log.debug("Can not create content disposition for part {}", part, me);
+            String[] langs = part.getContentLanguage();
+            if (langs != null && langs.length > 0) {
+                List<String> validLangs = new ArrayList<>(langs.length);
+                for (String lang : langs) {
+                    if (lang != null && !lang.trim().isEmpty()) {
+                        validLangs.add(lang.trim());
+                    }
+                }
+                contentLanguages = validLangs.isEmpty() ? null : validLangs.toArray(new String[0]);
+            } else {
+                contentLanguages = null;
             }
+        } catch (MessagingException me) {
+            contentLanguages = null;
+            log.debug("Could not read Content-Language header", me);
         }
+        contentLocation = trimToNull(getFirstHeader(part, "Content-Location"));
 
-        // Recurse through any embedded parts
+        // Section 3 - Recurse through embedded multipart or message/rfc822 parts
         if (primaryType.equalsIgnoreCase(MULTIPART)) {
-            MimeMultipart container;
-            try {
-                container = (MimeMultipart) part.getContent();
-                int count = container.getCount();
-                parts = new SimpleMessageAttributes[count];
-                for (int i = 0; i < count; i++) {
-                    BodyPart nextPart = container.getBodyPart(i);
-
-                    if (nextPart instanceof MimePart) {
-                        SimpleMessageAttributes partAttrs = new SimpleMessageAttributes(null, receivedDate);
-                        partAttrs.parseMimePart((MimePart) nextPart);
-                        parts[i] = partAttrs;
-
-                    }
-                }
-            } catch (Exception e) {
-                if (log.isDebugEnabled()) {
-                    log.debug("Can not recurse through multipart content", e);
-                }
-            }
-        } else if (primaryType.equalsIgnoreCase("message")) {
-            if (secondaryType.equalsIgnoreCase("RFC822")) {
-                parts = new SimpleMessageAttributes[1];
+            if (depth < MAX_NESTING_DEPTH) {
                 try {
-                    MimeMessage wrappedMessage = (MimeMessage) part.getContent();
-                    if(log.isDebugEnabled()) {
-                        log.debug("message type : {}", wrappedMessage.getContentType());
+                    Object content = part.getContent();
+                    if (content instanceof MimeMultipart) {
+                        MimeMultipart container = (MimeMultipart) content;
+                        int count = container.getCount();
+                        List<SimpleMessageAttributes> parsedParts = new ArrayList<>(count);
+                        for (int i = 0; i < count; i++) {
+                            BodyPart nextPart = container.getBodyPart(i);
+                            if (nextPart instanceof MimePart) {
+                                parsedParts.add(
+                                        new SimpleMessageAttributes((MimePart) nextPart, receivedDate, depth + 1));
+                            }
+                        }
+                        parts = parsedParts.toArray(new SimpleMessageAttributes[0]);
                     }
-                    parts[0] = new SimpleMessageAttributes(wrappedMessage, null);
                 } catch (Exception e) {
-                    throw new IllegalStateException("Can not extract part for "+primaryType+"/"+secondaryType, e);
+                    if (log.isDebugEnabled()) {
+                        log.debug("Can not recurse through multipart content", e);
+                    }
                 }
             } else {
-                log.warn("Unknown/unhandled subtype {} of message encountered.", secondaryType);
+                log.warn("Maximum MIME nesting depth ({}) exceeded for multipart/{}", MAX_NESTING_DEPTH, secondaryType);
+            }
+        } else if (primaryType.equalsIgnoreCase(MESSAGE)) {
+            if (secondaryType.equalsIgnoreCase("RFC822")) {
+                if (depth < MAX_NESTING_DEPTH) {
+                    try {
+                        Object content = part.getContent();
+                        if (content instanceof MimeMessage) {
+                            MimeMessage wrappedMessage = (MimeMessage) content;
+                            if (log.isDebugEnabled()) {
+                                log.debug("message type : {}", wrappedMessage.getContentType());
+                            }
+                            parts = new SimpleMessageAttributes[]{
+                                    new SimpleMessageAttributes(wrappedMessage, null, depth + 1)
+                            };
+                        } else {
+                            log.debug("Embedded message/rfc822 content is not a MimeMessage: {}",
+                                    content != null ? content.getClass().getName() : "null");
+                            parts = new SimpleMessageAttributes[]{EMPTY_ATTRIBUTES};
+                        }
+                    } catch (Exception e) {
+                        log.debug("Can not extract part for {}/{}", primaryType, secondaryType, e);
+                        parts = new SimpleMessageAttributes[]{EMPTY_ATTRIBUTES};
+                    }
+                } else {
+                    log.warn("Maximum MIME nesting depth ({}) exceeded for message/rfc822", MAX_NESTING_DEPTH);
+                    parts = new SimpleMessageAttributes[]{EMPTY_ATTRIBUTES};
+                }
+            } else if (log.isDebugEnabled()) {
+                log.debug("Non-rfc822 subtype {} of message encountered; treating as basic body part.", secondaryType);
             }
         }
     }
 
+    private void invalidateCaches() {
+        envelope = null;
+        bodyStructure = null;
+        bodyStructureWithExtensions = null;
+    }
+
+    private String[] getHeadersSafe(MimePart part, String headerName) {
+        try {
+            return part.getHeader(headerName);
+        } catch (MessagingException me) {
+            log.debug("Could not read header {}", headerName, me);
+            return null;
+        }
+    }
+
+    private String getFirstHeader(MimePart part, String headerName) {
+        String[] values = getHeadersSafe(part, headerName);
+        return (values != null && values.length > 0) ? values[0] : null;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     /**
-     * Builds IMAP envelope String from pre-parsed data.
+     * Builds IMAP ENVELOPE string (RFC 3501 §§7.4.2 &amp; 9) from pre-parsed header data:
+     * {@code (date subject from sender reply-to to cc bcc in-reply-to message-id)}.
      */
     private String parseEnvelope() {
-        List<String> response = new ArrayList<>();
-        //1. Date ---------------
-        // env-date is a nstring (RFC 3501), so emit NIL when absent. A part built with no
-        // received-date fallback and no Date header (an embedded message/rfc822 whose inner
-        // message omits Date) leaves sentDateEnvelopeString null; passing null to escapeHeader
-        // would throw and fail the whole FETCH ENVELOPE/BODYSTRUCTURE.
-        if (sentDateEnvelopeString != null) {
-            response.add(LB + Q + escapeHeader(sentDateEnvelopeString) + Q + SP);
-        } else {
-            response.add(LB + NIL + SP);
-        }
-        //2. Subject ---------------
-        if (subject != null && (!subject.isEmpty())) {
-            response.add(Q + escapeHeader(subject) + Q + SP);
-        } else {
-            response.add(NIL + SP);
-        }
-        //3. From ---------------
-        addAddressToEnvelopeIfAvailable(from, response);
-        response.add(SP);
-        //4. Sender ---------------
-        addAddressToEnvelopeIfAvailableWithNetscapeFeature(sender, response);
-        response.add(SP);
-        addAddressToEnvelopeIfAvailableWithNetscapeFeature(replyTo, response);
-        response.add(SP);
-        addAddressToEnvelopeIfAvailable(to, response);
-        response.add(SP);
-        addAddressToEnvelopeIfAvailable(cc, response);
-        response.add(SP);
-        addAddressToEnvelopeIfAvailable(bcc, response);
-        response.add(SP);
-        if (inReplyTo != null && inReplyTo.length > 0) {
-            response.add(Q + escapeHeader(inReplyTo[0]) + Q);
-        } else {
-            response.add(NIL);
-        }
-        response.add(SP);
-        if (messageID != null && messageID.length > 0) {
-            response.add(Q + escapeHeader(messageID[0]) + Q);
-        } else {
-            response.add(NIL);
-        }
-        response.add(RB);
-
-        StringBuilder buf = new StringBuilder(16 * response.size());
-        for (String aResponse : response) {
-            buf.append(aResponse);
-        }
-
+        StringBuilder buf = new StringBuilder(128);
+        buf.append(LB);
+        // 1. Date (RFC 3501 §7.4.2: NIL if absent, "" if present but empty)
+        appendNstring(buf, date);
+        buf.append(SP);
+        // 2. Subject (RFC 3501 §7.4.2: NIL if absent, "" if present but empty)
+        appendNstring(buf, subject);
+        buf.append(SP);
+        // 3. From
+        String fromEnvelope = formatAddressList(from);
+        buf.append(fromEnvelope);
+        buf.append(SP);
+        // 4. Sender (RFC 3501 §7.4.2: defaults to From if absent or empty)
+        String senderEnvelope = formatAddressList(sender);
+        buf.append(NIL.equals(senderEnvelope) ? fromEnvelope : senderEnvelope);
+        buf.append(SP);
+        // 5. Reply-To (RFC 3501 §7.4.2: defaults to From if absent or empty)
+        String replyToEnvelope = formatAddressList(replyTo);
+        buf.append(NIL.equals(replyToEnvelope) ? fromEnvelope : replyToEnvelope);
+        buf.append(SP);
+        // 6. To
+        buf.append(formatAddressList(to));
+        buf.append(SP);
+        // 7. Cc
+        buf.append(formatAddressList(cc));
+        buf.append(SP);
+        // 8. Bcc
+        buf.append(formatAddressList(bcc));
+        buf.append(SP);
+        // 9. In-Reply-To
+        appendNstring(buf, inReplyTo);
+        buf.append(SP);
+        // 10. Message-ID
+        appendNstring(buf, messageID);
+        buf.append(RB);
         return buf.toString();
     }
 
-    private void addAddressToEnvelopeIfAvailableWithNetscapeFeature(String[] addresses, List<String> response) {
-        if (addresses != null && addresses.length > 0) {
-//            if (DEBUG) getLogger().debug("parsingEnvelope - sender[0] is: " + sender[0]);
-            //Check for Netscape feature - sender is local part only
-            if (addresses[0].indexOf('@') == -1) {
-                response.add(LB + response.get(3) + RB); //first From address
-            } else {
-                response.add(LB);
-                addAddressToEnvelope(addresses, response);
-                response.add(RB);
-            }
+    private static void appendNstring(StringBuilder buf, String value) {
+        if (value != null) {
+            buf.append(Q).append(escapeHeader(value)).append(Q);
         } else {
-            if (from != null && from.length > 0) {
-                response.add(LB + response.get(3) + RB); //first From address
-            } else {
-                response.add(NIL);
-            }
+            buf.append(NIL);
         }
     }
 
-    private void addAddressToEnvelopeIfAvailable(String[] addresses, List<String> response) {
-        if (addresses != null && addresses.length > 0) {
-            response.add(LB);
-            addAddressToEnvelope(addresses, response);
-            response.add(RB);
-        } else {
-            response.add(NIL);
+    private String formatAddressList(String[] addresses) {
+        if (addresses == null || addresses.length == 0) {
+            return NIL;
         }
-    }
-
-    private void addAddressToEnvelope(String[] addresses, List<String> response) {
+        StringBuilder parsed = new StringBuilder();
         for (String address : addresses) {
-            response.add(parseAddress(address));
-        }
-    }
-
-    /**
-     * Parses a String email address to an IMAP address string.
-     */
-    private String parseAddress(String address) {
-        try {
-            StringBuilder buf = new StringBuilder();
-            InternetAddress[] netAddrs = InternetAddress.parseHeader(address, false);
-            for (InternetAddress netAddr : netAddrs) {
-                buf.append(LB);
-
-                String personal = netAddr.getPersonal();
-                if (personal != null && (!personal.isEmpty())) {
-                    try {
-                        String encodedPersonal = MimeUtility.encodeWord(personal, StandardCharsets.UTF_8.name(),null);
-                        buf.append(Q).append(escapeHeader(encodedPersonal)).append(Q);
-                    } catch (UnsupportedEncodingException e) {
-                        log.warn("Failed to encode personal address part {} for {}, using personal 'as is'", personal, netAddr);
-                        buf.append(Q).append(escapeHeader(personal)).append(Q);
-                    }
-                } else {
-                    buf.append(NIL);
-                }
-                buf.append(SP);
-                buf.append(NIL); // should add route-addr
-                buf.append(SP);
-                try {
-                    MailAddress mailAddr = new MailAddress(netAddr.getAddress());
-                    String user = mailAddr.getUser();
-                    if (user.startsWith(Q) && user.endsWith(Q) && user.length() >= 2) {
-                        // Unquote and unescape
-                        user = user.substring(1, user.length() - 1).replaceAll("\\\\(.)", "$1");
-                    }
-                    buf.append(Q).append(escapeHeader(user)).append(Q);
-                    buf.append(SP);
-                    buf.append(Q).append(escapeHeader(mailAddr.getHost())).append(Q);
-                } catch (Exception pe) {
-                    buf.append(NIL + SP + NIL);
-                }
-                buf.append(RB);
+            if (address != null && !address.trim().isEmpty()) {
+                appendParsedAddresses(address, parsed);
             }
+        }
+        if (parsed.length() == 0) {
+            return NIL;
+        }
+        return LB + parsed + RB;
+    }
 
-            return buf.toString();
+    /**
+     * Parses an RFC 5322 address header value into one or more IMAP {@code address}
+     * structures, including RFC 3501 §7.4.2 group syntax.
+     */
+    private void appendParsedAddresses(String address, StringBuilder buf) {
+        try {
+            InternetAddress[] netAddrs = InternetAddress.parseHeader(address, false);
+            appendInternetAddresses(netAddrs, buf, 0);
         } catch (AddressException e) {
-            throw new RuntimeException("Failed to parse address: " + address, e);
+            if (log.isDebugEnabled()) {
+                log.debug("Ignoring malformed address header '{}'", escapeHeader(address), e);
+            }
+        }
+    }
+
+    private void appendInternetAddresses(InternetAddress[] netAddrs, StringBuilder buf, int groupDepth) {
+        if (netAddrs == null) {
+            return;
+        }
+        for (InternetAddress netAddr : netAddrs) {
+            if (netAddr == null) {
+                continue;
+            }
+            if (netAddr.isGroup() && groupDepth < MAX_NESTING_DEPTH) {
+                appendGroupAddress(netAddr, buf, groupDepth);
+            } else {
+                appendSingleAddress(netAddr, buf);
+            }
         }
     }
 
     /**
-     * Decode a content Type header line into types and parameters pairs
+     * Formats an RFC 5322 group address per RFC 3501 §7.4.2:
+     * start marker {@code (NIL NIL "<group-name>" NIL)}, member addresses,
+     * and end marker {@code (NIL NIL NIL NIL)}.
+     */
+    private void appendGroupAddress(InternetAddress groupAddr, StringBuilder buf, int groupDepth) {
+        String raw = groupAddr.getAddress();
+        String groupName = "";
+        if (raw != null) {
+            int colon = raw.indexOf(':');
+            groupName = (colon >= 0 ? raw.substring(0, colon) : raw).trim();
+        }
+        // Start of group marker: host is NIL, mailbox holds group name phrase.
+        buf.append(LB).append(NIL).append(SP).append(NIL).append(SP);
+        buf.append(Q).append(escapeHeader(encodeDisplayWord(groupName, groupAddr))).append(Q);
+        buf.append(SP).append(NIL).append(RB);
+
+        try {
+            InternetAddress[] members = groupAddr.getGroup(false);
+            appendInternetAddresses(members, buf, groupDepth + 1);
+        } catch (AddressException e) {
+            if (log.isDebugEnabled()) {
+                log.debug("Ignoring malformed group members in '{}'", escapeHeader(raw != null ? raw : ""), e);
+            }
+        }
+
+        // End of group marker: both mailbox and host are NIL.
+        buf.append(LB).append(NIL).append(SP).append(NIL).append(SP).append(NIL).append(SP).append(NIL).append(RB);
+    }
+
+    private void appendSingleAddress(InternetAddress netAddr, StringBuilder buf) {
+        buf.append(LB);
+
+        // 1. Personal name (addr-name)
+        String personal = netAddr.getPersonal();
+        if (personal != null && !personal.isEmpty()) {
+            buf.append(Q).append(escapeHeader(encodeDisplayWord(personal, netAddr))).append(Q);
+        } else {
+            buf.append(NIL);
+        }
+        buf.append(SP);
+
+        // 2. Source route (addr-adl), 3. Mailbox name (addr-mailbox), 4. Host name (addr-host)
+        String rawAddress = netAddr.getAddress();
+        String adl = null;
+        if (rawAddress != null && rawAddress.startsWith("@")) {
+            int colon = rawAddress.indexOf(':');
+            if (colon > 1) {
+                adl = rawAddress.substring(0, colon);
+                rawAddress = rawAddress.substring(colon + 1);
+            }
+        }
+        appendNstring(buf, adl);
+        buf.append(SP);
+
+        try {
+            MailAddress mailAddr = new MailAddress(rawAddress);
+            String user = mailAddr.getUser();
+            if (user.startsWith(Q) && user.endsWith(Q) && user.length() >= 2) {
+                // Unquote and unescape RFC 5322 quoted-string local-part
+                user = user.substring(1, user.length() - 1).replaceAll("\\\\(.)", "$1");
+            }
+            buf.append(Q).append(escapeHeader(user)).append(Q);
+            buf.append(SP);
+            buf.append(Q).append(escapeHeader(mailAddr.getHost())).append(Q);
+        } catch (Exception pe) {
+            buf.append(NIL).append(SP).append(NIL);
+        }
+        buf.append(RB);
+    }
+
+    private String encodeDisplayWord(String text, InternetAddress contextAddr) {
+        try {
+            return MimeUtility.encodeWord(text, StandardCharsets.UTF_8.name(), null);
+        } catch (UnsupportedEncodingException e) {
+            log.warn("Failed to encode personal address part {} for {}, using text 'as is'", text, contextAddr);
+            return text;
+        }
+    }
+
+    /**
+     * Decodes a Content-Type header line into primary/secondary types and parameter pairs.
      */
     void decodeContentType(String rawLine) {
-        int slash = rawLine.indexOf('/');
+        int semicolon = rawLine.indexOf(';');
+        String mediaType = (semicolon == -1) ? rawLine : rawLine.substring(0, semicolon);
+        int slash = mediaType.indexOf('/');
         if (slash == -1) {
             // A Content-Type value without a '/' carries no subtype (an empty or
-            // otherwise malformed header, e.g. "Content-Type: nonsense"). Leaving
-            // primaryType/secondaryType null makes the multipart/message checks below
-            // and the BODYSTRUCTURE emission throw a NullPointerException while the
-            // message is being stored, so fall back to the same default media type
-            // used for a missing Content-Type header.
-            primaryType = "text";
-            secondaryType = "plain";
+            // otherwise malformed header, e.g. "Content-Type: nonsense"). Fall back
+            // to the default text/plain media type (RFC 2045 §5.2).
+            primaryType = DEFAULT_PRIMARY_TYPE;
+            secondaryType = DEFAULT_SECONDARY_TYPE;
+            parameters = null;
             return;
-        } else {
-            primaryType = rawLine.substring(0, slash).trim();
         }
-        int semicolon = rawLine.indexOf(';');
+        String parsedPrimary = mediaType.substring(0, slash).trim();
+        String parsedSecondary = mediaType.substring(slash + 1).trim();
+        if (parsedPrimary.isEmpty() || parsedSecondary.isEmpty()) {
+            primaryType = DEFAULT_PRIMARY_TYPE;
+            secondaryType = DEFAULT_SECONDARY_TYPE;
+            parameters = null;
+            return;
+        }
+        primaryType = parsedPrimary;
+        secondaryType = parsedSecondary;
         if (semicolon == -1) {
-//            if (DEBUG) getLogger().debug("decoding ... no semicolon found");
-            secondaryType = rawLine.substring(slash + 1).trim();
+            parameters = null;
             return;
         }
-        // have parameters
-        secondaryType = rawLine.substring(slash + 1, semicolon).trim();
-        Header h = new Header(rawLine);
-        parameters = h.getParams();
+        parameters = Header.parseParameters(rawLine.substring(semicolon + 1));
     }
 
     String parseBodyFields() {
         StringBuilder buf = new StringBuilder();
-        getParameters(buf);
+        appendParameters(buf, parameters);
         buf.append(SP);
-        if (contentID == null) {
-            buf.append(NIL);
-        } else {
-            buf.append(Q).append(escapeHeader(contentID)).append(Q);
-        }
+        appendNstring(buf, contentID);
         buf.append(SP);
-        if (contentDesc == null) {
-            buf.append(NIL);
-        } else {
-            buf.append(Q).append(escapeHeader(contentDesc)).append(Q);
-        }
+        appendNstring(buf, contentDesc);
         buf.append(SP);
-        if (contentEncoding == null) {
-            buf.append(NIL);
-        } else {
-            buf.append(Q).append(escapeHeader(contentEncoding)).append(Q);
-        }
+        // RFC 3501 §9: body-fld-enc is a string (not nstring), never NIL.
+        String enc = (contentEncoding != null && !contentEncoding.isEmpty()) ? contentEncoding : DEFAULT_ENCODING;
+        buf.append(Q).append(escapeHeader(enc)).append(Q);
         buf.append(SP);
         buf.append(size);
         return buf.toString();
     }
 
-    private void getParameters(StringBuilder buf) {
-        if (parameters == null || parameters.isEmpty()) {
+    private static void appendParameters(StringBuilder buf, Set<String> params) {
+        if (params == null || params.isEmpty()) {
             buf.append(NIL);
         } else {
             buf.append(LB);
-            Iterator<String> it = parameters.iterator();
+            Iterator<String> it = params.iterator();
             while (it.hasNext()) {
                 buf.append(it.next());
-                // Space separated
                 if (it.hasNext()) {
                     buf.append(SP);
                 }
@@ -495,116 +539,91 @@ public class SimpleMessageAttributes
         }
     }
 
+    private void appendLanguages(StringBuilder buf) {
+        if (contentLanguages == null || contentLanguages.length == 0) {
+            buf.append(NIL);
+        } else if (contentLanguages.length == 1) {
+            buf.append(Q).append(escapeHeader(contentLanguages[0])).append(Q);
+        } else {
+            buf.append(LB);
+            for (int i = 0; i < contentLanguages.length; i++) {
+                if (i > 0) {
+                    buf.append(SP);
+                }
+                buf.append(Q).append(escapeHeader(contentLanguages[i])).append(Q);
+            }
+            buf.append(RB);
+        }
+    }
+
     /**
-     * Produce the IMAP formatted String for the BodyStructure of a pre-parsed MimeMessage
-     * TODO handle extension elements - Content-disposition, Content-Language and other parameters.
+     * Produces the IMAP formatted string for {@code BODY} ({@code includeExtension == false})
+     * or {@code BODYSTRUCTURE} ({@code includeExtension == true}) per RFC 3501 §§7.4.2 &amp; 9.
      */
     String parseBodyStructure(boolean includeExtension) {
         try {
-            String fields = parseBodyFields();
             StringBuilder buf = new StringBuilder();
             buf.append(LB);
-            if (primaryType.equalsIgnoreCase("TEXT")) {
-                buf.append('"').append(escapeHeader(primaryType)).append("\" \"")
-                    .append(escapeHeader(secondaryType)).append("\" ")
-                    .append(fields)
-                    .append(' ')
-                    .append(lineCount);
-
-                // is:    * 1 FETCH (BODYSTRUCTURE ("Text" "plain" NIL NIL NIL NIL    4  -1))
-                // wants: * 1 FETCH (BODYSTRUCTURE ("text" "plain" NIL NIL NIL "8bit" 6  1  NIL NIL NIL))
-                // or:    * 1 FETCH (BODYSTRUCTURE ("text" "plain" NIL NIL NIL "7bit" 28 1 NIL NIL NIL))
-            } else if (primaryType.equalsIgnoreCase(MESSAGE) && secondaryType.equalsIgnoreCase("rfc822")) {
-                buf.append("\"MESSAGE\" \"RFC822\" ");
-                buf.append(fields).append(SP);
-                buf.append(parts[0].getEnvelope()).append(SP);
-                buf.append(parts[0].getBodyStructure(false)).append(SP);
-                buf.append(lineCount);
-            } else if (primaryType.equalsIgnoreCase(MULTIPART)) {
+            if (primaryType.equalsIgnoreCase(MULTIPART)) {
                 // A sender can declare a multipart type whose body cannot be decomposed into
                 // parts (e.g. a multipart/* header with no boundary). parseMimePart swallows
-                // that failure and stores the message, but leaves parts null, so iterating it
-                // here would throw a NullPointerException and fail the whole FETCH BODYSTRUCTURE.
-                // Treat it like a multipart with no sub-parts, matching the count == 0 case.
+                // that failure and stores the message, leaving parts null or empty.
+                boolean hasParts = false;
                 if (parts != null) {
                     for (MailMessageAttributes part : parts) {
-                        buf.append(part.getBodyStructure(includeExtension));
+                        if (part != null) {
+                            buf.append(part.getBodyStructure(includeExtension));
+                            hasParts = true;
+                        }
                     }
                 }
-                buf.append(SP + Q).append(escapeHeader(secondaryType)).append(Q);
+                if (hasParts) {
+                    buf.append(SP);
+                }
+                buf.append(Q).append(escapeHeader(secondaryType)).append(Q);
             } else {
-                //1. primary type -------
-                buf.append('\"');
-                buf.append(escapeHeader(primaryType.toUpperCase(Locale.ROOT)));
-                buf.append('\"');
-                //2. sec type -------
-                buf.append(" \"");
-                buf.append(escapeHeader(secondaryType.toUpperCase(Locale.ROOT)));
-                buf.append('\"');
-                //3. params -------
-                buf.append(' ');
-                getParameters(buf);
-                //4. body id -------
-                buf.append(' ');
-                if (null != contentID ) {
-                    buf.append(Q).append(escapeHeader(contentID)).append(Q);
+                String fields = parseBodyFields();
+                if (primaryType.equalsIgnoreCase("TEXT")) {
+                    buf.append(Q).append(escapeHeader(primaryType)).append("\" \"")
+                            .append(escapeHeader(secondaryType)).append("\" ")
+                            .append(fields)
+                            .append(' ')
+                            .append(lineCount);
+                } else if (primaryType.equalsIgnoreCase(MESSAGE) && secondaryType.equalsIgnoreCase("rfc822")) {
+                    MailMessageAttributes embedded = (parts != null && parts.length > 0 && parts[0] != null)
+                            ? parts[0]
+                            : EMPTY_ATTRIBUTES;
+                    buf.append("\"MESSAGE\" \"RFC822\" ");
+                    buf.append(fields).append(SP);
+                    buf.append(embedded.getEnvelope()).append(SP);
+                    buf.append(embedded.getBodyStructure(includeExtension)).append(SP);
+                    buf.append(lineCount);
                 } else {
-                    buf.append(NIL);
+                    buf.append(Q).append(escapeHeader(primaryType.toUpperCase(Locale.ROOT))).append("\" \"")
+                            .append(escapeHeader(secondaryType.toUpperCase(Locale.ROOT))).append("\" ")
+                            .append(fields);
                 }
-                //5. content desc -------
-                buf.append(' ');
-                if (null != contentDesc) {
-                    buf.append('\"');
-                    buf.append(escapeHeader(contentDesc));
-                    buf.append('\"');
-                } else {
-                    buf.append(NIL);
-                }
-                //6. encoding -------
-                buf.append(' ');
-                if (null != contentEncoding) {
-                    buf.append('\"');
-                    buf.append(escapeHeader(contentEncoding));
-                    buf.append('\"');
-                } else {
-                    buf.append(NIL);
-                }
-                //7. size -------
-                buf.append(' ');
-                buf.append(size);
             }
 
             if (includeExtension) {
-                //extension is different for multipart and single parts
+                // Extension fields differ in slot 1 for multipart (body-fld-param) vs single-part (body-fld-md5),
+                // followed by body-fld-dsp, body-fld-lang, and body-fld-loc (RFC 3501 §9).
+                buf.append(SP);
                 if (primaryType.equalsIgnoreCase(MULTIPART)) {
-                    //8. ext1 params -------
-                    buf.append(' ');
-                    getParameters(buf);
-                    //9. ext2 disposition -------
-                    buf.append(' ');
-                    if (null != contentDisposition) {
-                        buf.append(contentDisposition);
-                    } else {
-                        buf.append(NIL);
-                    }
-                    //10. ext3 language -------
-                    buf.append(' ');
-                    buf.append(NIL);
+                    appendParameters(buf, parameters);
                 } else {
-                    // ext1 md5 -------
-                    buf.append(' ');
-                    buf.append(NIL);
-                    // ext2 disposition -------
-                    buf.append(' ');
-                    if (null != contentDisposition) {
-                        buf.append(contentDisposition);
-                    } else {
-                        buf.append(NIL);
-                    }
-                    //ext3 language -------
-                    buf.append(' ');
+                    appendNstring(buf, contentMD5);
+                }
+                buf.append(SP);
+                if (contentDisposition != null) {
+                    buf.append(contentDisposition);
+                } else {
                     buf.append(NIL);
                 }
+                buf.append(SP);
+                appendLanguages(buf);
+                buf.append(SP);
+                appendNstring(buf, contentLocation);
             }
 
             buf.append(RB);
@@ -628,7 +647,6 @@ public class SimpleMessageAttributes
         messageSequenceNumber = newMsn;
     }
 
-
     /**
      * Provides the unique identity value for this message. UIDs combined with
      * a UIDValidity value form a unique reference for a message in a given
@@ -644,7 +662,7 @@ public class SimpleMessageAttributes
 
     @Override
     public Date getReceivedDate() {
-        return receivedDate;
+        return receivedDate != null ? new Date(receivedDate.getTime()) : null;
     }
 
     /**
@@ -652,6 +670,7 @@ public class SimpleMessageAttributes
      * using {@link Locale#US} English month abbreviations and the current system default timezone.
      */
     public static String formatInternalDate(Date date) {
+        Objects.requireNonNull(date, "date must not be null");
         return INTERNAL_DATE_FORMATTER.format(
                 ZonedDateTime.ofInstant(date.toInstant(), ZoneId.systemDefault()));
     }
@@ -668,51 +687,109 @@ public class SimpleMessageAttributes
 
     @Override
     public String getEnvelope() {
-        return parseEnvelope();
+        String cached = envelope;
+        if (cached == null) {
+            cached = parseEnvelope();
+            envelope = cached;
+        }
+        return cached;
     }
 
     @Override
     public String getBodyStructure(boolean includeExtensions) {
-        return parseBodyStructure(includeExtensions);
+        if (includeExtensions) {
+            String cached = bodyStructureWithExtensions;
+            if (cached == null) {
+                cached = parseBodyStructure(true);
+                bodyStructureWithExtensions = cached;
+            }
+            return cached;
+        }
+        String cached = bodyStructure;
+        if (cached == null) {
+            cached = parseBodyStructure(false);
+            bodyStructure = cached;
+        }
+        return cached;
     }
 
-
     /**
-     * <a href="https://www.rfc-editor.org/rfc/rfc2183">Content-Disposition Header RFC 2183</a>
+     * Zero-allocation {@link OutputStream} that counts octets and LF ({@code '\n'}) lines.
      */
-    private static class Header {
-        String value;
-        Set<String> params = null;
+    private static final class CountingOutputStream extends OutputStream {
+        int size;
+        int lineCount;
 
-        public Header(String line) {
-            List<String> strs = splitParameters(line);
-            if (!strs.isEmpty()) {
-                value = strs.get(0);
-                params = new HashSet<>();
-                for (int i = 1; i < strs.size(); i++) {
-                    String p = strs.get(i).trim();
-                    int e = p.indexOf('=');
-                    // A parameter without '=' (e.g. a stray token) is malformed; skip it
-                    // instead of indexing with -1, which threw StringIndexOutOfBoundsException.
-                    if (e < 0) {
-                        continue;
-                    }
-                    String key = p.substring(0, e);
-                    String val = p.substring(e + 1)
-                        // Workaround for continuation bug?
-                        // https://github.com/greenmail-mail-test/greenmail/issues/498
-                        .replaceAll("\r\n[\t\u0020]"," ");
-                    p = Q + strip(key) + Q + SP + Q + strip(val) + Q;
-                    params.add(p);
-                }
+        @Override
+        public void write(int b) {
+            size++;
+            if (b == '\n') {
+                lineCount++;
             }
         }
 
+        @Override
+        public void write(byte[] b, int off, int len) {
+            if (b == null) {
+                throw new NullPointerException();
+            }
+            if (off < 0 || len < 0 || off > b.length - len) {
+                throw new IndexOutOfBoundsException();
+            }
+            size += len;
+            int end = off + len;
+            for (int i = off; i < end; i++) {
+                if (b[i] == '\n') {
+                    lineCount++;
+                }
+            }
+        }
+    }
+
+    /**
+     * Structured MIME header with parameters, such as
+     * <a href="https://www.rfc-editor.org/rfc/rfc2183">Content-Disposition (RFC 2183)</a>.
+     */
+    private static final class Header {
+        private final String value;
+        private final Set<String> params;
+
+        private Header(String value, Set<String> params) {
+            this.value = value;
+            this.params = params;
+        }
+
         /**
-         * Splits a Content-Type/Content-Disposition line on the ';' parameter
-         * separator, ignoring separators inside a quoted-string. A quoted value
-         * such as filename="Invoice; final.pdf" is legal (RFC 2045/2183) and must
-         * stay a single parameter rather than being cut at the embedded ';'.
+         * Parses semicolon-separated MIME parameters ({@code key=value}) in header order,
+         * respecting quoted values that contain embedded semicolons or escaped characters.
+         */
+        static Set<String> parseParameters(String paramSection) {
+            List<String> segments = splitParameters(paramSection);
+            Set<String> parsed = new LinkedHashSet<>();
+            for (String segment : segments) {
+                String p = segment.trim();
+                int eq = p.indexOf('=');
+                // A parameter without '=' or with an empty key is malformed; skip it.
+                if (eq <= 0) {
+                    continue;
+                }
+                String key = p.substring(0, eq).trim();
+                if (key.isEmpty()) {
+                    continue;
+                }
+                String val = p.substring(eq + 1)
+                        // Workaround for continuation folding with tabs/spaces
+                        // https://github.com/greenmail-mail-test/greenmail/issues/498
+                        .replaceAll("\r\n[\t\u0020]", " ");
+                parsed.add(Q + stripAndEscape(key) + Q + SP + Q + stripAndEscape(val) + Q);
+            }
+            return parsed;
+        }
+
+        /**
+         * Splits a parameter list on the ';' separator, ignoring separators inside a
+         * quoted-string. A quoted value such as {@code filename="Invoice; final.pdf"} is
+         * legal (RFC 2045/2183) and must stay a single parameter.
          */
         private static List<String> splitParameters(String line) {
             List<String> segments = new ArrayList<>();
@@ -737,68 +814,55 @@ public class SimpleMessageAttributes
             return segments;
         }
 
-        public Set<String> getParams() {
-            return params;
-        }
-
-        private String strip(String s) {
+        private static String stripAndEscape(String s) {
             s = s.trim();
             // Unwrap a single surrounding pair of double quotes from the raw parameter.
             if (s.length() >= 2 && s.charAt(0) == '"' && s.charAt(s.length() - 1) == '"') {
                 s = s.substring(1, s.length() - 1);
             }
-            // Escape quoted-specials so the value can't break out of the IMAP quoted string.
-            return s.replace("\\", "\\\\").replace("\"", "\\\"");
+            // Unfold, drop CR/LF/NUL, and escape quoted-specials so the value cannot break
+            // out of the IMAP quoted string or inject untagged response lines.
+            return escapeHeader(s);
         }
 
         @Override
         public String toString() {
             // https://www.rfc-editor.org/rfc/rfc3501#section-9 body-fld-dsp
             StringBuilder ret = new StringBuilder();
-            if (null == params) {
-                ret.append(Q).append(escapeHeader(value)).append(Q);
-            } else {
-                ret.append(LB);
-                ret.append(Q).append(escapeHeader(value)).append(Q + SP);
-                if (params.isEmpty()) {
-                    ret.append(NIL);
-                } else {
-                    ret.append(LB);
-                    int i = 0;
-                    for (String param : params) {
-                        if (i++ > 0) {
-                            ret.append(SP);
-                        }
-                        ret.append(param);
-                    }
-                    ret.append(RB);
-                }
-                ret.append(RB);
-            }
+            ret.append(LB);
+            ret.append(Q).append(escapeHeader(value)).append(Q).append(SP);
+            appendParameters(ret, params);
+            ret.append(RB);
             return ret.toString();
         }
 
-        public static Header create(String[] header) {
-            if (null == header || 0 == header.length) {
+        static Header create(String[] header) {
+            if (header == null || header.length == 0 || header[0] == null) {
                 return null;
             }
-            // A message may repeat a header such as Content-Disposition. RFC 5322 allows at
-            // most one, but a crafted message can carry several; use the first occurrence
-            // instead of throwing IllegalArgumentException, which escaped parseMimePart (it
-            // only catches MessagingException) and crashed message store and FETCH.
-            return new Header(header[0]);
+            // A message may repeat a header such as Content-Disposition. Use the first
+            // occurrence instead of crashing message storage and FETCH.
+            String rawLine = header[0];
+            int semicolon = rawLine.indexOf(';');
+            String dispositionType = (semicolon == -1 ? rawLine : rawLine.substring(0, semicolon)).trim();
+            if (dispositionType.isEmpty()) {
+                return null;
+            }
+            Set<String> parsedParams = (semicolon == -1)
+                    ? null
+                    : parseParameters(rawLine.substring(semicolon + 1));
+            return new Header(dispositionType, parsedParams);
         }
     }
 
     private static String escapeHeader(final String text) {
-        // RFC 2047 encoded-words are decoded before a header value reaches here (e.g. an address
-        // personal name via InternetAddress.getPersonal()), so the value can contain CR or LF.
-        // An IMAP quoted string (RFC 3501 QUOTED-CHAR) cannot carry CR or LF and there is no
+        // RFC 2047 encoded-words may be decoded before a header value reaches here (e.g. an address
+        // personal name via InternetAddress.getPersonal()), so the value can contain CR, LF, or NUL.
+        // An IMAP quoted string (RFC 3501 QUOTED-CHAR) cannot carry CR, LF, or NUL and there is no
         // escape for them, so drop them before escaping the quoted-specials. Otherwise a sender
         // injects forged untagged response lines into the FETCH stream the client parses.
         return MimeUtility.unfold(text)
-                .replace("\r", "").replace("\n", "")
+                .replace("\r", "").replace("\n", "").replace("\0", "")
                 .replace("\\", "\\\\").replace("\"", "\\\"");
     }
-
 }
