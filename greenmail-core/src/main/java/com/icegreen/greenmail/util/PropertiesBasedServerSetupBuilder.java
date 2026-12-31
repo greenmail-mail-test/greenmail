@@ -33,11 +33,11 @@ import java.util.Properties;
  * Replace PROTOCOL with a value from {@link com.icegreen.greenmail.util.ServerSetup#PROTOCOLS}:
  * <ul>
  * <li>greenmail.PROTOCOL.port</li>
- * <li>greenmail.PROTOCOL.hostname (defaults to {@link ServerSetup#getLocalHostAddress()}</li>
+ * <li>greenmail.PROTOCOL.hostname (defaults to {@link ServerSetup#getLocalHostAddress()})</li>
  * </ul>
  * <h2>General settings</h2>
  * <ul>
- * <li>greenmail.startup.timeout : timeout for server startup (defaults to {@link ServerSetup#SERVER_STARTUP_TIMEOUT}<</li>
+ * <li>greenmail.startup.timeout : timeout for server startup (defaults to {@link ServerSetup#SERVER_STARTUP_TIMEOUT})</li>
  * <li>greenmail.hostname : The default hostname to bind to, eg localhost or 0.0.0.0</li>
  * <li>greenmail.verbose : Enables verbose mode including debug output</li>
  * <li>greenmail.setup.starttlsenabled : Enables STARTTLS support for all configured setups</li>

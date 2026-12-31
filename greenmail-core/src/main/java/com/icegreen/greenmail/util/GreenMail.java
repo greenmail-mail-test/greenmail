@@ -269,6 +269,7 @@ public class GreenMail extends ConfiguredGreenMail {
                     waitObject.await(waitTime, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException e) {
                     // Continue loop, in case of pre-mature interruption
+                    log.debug("Interrupted while waiting for incoming email", e);
                 }
             }
             return waitObject.getCount() == 0;
@@ -397,7 +398,7 @@ public class GreenMail extends ConfiguredGreenMail {
         }
         int sourceNameCount = sourceDirectory.toAbsolutePath().getNameCount();
 
-        SmtpServer smtpServer = (null != getSmtp() ? getSmtp() : getSmtps());
+        SmtpServer smtpServer = null != getSmtp() ? getSmtp() : getSmtps();
         if (null == smtpServer) {
             throw new IllegalStateException("Requires enabled SMTP(S)");
         }
@@ -406,7 +407,7 @@ public class GreenMail extends ConfiguredGreenMail {
         final ImapHostManager imapHostManager = getManagers().getImapHostManager();
         final Store store = imapHostManager.getStore();
 
-        try (final Stream<Path> pathStream = Files.walk(sourceDirectory)) {
+        try (Stream<Path> pathStream = Files.walk(sourceDirectory)) {
             for (Path emailPath : pathStream
                 .filter(path -> !path.equals(sourceDirectory) &&
                     !isHiddenOrInHiddenDir(sourceDirectory, path)) // Skip base dir and files which are hidden or in hidden dirs

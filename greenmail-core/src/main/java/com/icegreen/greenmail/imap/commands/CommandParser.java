@@ -845,7 +845,7 @@ public class CommandParser {
         // resp-specials   = "]"
         return next == '(' || next == ')' || next == '{'
             || next == ' '                    // SP
-            || (next <= 0x1F || next == 0x7F) // CTL
+            || next <= 0x1F || next == 0x7F   // CTL
             || isListWildcard(next)
             || isQuotedSpecial(next)
             || next == ']'                    // resp-specials

@@ -9,8 +9,9 @@ import java.util.Properties;
 import java.util.function.UnaryOperator;
 
 /**
- * Defines the default ports
+ * Defines the default ports.
  * <table>
+ * <caption>Default protocol ports</caption>
  * <tr><td>smtp</td><td>25</td></tr>
  * <tr><td>smtps</td><td>465</td></tr>
  * <tr><td>pop3</td><td>110</td></tr>
@@ -18,12 +19,11 @@ import java.util.function.UnaryOperator;
  * <tr><td>imap</td><td>143</td></tr>
  * <tr><td>imaps</td><td>993</td></tr>
  * </table>
- * Use {@link ServerSetupTest} for non-default ports
- * <p>
+ * Use {@link ServerSetupTest} for non-default ports.
  *
  * @author Wael Chatila
  * @since Jan 28, 2006
- * Use {@link ServerSetupTest} for non-default ports
+ * @see ServerSetupTest
  */
 public class ServerSetup {
     public static final String PROTOCOL_SMTP = "smtp";
@@ -111,6 +111,7 @@ public class ServerSetup {
         this.protocol = protocol;
     }
 
+    @SuppressWarnings("PMD.AvoidUsingHardCodedIP")
     public static String getLocalHostAddress() {
         // Always pretend that we are 127.0.0.1.
         // Doesn't matter what we return here, and we have no way of guessing the
@@ -124,6 +125,7 @@ public class ServerSetup {
      *
      * @return the public IP host address.
      */
+    @SuppressWarnings("PMD.AvoidUsingHardCodedIP")
     public String getDefaultBindAddress() {
         return "0.0.0.0";
     }
@@ -365,9 +367,9 @@ public class ServerSetup {
 
         // Timeouts
         props.setProperty(MAIL_DOT + getProtocol() + ".connectiontimeout",
-            Long.toString(getConnectionTimeout() < 0L ? ServerSetup.CONNECTION_TIMEOUT : getConnectionTimeout()));
+            Long.toString(getConnectionTimeout() < 0L ? CONNECTION_TIMEOUT : getConnectionTimeout()));
         props.setProperty(MAIL_DOT + getProtocol() + ".timeout",
-            Long.toString(getReadTimeout() < 0L ? ServerSetup.READ_TIMEOUT : getReadTimeout()));
+            Long.toString(getReadTimeout() < 0L ? READ_TIMEOUT : getReadTimeout()));
         // Note: "mail." + setup.getProtocol() + ".writetimeout" breaks TLS/SSL Dummy Socket and makes tests run 6x slower!!!
         //       Therefore, we do not by default configure writetimeout.
         if (getWriteTimeout() >= 0L) {

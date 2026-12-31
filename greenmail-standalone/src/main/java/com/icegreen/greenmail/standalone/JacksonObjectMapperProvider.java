@@ -12,6 +12,8 @@ import com.icegreen.greenmail.util.ServerSetup;
 import jakarta.mail.MessagingException;
 import jakarta.ws.rs.ext.ContextResolver;
 import jakarta.ws.rs.ext.Provider;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 
@@ -35,6 +37,9 @@ public class JacksonObjectMapperProvider implements ContextResolver<ObjectMapper
      * Note: Ignores errors when serializing (best effort)
      */
     static class StoredMessageSerializer extends StdSerializer<StoredMessage> {
+        private static final long serialVersionUID = 1L;
+        private static final Logger LOG = LoggerFactory.getLogger(StoredMessageSerializer.class);
+
         public StoredMessageSerializer() {
             super(StoredMessage.class);
         }
@@ -43,23 +48,25 @@ public class JacksonObjectMapperProvider implements ContextResolver<ObjectMapper
         public void serialize(StoredMessage value, JsonGenerator generator, SerializerProvider provider) throws IOException {
             generator.writeStartObject();
             generator.writeStringField("uid", Long.toString(value.getUid()));
-            try {
-                generator.writeStringField("Message-ID", value.getMimeMessage().getMessageID());
-            } catch (MessagingException e) {
-                // Ignore
-            }
-            try {
-                generator.writeStringField("subject", value.getMimeMessage().getSubject());
-            } catch (MessagingException e) {
-                // Ignore
-            }
-            try {
-                generator.writeStringField("contentType", value.getMimeMessage().getContentType());
-            } catch (MessagingException e) {
-                // Ignore
-            }
+            writeOptionalStringField(generator, "Message-ID", () -> value.getMimeMessage().getMessageID());
+            writeOptionalStringField(generator, "subject", () -> value.getMimeMessage().getSubject());
+            writeOptionalStringField(generator, "contentType", () -> value.getMimeMessage().getContentType());
             generator.writeStringField("mimeMessage", GreenMailUtil.toString(value.getMimeMessage()));
             generator.writeEndObject();
+        }
+
+        @FunctionalInterface
+        private interface MessageFieldSupplier {
+            String get() throws MessagingException;
+        }
+
+        private static void writeOptionalStringField(JsonGenerator generator, String fieldName,
+                                                     MessageFieldSupplier supplier) throws IOException {
+            try {
+                generator.writeStringField(fieldName, supplier.get());
+            } catch (MessagingException e) {
+                LOG.debug("Ignoring MessagingException while serializing field '{}'", fieldName, e);
+            }
         }
     }
 

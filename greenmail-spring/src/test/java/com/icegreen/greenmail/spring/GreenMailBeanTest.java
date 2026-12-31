@@ -42,6 +42,7 @@ public class GreenMailBeanTest {
         greenMailBean.sendEmail("to@localhost", "from@localhost", "subject", "message");
         assertThat(greenMailBean.getReceivedMessages()).hasSize(1);
 
+        assertThat(greenMailBean.getBeanName()).isEqualTo("greenMailBean");
         assertThat(greenMailBean.getServerStartupTimeout()).isEqualTo(DEFAULT_SERVER_STARTUP_TIMEOUT);
         assertThat(greenMailBean.getUserManager()).isEqualTo(greenMail.getUserManager());
     }

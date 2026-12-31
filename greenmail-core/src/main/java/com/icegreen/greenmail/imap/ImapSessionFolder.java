@@ -20,7 +20,13 @@ import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.SearchTerm;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder {
     private static final int[] EMPTY_EXPUNGED = new int[0];

@@ -25,7 +25,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Date;
+import java.util.Enumeration;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.Set;
 
 /**
  * Handles processing for the {@code FETCH} and {@code UID FETCH} IMAP commands
@@ -34,7 +43,7 @@ import java.util.*;
  * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.4.1">§7.4.1</a>,
  * <a href="https://www.rfc-editor.org/rfc/rfc3501#section-7.4.2">§7.4.2</a>).
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     public static final String NAME = "FETCH";
@@ -343,15 +352,11 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                 }
                 return;
             }
-            if (isMimeTypeSafe(part, "multipart/*")) {
-                Object subContent = part.getContent();
-                if (subContent instanceof Multipart) {
-                    container = (Multipart) subContent;
-                    continue;
-                }
+            Object subContent = isMimeTypeSafe(part, "multipart/*") ? part.getContent() : null;
+            if (!(subContent instanceof Multipart)) {
+                break;
             }
-            addNil(partial, response);
-            return;
+            container = (Multipart) subContent;
         }
 
         addNil(partial, response);
