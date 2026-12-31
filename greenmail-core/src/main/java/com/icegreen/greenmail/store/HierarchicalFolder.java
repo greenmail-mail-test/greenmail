@@ -334,7 +334,7 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
             if (userFlags != null && userFlags.length > 0) {
                 synchronized (permanentFlags) {
                     for (String userFlag : userFlags) {
-                        if (userFlag != null && !userFlag.isEmpty() && !permanentFlags.contains(userFlag)) {
+                        if (MessageFlags.isValidKeyword(userFlag) && !permanentFlags.contains(userFlag)) {
                             permanentFlags.add(userFlag);
                         }
                     }
@@ -479,13 +479,8 @@ class HierarchicalFolder implements MailFolder, UIDFolder {
     @Override
     public StoredMessage getMessage(long uid) {
         synchronized (mailMessages) {
-            for (StoredMessage mailMessage : mailMessages) {
-                if (mailMessage.getUid() == uid) {
-                    return mailMessage;
-                }
-            }
+            return mailMessages.getMessage(uid);
         }
-        return null;
     }
 
     @Override
