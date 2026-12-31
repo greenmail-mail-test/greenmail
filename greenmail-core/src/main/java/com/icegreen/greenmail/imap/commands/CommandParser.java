@@ -692,11 +692,8 @@ public class CommandParser {
         if (keyword.isEmpty()) {
             throw new ProtocolException("Invalid flag keyword: empty");
         }
-        for (int i = 0; i < keyword.length(); i++) {
-            char chr = keyword.charAt(i);
-            if (!isCHAR(chr) || isAtomSpecial(chr)) {
-                throw new ProtocolException("Invalid flag keyword: '" + keyword + '\'');
-            }
+        if (!MessageFlags.isValidKeyword(keyword)) {
+            throw new ProtocolException("Invalid flag keyword: '" + keyword + '\'');
         }
         return keyword;
     }

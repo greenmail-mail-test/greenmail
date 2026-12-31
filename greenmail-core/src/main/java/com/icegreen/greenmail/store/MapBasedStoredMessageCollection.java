@@ -14,7 +14,9 @@ import java.util.*;
 import static java.lang.String.format;
 
 /**
- * @author Raimund Klein <raimund.klein@gmx.de>
+ * Bounded {@link MaxSizeLinkedHashMap}-backed {@link StoredMessageCollection} keyed by message UID.
+ *
+ * @author Raimund Klein &lt;raimund.klein@gmx.de&gt;
  */
 public class MapBasedStoredMessageCollection implements StoredMessageCollection {
     private final Map<Long, StoredMessage> mailMessages;
@@ -30,6 +32,7 @@ public class MapBasedStoredMessageCollection implements StoredMessageCollection 
 
     @Override
     public void add(StoredMessage storedMessage) {
+        Objects.requireNonNull(storedMessage, "storedMessage must not be null");
         mailMessages.put(storedMessage.getUid(), storedMessage);
     }
 
@@ -73,17 +76,22 @@ public class MapBasedStoredMessageCollection implements StoredMessageCollection 
                     i++;
                 }
             }
-            throw new FolderException("No such message.");
+            throw new FolderException("No such message of uid " + uid + ".");
         }
     }
 
     @Override
+    public StoredMessage getMessage(long uid) {
+        return mailMessages.get(uid);
+    }
+
+    @Override
     public List<StoredMessage> getMessages(MsgRangeFilter range) {
+        if (range == null) {
+            return Collections.emptyList();
+        }
         final List<StoredMessage> messagesInRange = new ArrayList<>();
-        // Message numbers are 1-based, so the first message is position 1. The
-        // list-based sibling collection filters on i + 1; this used the 0-based
-        // index, so every POP3 message-number command (LIST/RETR/DELE/TOP/UIDL)
-        // resolved to the wrong message (and the last message was unreachable).
+        // Message numbers are 1-based, so the first message is position 1.
         int i = 1;
         synchronized (mailMessages) {
             for (final StoredMessage message : mailMessages.values()) {
@@ -130,11 +138,13 @@ public class MapBasedStoredMessageCollection implements StoredMessageCollection 
                 final boolean isLastMessage = !messageEntryIt.hasNext();
                 if (messageEntry.getValue().isSet(Flags.Flag.DELETED) &&
                         (idRanges == null || IdRange.containsUid(idRanges, messageEntry.getValue().getUid(), isLastMessage))) {
-                    // Notify all the listeners of the pending delete
-                    synchronized (mailboxListeners) {
-                        messageEntryIt.remove();
-                        for (FolderListener expungeListener : mailboxListeners) {
-                            expungeListener.expunged(i);
+                    messageEntryIt.remove();
+                    // Notify all listeners of the expunge
+                    if (mailboxListeners != null && !mailboxListeners.isEmpty()) {
+                        synchronized (mailboxListeners) {
+                            for (FolderListener expungeListener : mailboxListeners) {
+                                expungeListener.expunged(i);
+                            }
                         }
                     }
                     // Removing this message shifts the following messages down one MSN,
@@ -149,12 +159,14 @@ public class MapBasedStoredMessageCollection implements StoredMessageCollection 
     @Override
     public StoredMessage get(final int messageIndex) {
         synchronized (mailMessages) {
-            int i = 0;
-            for (final StoredMessage message : mailMessages.values()) {
-                if (messageIndex == i) {
-                    return message;
+            if (messageIndex >= 0 && messageIndex < mailMessages.size()) {
+                int i = 0;
+                for (final StoredMessage message : mailMessages.values()) {
+                    if (messageIndex == i) {
+                        return message;
+                    }
+                    i++;
                 }
-                i++;
             }
         }
         throw new IllegalArgumentException(format("No message with index %d found", messageIndex));
@@ -162,6 +174,6 @@ public class MapBasedStoredMessageCollection implements StoredMessageCollection 
 
     @Override
     public Iterator<StoredMessage> iterator() {
-        return mailMessages.values().iterator();
+        return Collections.unmodifiableList(getMessages()).iterator();
     }
 }

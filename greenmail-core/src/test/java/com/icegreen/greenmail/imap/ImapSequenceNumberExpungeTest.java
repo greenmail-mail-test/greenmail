@@ -153,10 +153,9 @@ public class ImapSequenceNumberExpungeTest {
     }
 
     /**
-     * When session B expunges multiple messages (e.g. MSN 1 and 3, expunged in reverse order
-     * by ListBasedStoredMessageCollection), session A's client-visible MSNs for STORE and FETCH
-     * must remain stable (D stays MSN 4 until NOOP delivers the EXPUNGEs), and STORE flag updates
-     * must report client-visible MSN 4 without emitting EXPUNGE (RFC 3501 §7.4.1).
+     * When session B expunges multiple messages (e.g. MSN 1 and 3), session A's client-visible MSNs
+     * for STORE and FETCH must remain stable (D stays MSN 4 until NOOP delivers the EXPUNGEs), and
+     * STORE flag updates must report client-visible MSN 4 without emitting EXPUNGE (RFC 3501 §7.4.1).
      */
     @Test
     public void multiMessageExpunge_preservesClientVisibleMsnsInStoreAndFetch() throws Exception {

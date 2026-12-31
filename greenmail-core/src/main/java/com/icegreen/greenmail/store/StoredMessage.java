@@ -12,21 +12,21 @@ import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.SearchTerm;
 
 import java.util.Date;
+import java.util.Objects;
 
 /**
- * A mail message with all the extra stuff that IMAP requires.
- * This is just a placeholder object, while I work out what's really required. A common
- * way of handling *all* messages needs to be available for James (maybe MovingMessage?)
+ * A stored mail message paired with its IMAP UID, internal received date, and parsed
+ * {@link MailMessageAttributes} (RFC 3501 §§2.3.1–2.3.2).
  *
- * @author Darrell DeBoer <darrell@apache.org>
+ * @author Darrell DeBoer &lt;darrell@apache.org&gt;
  */
 public class StoredMessage {
     private static final ThreadLocal<SearchContext> SEARCH_CONTEXT = new ThreadLocal<>();
 
-    private UidAwareMimeMessage mimeMessage;
-    private Date receivedDate;
+    private final UidAwareMimeMessage mimeMessage;
+    private final Date receivedDate;
     private volatile long uid;
-    private SimpleMessageAttributes attributes;
+    private final SimpleMessageAttributes attributes;
 
     private static final class SearchContext {
         final UidAwareMimeMessage target;
@@ -52,18 +52,18 @@ public class StoredMessage {
      */
     public static class UidAwareMimeMessage extends MimeMessage {
         private volatile long uid;
-        private Date receivedDate;
-        private boolean lastMessage;
+        private final Date receivedDate;
+        private volatile boolean lastMessage;
 
         public UidAwareMimeMessage(MimeMessage source, long uid, Date receivedDate) throws MessagingException {
             super(source);
             this.uid = uid;
-            this.receivedDate = receivedDate;
+            this.receivedDate = copyDate(receivedDate);
         }
 
         @Override
         public Date getReceivedDate() {
-            return receivedDate;
+            return copyDate(receivedDate);
         }
 
         /**
@@ -141,19 +141,27 @@ public class StoredMessage {
 
     StoredMessage(MimeMessage mimeMessage,
             Date receivedDate, long uid) {
-        this.receivedDate = receivedDate;
+        Objects.requireNonNull(mimeMessage, "mimeMessage must not be null");
+        Date copiedReceivedDate = copyDate(receivedDate);
+        this.receivedDate = copiedReceivedDate;
         this.uid = uid;
         try {
+            // Preserve any explicit Message-ID on both source and copy: MimeMessage(source) calls
+            // saveChanges() on unsaved messages, which otherwise regenerates the Message-ID header.
             String messageId = mimeMessage.getMessageID();
-            this.mimeMessage = new UidAwareMimeMessage(mimeMessage, uid, receivedDate);
+            this.mimeMessage = new UidAwareMimeMessage(mimeMessage, uid, copiedReceivedDate);
             if (messageId != null) {
                 mimeMessage.setHeader("Message-ID", messageId);
                 this.mimeMessage.setHeader("Message-ID", messageId);
             }
-            this.attributes = new SimpleMessageAttributes(this.mimeMessage, receivedDate);
+            this.attributes = new SimpleMessageAttributes(this.mimeMessage, copiedReceivedDate);
         } catch (MessagingException e) {
             throw new IllegalStateException("Could not parse mime message " + mimeMessage + " with uid " + uid, e);
         }
+    }
+
+    private static Date copyDate(Date date) {
+        return date != null ? new Date(date.getTime()) : null;
     }
 
     public MimeMessage getMimeMessage() {
@@ -169,6 +177,9 @@ public class StoredMessage {
     }
 
     public boolean isSet(Flags.Flag flag) {
+        if (flag == null) {
+            return false;
+        }
         try {
             return getMimeMessage().isSet(flag);
         } catch (MessagingException e) {
@@ -177,6 +188,9 @@ public class StoredMessage {
     }
 
     public void setFlag(Flags.Flag flag, boolean value) {
+        if (flag == null) {
+            return;
+        }
         try {
             getMimeMessage().setFlag(flag, value);
         } catch (MessagingException e) {
@@ -185,6 +199,9 @@ public class StoredMessage {
     }
 
     public void setFlags(Flags flags, boolean value) {
+        if (flags == null) {
+            return;
+        }
         try {
             getMimeMessage().setFlags(flags, value);
         } catch (MessagingException e) {
@@ -193,7 +210,7 @@ public class StoredMessage {
     }
 
     public Date getReceivedDate() {
-        return receivedDate;
+        return copyDate(receivedDate);
     }
 
     public long getUid() {
@@ -226,6 +243,9 @@ public class StoredMessage {
      * to match a preceding surviving message (RFC 3501 §§6.4.4, 7.4.1, 9).
      */
     public boolean match(SearchTerm searchTerm, int messageNumber, boolean lastMsn, boolean lastUid) {
+        if (searchTerm == null) {
+            return false;
+        }
         SearchContext previous = SEARCH_CONTEXT.get();
         SEARCH_CONTEXT.set(new SearchContext(mimeMessage, messageNumber, lastMsn, lastUid, attributes.getSize()));
         try {

@@ -11,7 +11,9 @@ import jakarta.mail.Flags;
 import java.util.*;
 
 /**
- * @author Raimund Klein <raimund.klein@gmx.de>
+ * {@link List}-backed {@link StoredMessageCollection}.
+ *
+ * @author Raimund Klein &lt;raimund.klein@gmx.de&gt;
  */
 public class ListBasedStoredMessageCollection implements StoredMessageCollection {
     private final List<StoredMessage> mailMessages = Collections.synchronizedList(new ArrayList<>());
@@ -23,6 +25,7 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
 
     @Override
     public void add(StoredMessage storedMessage) {
+        Objects.requireNonNull(storedMessage, "storedMessage must not be null");
         mailMessages.add(storedMessage);
     }
 
@@ -43,20 +46,6 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
     @Override
     public void clear() {
         mailMessages.clear();
-    }
-
-    private void expungeMessage(int msn, Collection<FolderListener> mailboxListeners) {
-        // Notify all the listeners of the pending delete
-        synchronized (mailboxListeners) {
-            deleteMessage(msn);
-            for (FolderListener expungeListener : mailboxListeners) {
-                expungeListener.expunged(msn);
-            }
-        }
-    }
-
-    private void deleteMessage(int msn) {
-        mailMessages.remove(msn - 1); // input is 1 based index
     }
 
     @Override
@@ -86,7 +75,23 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
     }
 
     @Override
+    public StoredMessage getMessage(long uid) {
+        synchronized (mailMessages) {
+            for (int i = 0; i < mailMessages.size(); i++) {
+                StoredMessage message = mailMessages.get(i);
+                if (message.getUid() == uid) {
+                    return message;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Override
     public List<StoredMessage> getMessages(MsgRangeFilter range) {
+        if (range == null) {
+            return Collections.emptyList();
+        }
         List<StoredMessage> ret = new ArrayList<>();
 
         synchronized (mailMessages) {
@@ -127,14 +132,44 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
     @Override
     public void expunge(List<FolderListener> folderListeners, IdRange[] idRanges) {
         synchronized (mailMessages) {
+            final int initialSize = mailMessages.size();
+            if (initialSize == 0) {
+                return;
+            }
             // Capture the initial last index so removing the tail does not make earlier
-            // messages match '*' (IdRange.VALUE_WILDCARD).
-            final int lastIndex = mailMessages.size() - 1;
-            for (int i = lastIndex; i >= 0; i--) {
-                StoredMessage message = mailMessages.get(i);
+            // messages match '*' (IdRange.VALUE_WILDCARD). Compact surviving messages in a
+            // single forward O(n) pass and report ascending decremented 1-based MSNs
+            // (RFC 3501 §6.4.3), matching MapBasedStoredMessageCollection.
+            final int lastIndex = initialSize - 1;
+            int writeIndex = 0;
+            List<Integer> expungedMsns = null;
+            for (int readIndex = 0; readIndex < initialSize; readIndex++) {
+                StoredMessage message = mailMessages.get(readIndex);
                 if (message.isSet(Flags.Flag.DELETED) &&
-                    (idRanges == null || IdRange.containsUid(idRanges, message.getUid(), i == lastIndex))) {
-                    expungeMessage(i + 1, folderListeners); // MSNs start counting at 1
+                    (idRanges == null || IdRange.containsUid(idRanges, message.getUid(), readIndex == lastIndex))) {
+                    if (expungedMsns == null) {
+                        expungedMsns = new ArrayList<>();
+                    }
+                    // Prior expunges already shifted subsequent messages down, so the removed
+                    // message currently occupies 1-based MSN (writeIndex + 1).
+                    expungedMsns.add(writeIndex + 1);
+                } else {
+                    if (writeIndex != readIndex) {
+                        mailMessages.set(writeIndex, message);
+                    }
+                    writeIndex++;
+                }
+            }
+            if (writeIndex < initialSize) {
+                mailMessages.subList(writeIndex, initialSize).clear();
+            }
+            if (expungedMsns != null && folderListeners != null && !folderListeners.isEmpty()) {
+                synchronized (folderListeners) {
+                    for (Integer msn : expungedMsns) {
+                        for (FolderListener expungeListener : folderListeners) {
+                            expungeListener.expunged(msn);
+                        }
+                    }
                 }
             }
         }
@@ -147,6 +182,6 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
 
     @Override
     public Iterator<StoredMessage> iterator() {
-        return mailMessages.iterator();
+        return Collections.unmodifiableList(getMessages()).iterator();
     }
 }
