@@ -465,14 +465,22 @@ public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder 
         if (snapshot == null) {
             return new long[0];
         }
+        return search(snapshot, searchTerm, useUids);
+    }
 
+    /**
+     * Evaluates {@code searchTerm} against a pre-captured {@link MessageSnapshot}.
+     */
+    public static long[] search(MessageSnapshot snapshot, SearchTerm searchTerm, boolean useUids) {
         List<StoredMessage> messages = snapshot.getMessages();
+        int visibleCount = snapshot.getVisibleMessageCount();
         List<Long> matchedIds = new ArrayList<>();
         for (int i = 0; i < messages.size(); i++) {
             StoredMessage mailMessage = messages.get(i);
             int adjustedMsn = snapshot.getClientMsn(i);
-            boolean isLastMessage = i == messages.size() - 1;
-            if (mailMessage.match(searchTerm, adjustedMsn, isLastMessage)) {
+            boolean isLastMsn = adjustedMsn == visibleCount;
+            boolean isLastUid = i == messages.size() - 1;
+            if (mailMessage.match(searchTerm, adjustedMsn, isLastMsn, isLastUid)) {
                 matchedIds.add(useUids ? mailMessage.getUid() : (long) adjustedMsn);
             }
         }

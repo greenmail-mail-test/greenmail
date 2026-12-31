@@ -315,6 +315,114 @@ public class SearchTermBuilderTest {
         assertThat(from1.toString()).contains("From", "Smith");
     }
 
+    @Test
+    public void testKeywordDoesNotMatchSystemFlags() throws MessagingException {
+        MimeMessage systemFlagsOnly = new MimeMessage((Session) null);
+        systemFlagsOnly.setFlag(jakarta.mail.Flags.Flag.SEEN, true);
+        systemFlagsOnly.setFlag(jakarta.mail.Flags.Flag.ANSWERED, true);
+        systemFlagsOnly.setFlag(jakarta.mail.Flags.Flag.DELETED, true);
+        systemFlagsOnly.setFlag(jakarta.mail.Flags.Flag.DRAFT, true);
+        systemFlagsOnly.setFlag(jakarta.mail.Flags.Flag.FLAGGED, true);
+        systemFlagsOnly.setFlag(jakarta.mail.Flags.Flag.RECENT, true);
+
+        for (String name : List.of("SEEN", "ANSWERED", "DELETED", "DRAFT", "FLAGGED", "RECENT")) {
+            assertThat(SearchTermBuilder.create(SearchKey.KEYWORD).addParameter(name).build().match(systemFlagsOnly))
+                .as("KEYWORD %s must not match system flag", name).isFalse();
+            assertThat(SearchTermBuilder.create(SearchKey.UNKEYWORD).addParameter(name).build().match(systemFlagsOnly))
+                .as("UNKEYWORD %s must match when user keyword is absent", name).isTrue();
+        }
+
+        MimeMessage userKeywordSeen = new MimeMessage((Session) null);
+        jakarta.mail.Flags userFlags = new jakarta.mail.Flags();
+        userFlags.add("SEEN");
+        userKeywordSeen.setFlags(userFlags, true);
+
+        assertThat(SearchTermBuilder.create(SearchKey.KEYWORD).addParameter("SEEN").build().match(userKeywordSeen)).isTrue();
+        assertThat(SearchTermBuilder.create(SearchKey.KEYWORD).addParameter("seen").build().match(userKeywordSeen)).isTrue();
+        assertThat(SearchTermBuilder.create(SearchKey.UNKEYWORD).addParameter("SEEN").build().match(userKeywordSeen)).isFalse();
+        assertThat(SearchTermBuilder.create(SearchKey.SEEN).build().match(userKeywordSeen)).isFalse();
+    }
+
+    @Test
+    public void testHeaderFieldTermSupportsFoldingRfc2047AndEmptyPattern() throws MessagingException {
+        MimeMessage msg = new MimeMessage((Session) null);
+        msg.setHeader("X-Folded", "hello\r\n world");
+        msg.setHeader("X-Encoded", "=?UTF-8?Q?M=C3=BCller?=");
+        msg.setHeader("X-Empty", "");
+
+        assertThat(headerTerm("X-Folded", "hello world").match(msg)).isTrue();
+        assertThat(headerTerm("x-folded", "HELLO WORLD").match(msg)).isTrue();
+        assertThat(headerTerm("X-Encoded", "Müller").match(msg)).isTrue();
+        assertThat(headerTerm("X-Encoded", "MÜLLER").match(msg)).isTrue();
+        assertThat(headerTerm("X-Encoded", "M=C3=BCller").match(msg)).isTrue();
+        assertThat(headerTerm("X-Empty", "").match(msg)).isTrue();
+        assertThat(headerTerm("X-Folded", "").match(msg)).isTrue();
+        assertThat(headerTerm("X-Absent", "").match(msg)).isFalse();
+        assertThat(headerTerm("X-Encoded", "other").match(msg)).isFalse();
+
+        SearchTerm h1 = headerTerm("X-Id", "Ab");
+        SearchTerm h2 = headerTerm("x-id", "ab");
+        SearchTerm h3 = headerTerm("X-Other", "Ab");
+        assertThat(h1).isEqualTo(h2).hasSameHashCodeAs(h2);
+        assertThat(h1).isNotEqualTo(h3);
+        assertThat(h1.toString()).contains("X-Id", "Ab");
+    }
+
+    @Test
+    public void testTextSearchesAllHeadersAndBody() throws MessagingException {
+        MimeMessage msg = new MimeMessage((Session) null);
+        msg.setHeader("Message-ID", "<trace-99@example.com>");
+        msg.setHeader("X-Custom-Trace", "alpha\r\n =?UTF-8?Q?M=C3=BCller?=");
+        msg.setHeader("Reply-To", "reply@example.com");
+        msg.setText("plain body text");
+
+        assertThat(addressTerm(SearchKey.TEXT, "trace-99@example.com").match(msg)).isTrue();
+        assertThat(addressTerm(SearchKey.TEXT, "X-Custom-Trace").match(msg)).isTrue();
+        assertThat(addressTerm(SearchKey.TEXT, "alpha Müller").match(msg)).isTrue();
+        assertThat(addressTerm(SearchKey.TEXT, "MÜLLER").match(msg)).isTrue();
+        assertThat(addressTerm(SearchKey.TEXT, "reply@example.com").match(msg)).isTrue();
+        assertThat(addressTerm(SearchKey.TEXT, "plain body").match(msg)).isTrue();
+        assertThat(addressTerm(SearchKey.TEXT, "not-anywhere").match(msg)).isFalse();
+    }
+
+    @Test
+    public void testUnsigned32BitSizeTermsAndOperatorKeys() {
+        MimeMessage msg = new MimeMessage((Session) null) {
+            @Override
+            public int getSize() {
+                return 100;
+            }
+        };
+
+        assertThat(SearchTermBuilder.create(SearchKey.LARGER).addParameter("0").build().match(msg)).isTrue();
+        assertThat(SearchTermBuilder.create(SearchKey.LARGER).addParameter("99").build().match(msg)).isTrue();
+        assertThat(SearchTermBuilder.create(SearchKey.LARGER).addParameter("100").build().match(msg)).isFalse();
+        assertThat(SearchTermBuilder.create(SearchKey.LARGER).addParameter("2147483648").build().match(msg)).isFalse();
+        assertThat(SearchTermBuilder.create(SearchKey.LARGER).addParameter("4294967295").build().match(msg)).isFalse();
+
+        assertThat(SearchTermBuilder.create(SearchKey.SMALLER).addParameter("0").build().match(msg)).isFalse();
+        assertThat(SearchTermBuilder.create(SearchKey.SMALLER).addParameter("100").build().match(msg)).isFalse();
+        assertThat(SearchTermBuilder.create(SearchKey.SMALLER).addParameter("101").build().match(msg)).isTrue();
+        assertThat(SearchTermBuilder.create(SearchKey.SMALLER).addParameter("2147483648").build().match(msg)).isTrue();
+        assertThat(SearchTermBuilder.create(SearchKey.SMALLER).addParameter("4294967295").build().match(msg)).isTrue();
+
+        assertThatThrownBy(() -> SearchTermBuilder.create(SearchKey.LARGER).addParameter("-1").build())
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SearchTermBuilder.create(SearchKey.SMALLER).addParameter("4294967296").build())
+            .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(SearchKey.NOT.isOperator()).isTrue();
+        assertThat(SearchKey.OR.isOperator()).isTrue();
+        assertThatThrownBy(() -> SearchTermBuilder.create(SearchKey.NOT))
+            .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> SearchTermBuilder.create(SearchKey.OR))
+            .isInstanceOf(IllegalStateException.class);
+    }
+
+    private static SearchTerm headerTerm(String name, String pattern) {
+        return SearchTermBuilder.create(SearchKey.HEADER).addParameter(name).addParameter(pattern).build();
+    }
+
     private static SearchTerm addressTerm(SearchKey key, String pattern) {
         return SearchTermBuilder.create(key).addParameter(pattern).build();
     }

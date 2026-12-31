@@ -2,11 +2,13 @@ package com.icegreen.greenmail.imap.commands;
 
 import com.icegreen.greenmail.store.StoredMessage;
 import jakarta.mail.Flags;
+import jakarta.mail.Header;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.HeaderTokenizer;
 import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeUtility;
 import jakarta.mail.internet.ParseException;
 import jakarta.mail.search.*;
@@ -63,7 +65,7 @@ public abstract class SearchTermBuilder {
                 builder = createSearchTermBuilder(ALL_SEARCH_TERM);
                 break;
             case ANSWERED:
-                builder = createFlagSearchTermBuilder("ANSWERED", true);
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.ANSWERED, true));
                 break;
             case BCC:
                 builder = createAddressFieldTermBuilder("Bcc");
@@ -72,30 +74,32 @@ public abstract class SearchTermBuilder {
                 builder = createAddressFieldTermBuilder("Cc");
                 break;
             case DELETED:
-                builder = createFlagSearchTermBuilder("DELETED", true);
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.DELETED, true));
                 break;
             case DRAFT:
-                builder = createFlagSearchTermBuilder("DRAFT", true);
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.DRAFT, true));
                 break;
             case FLAGGED:
-                builder = createFlagSearchTermBuilder("FLAGGED", true);
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.FLAGGED, true));
                 break;
             case FROM:
                 builder = createAddressFieldTermBuilder("From");
                 break;
             case NEW:
                 builder = createSearchTermBuilder(
-                        new AndTerm(createFlagSearchTerm("RECENT", true), createFlagSearchTerm("SEEN", false))
+                        new AndTerm(
+                                createSystemFlagTerm(Flags.Flag.RECENT, true),
+                                createSystemFlagTerm(Flags.Flag.SEEN, false))
                 );
                 break;
             case OLD:
-                builder = createSearchTermBuilder(createFlagSearchTerm("RECENT", false));
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.RECENT, false));
                 break;
             case RECENT:
-                builder = createSearchTermBuilder(createFlagSearchTerm("RECENT", true));
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.RECENT, true));
                 break;
             case SEEN:
-                builder = createSearchTermBuilder(createFlagSearchTerm("SEEN", true));
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.SEEN, true));
                 break;
             case SUBJECT:
                 builder = createSubjectTermBuilder();
@@ -113,19 +117,19 @@ public abstract class SearchTermBuilder {
                 builder = createUidTermBuilder();
                 break;
             case UNANSWERED:
-                builder = createSearchTermBuilder(createFlagSearchTerm("ANSWERED", false));
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.ANSWERED, false));
                 break;
             case UNDELETED:
-                builder = createSearchTermBuilder(createFlagSearchTerm("DELETED", false));
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.DELETED, false));
                 break;
             case UNDRAFT:
-                builder = createSearchTermBuilder(createFlagSearchTerm("DRAFT", false));
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.DRAFT, false));
                 break;
             case UNFLAGGED:
-                builder = createSearchTermBuilder(createFlagSearchTerm("FLAGGED", false));
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.FLAGGED, false));
                 break;
             case UNSEEN:
-                builder = createSearchTermBuilder(createFlagSearchTerm("SEEN", false));
+                builder = createSearchTermBuilder(createSystemFlagTerm(Flags.Flag.SEEN, false));
                 break;
             case KEYWORD:
             case UNKEYWORD:
@@ -133,9 +137,6 @@ public abstract class SearchTermBuilder {
                 break;
             case SEQUENCE_SET:
                 builder = createSequenceSetTermBuilder();
-                break;
-            case OR:
-                builder = createORTermBuilder();
                 break;
             case SINCE:
                 builder = createReceivedDateTermBuilder(ComparisonTerm.GE);
@@ -205,11 +206,15 @@ public abstract class SearchTermBuilder {
         };
     }
 
-    private static SearchTermBuilder createMessageSizeTermBuilder(final int searchTerm) {
+    private static SearchTermBuilder createMessageSizeTermBuilder(final int comparison) {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                return new SizeTerm(searchTerm, SearchTermBuilder.parseInteger(getParameters()));
+                long size = SearchTermBuilder.parseSize(getParameters());
+                if (size <= Integer.MAX_VALUE) {
+                    return new SizeTerm(comparison, (int) size);
+                }
+                return new LongSizeTerm(comparison, size);
             }
         };
     }
@@ -225,24 +230,19 @@ public abstract class SearchTermBuilder {
         }
     }
 
-    private static int parseInteger(List<String> parameters) {
-        String integer = parameters.get(0);
+    private static long parseSize(List<String> parameters) {
+        String value = parameters.get(0);
         try {
-            int i = Integer.parseInt(integer);
-            LOGGER.debug("Using integer '{}'.", i);
-            return i;
+            long parsed = Long.parseLong(value);
+            if (parsed < 0 || parsed > IdRange.MAX_NZ_NUMBER) {
+                throw new IllegalArgumentException("Size out of unsigned 32-bit range: '" + value + "'");
+            }
+            LOGGER.debug("Using size '{}'.", parsed);
+            return parsed;
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Unable to parse integer '" + integer + "'",e);
+            throw new IllegalArgumentException("Unable to parse size '" + value + "'", e);
         }
     }
-
-	private static SearchTermBuilder createORTermBuilder() {
-			 return new SearchTermBuilder() {
-	            @Override
-	            public SearchTerm build() {
-                return new OrTerm(new SubjectTerm(getParameters().get(0)),new SubjectTerm(getParameters().get(1)));
-	            }
-	        };	}
 
     private void setSearchKey(final SearchKey pKey) {
         key = pKey;
@@ -252,7 +252,7 @@ public abstract class SearchTermBuilder {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                return new HeaderTerm(getParameters().get(0), getParameters().get(1));
+                return new HeaderFieldTerm(getParameters().get(0), getParameters().get(1));
             }
         };
     }
@@ -316,12 +316,13 @@ public abstract class SearchTermBuilder {
             public SearchTerm build() {
                 String query = getParameters().get(0);
                 SearchTerm[] terms = {
-                  new AddressFieldTerm("To", query),
-                  new AddressFieldTerm("Cc", query),
-                  new AddressFieldTerm("Bcc", query),
-                  new AddressFieldTerm("From", query),
-                  new SubjectTerm(query),
-                  new BodyTerm(query)
+                    new AllHeadersTerm(query),
+                    new AddressFieldTerm("To", query),
+                    new AddressFieldTerm("Cc", query),
+                    new AddressFieldTerm("Bcc", query),
+                    new AddressFieldTerm("From", query),
+                    new SubjectTerm(query),
+                    new BodyTerm(query)
                 };
                 return new OrTerm(terms);
             }
@@ -337,33 +338,23 @@ public abstract class SearchTermBuilder {
         };
     }
 
-    private static SearchTermBuilder createFlagSearchTermBuilder(final String pFlagName, final boolean value) {
-        return new SearchTermBuilder() {
-            @Override
-            public SearchTerm build() {
-                return createFlagSearchTerm(pFlagName, value);
-            }
-        };
+    private static SearchTerm createSystemFlagTerm(Flags.Flag flag, boolean value) {
+        return new FlagTerm(new Flags(flag), value);
     }
 
     private static SearchTermBuilder createKeywordSearchTermBuilder(final SearchKey key) {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                return createFlagSearchTerm(getParameter(0), key == SearchKey.KEYWORD);
+                String keyword = getParameter(0);
+                if (keyword == null || keyword.trim().isEmpty()) {
+                    throw new IllegalArgumentException("Can not convert empty string to keyword flag");
+                }
+                Flags flags = new Flags();
+                flags.add(keyword);
+                return new FlagTerm(flags, key == SearchKey.KEYWORD);
             }
         };
-    }
-
-    private static SearchTerm createFlagSearchTerm(String flagName, boolean value) {
-        Flags.Flag flag = toFlag(flagName);
-        Flags flags = new jakarta.mail.Flags();
-        if (null == flag) { // user flags
-            flags.add(flagName);
-        } else {
-            flags.add(flag);
-        }
-        return new FlagTerm(flags, value);
     }
 
     private static SearchTermBuilder createUidTermBuilder() {
@@ -384,28 +375,6 @@ public abstract class SearchTermBuilder {
                 return new MessageNumberSearchTerm(idRanges);
             }
         };
-    }
-
-    private static jakarta.mail.Flags.Flag toFlag(String flagValue) {
-        if (flagValue == null || flagValue.trim().isEmpty()) {
-            throw new IllegalArgumentException("Can not convert empty string to mail flag");
-        }
-        String flag = flagValue.trim().toUpperCase(Locale.ROOT);
-        switch (flag) {
-            case "ANSWERED":
-                return Flags.Flag.ANSWERED;
-            case "DELETED":
-                return Flags.Flag.DELETED;
-            case "DRAFT":
-                return Flags.Flag.DRAFT;
-            case "FLAGGED":
-                return Flags.Flag.FLAGGED;
-            case "RECENT":
-                return Flags.Flag.RECENT;
-            case "SEEN":
-                return Flags.Flag.SEEN;
-        }
-        return null;
     }
 
     @Override
@@ -685,17 +654,6 @@ public abstract class SearchTermBuilder {
                 || (!decodedPattern.equals(pattern) && containsIgnoreCase(candidate, decodedPattern));
         }
 
-        private static String decodeHeaderText(String value) {
-            if (value.indexOf("=?") < 0) {
-                return value;
-            }
-            try {
-                return MimeUtility.decodeText(value);
-            } catch (UnsupportedEncodingException e) {
-                return value;
-            }
-        }
-
         private static String parseNormalizedAddress(String value) {
             if (value.isEmpty() || value.indexOf('<') < 0 || value.indexOf('>') < 0) {
                 return null;
@@ -730,20 +688,6 @@ public abstract class SearchTermBuilder {
             return null;
         }
 
-        private static boolean containsIgnoreCase(String text, String needle) {
-            int needleLen = needle.length();
-            if (needleLen == 0) {
-                return true;
-            }
-            int maxStart = text.length() - needleLen;
-            for (int i = 0; i <= maxStart; i++) {
-                if (text.regionMatches(true, i, needle, 0, needleLen)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
         @Override
         public boolean equals(Object o) {
             if (this == o) {
@@ -765,6 +709,252 @@ public abstract class SearchTermBuilder {
         public String toString() {
             return "AddressFieldTerm{headerName='" + headerName + "', pattern='" + pattern + "'}";
         }
+    }
+
+    /**
+     * Case-insensitive header matcher for {@code HEADER <field-name> <string>} (RFC 3501 §6.4.4).
+     * Unfolds folded header values and decodes RFC 2047 encoded-words while treating an empty
+     * pattern as a header presence check.
+     */
+    static final class HeaderFieldTerm extends SearchTerm {
+        private static final long serialVersionUID = 1L;
+
+        private final String headerName;
+        private final String pattern;
+        private final String decodedPattern;
+
+        HeaderFieldTerm(String headerName, String pattern) {
+            this.headerName = Objects.requireNonNull(headerName, "headerName");
+            this.pattern = Objects.requireNonNull(pattern, "pattern");
+            this.decodedPattern = decodeHeaderText(pattern);
+        }
+
+        String getHeaderName() {
+            return headerName;
+        }
+
+        String getPattern() {
+            return pattern;
+        }
+
+        @Override
+        public boolean match(Message message) {
+            String[] headers;
+            try {
+                headers = message.getHeader(headerName);
+            } catch (MessagingException e) {
+                return false;
+            }
+            if (headers == null || headers.length == 0) {
+                return false;
+            }
+            if (pattern.isEmpty()) {
+                return true;
+            }
+            for (String header : headers) {
+                if (header != null && matchHeaderValue(header, pattern, decodedPattern)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof HeaderFieldTerm)) {
+                return false;
+            }
+            HeaderFieldTerm other = (HeaderFieldTerm) o;
+            return headerName.equalsIgnoreCase(other.headerName) && pattern.equalsIgnoreCase(other.pattern);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(headerName.toLowerCase(Locale.ROOT), pattern.toLowerCase(Locale.ROOT));
+        }
+
+        @Override
+        public String toString() {
+            return "HeaderFieldTerm{headerName='" + headerName + "', pattern='" + pattern + "'}";
+        }
+    }
+
+    /**
+     * Searches all RFC 5322 headers (names, unfolded values, and RFC 2047-decoded values) for
+     * {@code TEXT <string>} (RFC 3501 §6.4.4).
+     */
+    private static final class AllHeadersTerm extends SearchTerm {
+        private static final long serialVersionUID = 1L;
+
+        private final String pattern;
+        private final String decodedPattern;
+
+        AllHeadersTerm(String pattern) {
+            this.pattern = Objects.requireNonNull(pattern, "pattern");
+            this.decodedPattern = decodeHeaderText(pattern);
+        }
+
+        @Override
+        public boolean match(Message message) {
+            if (!(message instanceof MimeMessage)) {
+                return false;
+            }
+            try {
+                Enumeration<Header> headers = ((MimeMessage) message).getAllHeaders();
+                while (headers.hasMoreElements()) {
+                    Header header = headers.nextElement();
+                    if (pattern.isEmpty()) {
+                        return true;
+                    }
+                    String name = header.getName();
+                    String value = header.getValue();
+                    if (name != null && containsIgnoreCase(name, pattern)) {
+                        return true;
+                    }
+                    if (value != null) {
+                        if (matchHeaderValue(value, pattern, decodedPattern)) {
+                            return true;
+                        }
+                        if (name != null) {
+                            String unfolded = MimeUtility.unfold(value);
+                            if (containsIgnoreCase(name + ": " + unfolded, pattern)) {
+                                return true;
+                            }
+                            String decoded = decodeHeaderText(unfolded);
+                            if (!decoded.equals(unfolded) && containsIgnoreCase(name + ": " + decoded, pattern)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            } catch (MessagingException e) {
+                return false;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof AllHeadersTerm)) {
+                return false;
+            }
+            AllHeadersTerm other = (AllHeadersTerm) o;
+            return pattern.equalsIgnoreCase(other.pattern);
+        }
+
+        @Override
+        public int hashCode() {
+            return pattern.toLowerCase(Locale.ROOT).hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "AllHeadersTerm{pattern='" + pattern + "'}";
+        }
+    }
+
+    /**
+     * Unsigned 32-bit size comparison for {@code LARGER}/{@code SMALLER} thresholds above
+     * {@link Integer#MAX_VALUE} (RFC 3501 §§6.4.4, 9).
+     */
+    private static final class LongSizeTerm extends SearchTerm {
+        private static final long serialVersionUID = 1L;
+
+        private final int comparison;
+        private final long size;
+
+        LongSizeTerm(int comparison, long size) {
+            this.comparison = comparison;
+            this.size = size;
+        }
+
+        @Override
+        public boolean match(Message msg) {
+            int msgSize;
+            try {
+                msgSize = msg.getSize();
+            } catch (MessagingException e) {
+                return false;
+            }
+            if (msgSize < 0) {
+                return false;
+            }
+            if (comparison == ComparisonTerm.GT) {
+                return msgSize > size;
+            }
+            if (comparison == ComparisonTerm.LT) {
+                return msgSize < size;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof LongSizeTerm)) {
+                return false;
+            }
+            LongSizeTerm other = (LongSizeTerm) o;
+            return comparison == other.comparison && size == other.size;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(comparison, size);
+        }
+
+        @Override
+        public String toString() {
+            return "LongSizeTerm{comparison=" + comparison + ", size=" + size + '}';
+        }
+    }
+
+    private static boolean matchHeaderValue(String rawValue, String pattern, String decodedPattern) {
+        if (containsIgnoreCase(rawValue, pattern)) {
+            return true;
+        }
+        String unfolded = MimeUtility.unfold(rawValue);
+        if (!unfolded.equals(rawValue) && containsIgnoreCase(unfolded, pattern)) {
+            return true;
+        }
+        String decoded = decodeHeaderText(unfolded);
+        if (!decoded.equals(unfolded) && containsIgnoreCase(decoded, pattern)) {
+            return true;
+        }
+        return !decodedPattern.equals(pattern) && containsIgnoreCase(decoded, decodedPattern);
+    }
+
+    private static String decodeHeaderText(String value) {
+        if (value.indexOf("=?") < 0) {
+            return value;
+        }
+        try {
+            return MimeUtility.decodeText(value);
+        } catch (UnsupportedEncodingException e) {
+            return value;
+        }
+    }
+
+    private static boolean containsIgnoreCase(String text, String needle) {
+        int needleLen = needle.length();
+        if (needleLen == 0) {
+            return true;
+        }
+        int maxStart = text.length() - needleLen;
+        for (int i = 0; i <= maxStart; i++) {
+            if (text.regionMatches(true, i, needle, 0, needleLen)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -791,7 +981,7 @@ public abstract class SearchTermBuilder {
      */
     public abstract static class AbstractIdSearchTerm extends SearchTerm {
         private static final long serialVersionUID = -5935470270189992292L;
-        private final List<IdRange> idRanges;
+        private final transient List<IdRange> idRanges;
 
         public AbstractIdSearchTerm(final List<IdRange> idRanges) {
             this.idRanges = idRanges;
@@ -827,6 +1017,28 @@ public abstract class SearchTermBuilder {
             }
             return false;
         }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (o == null || getClass() != o.getClass()) {
+                return false;
+            }
+            AbstractIdSearchTerm other = (AbstractIdSearchTerm) o;
+            return Objects.equals(idRanges, other.idRanges);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(getClass(), idRanges);
+        }
+
+        @Override
+        public String toString() {
+            return getClass().getSimpleName() + "{idRanges=" + idRanges + '}';
+        }
     }
 
     /**
@@ -859,6 +1071,13 @@ public abstract class SearchTermBuilder {
          */
         public UidSearchTerm(List<IdRange> idRanges) {
             super(idRanges);
+        }
+
+        @Override
+        protected boolean matchWildcard(Message msg) {
+            return msg instanceof StoredMessage.UidAwareMimeMessage
+                && ((StoredMessage.UidAwareMimeMessage) msg).isLastUid()
+                && match(IdRange.VALUE_WILDCARD);
         }
 
         @Override
