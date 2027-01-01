@@ -22,6 +22,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -210,17 +211,13 @@ public class UserManager {
 
     public void deliver(MovingMessage msg, MailAddress mailAddress) throws MessagingException, UserException {
         if (discardAttachmentsEnabled) {
-            String messageId = msg.getMessage().getMessageID();
             stripAttachments(msg.getMessage());
-            if (messageId != null) {
-                // Saving the stripped message replaces the sender's Message-ID with a generated one
-                msg.getMessage().setHeader("Message-ID", messageId);
-            }
         }
         messageDeliveryHandler.handle(msg, mailAddress).deliver(msg);
     }
 
     private static void stripAttachments(MimeMessage message) throws MessagingException {
+        String messageId = message.getMessageID();
         try {
             Object content = message.getContent();
             if (content instanceof Multipart) {
@@ -230,6 +227,14 @@ public class UserManager {
             }
         } catch (IOException e) {
             throw new MessagingException("Failed to strip attachments from message", e);
+        }
+        if (!Objects.equals(messageId, message.getMessageID())) {
+            // saveChanges() generated a new Message-ID: restore what the sender sent, also when there was none
+            if (messageId != null) {
+                message.setHeader("Message-ID", messageId);
+            } else {
+                message.removeHeader("Message-ID");
+            }
         }
     }
 
