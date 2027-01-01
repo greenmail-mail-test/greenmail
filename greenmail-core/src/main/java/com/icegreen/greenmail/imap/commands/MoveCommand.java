@@ -49,38 +49,17 @@ class MoveCommand extends SelectedStateCommand implements UidEnabledCommand {
                           ImapSession session,
                           boolean useUids)
         throws ProtocolException, FolderException {
-        IdRange[] idSet = parser.parseIdRange(request);
-        String mailboxName = parser.mailbox(request);
-        parser.endLine(request);
-
-        if (isSessionClosing(session)) {
-            return;
-        }
-        ImapSessionFolder currentMailbox = requireSelectedFolder(session);
-        ImapSessionFolder.MessageSnapshot snapshot = currentMailbox.captureSnapshot();
-        if (snapshot == null) {
-            throw new FolderException("No mailbox selected.");
-        }
-
-        if (!useUids) {
-            validateMsnSequenceSet(idSet, snapshot.getVisibleMessageCount());
-        }
-
-        ImapCommand responseCmd = responseCommand(useUids);
-        if (currentMailbox.isReadonly()) {
-            response.commandFailed(responseCmd, "Mailbox selected read only.");
+        TransferContext transfer = parseAndPrepareTransfer(request, response, session, useUids, true);
+        if (transfer == null) {
             return;
         }
 
-        MailFolder toFolder = resolveSelectableDestination(mailboxName, session, responseCmd, response);
-        if (toFolder == null) {
-            return;
-        }
-
-        List<Long> matchedUids = collectMatchingUids(snapshot, idSet, useUids);
+        MailFolder toFolder = transfer.getDestinationFolder();
+        List<Long> matchedUids = transfer.getMatchedUids();
         List<Long> movedSourceUids = new ArrayList<>(matchedUids.size());
         List<Long> movedDestUids = new ArrayList<>(matchedUids.size());
-        moveMatchedMessages(currentMailbox, toFolder, matchedUids, movedSourceUids, movedDestUids, response, session);
+        moveMatchedMessages(transfer.getCurrentMailbox(), toFolder, matchedUids,
+            movedSourceUids, movedDestUids, response, session);
 
         if (isSessionClosing(session)) {
             return;
@@ -94,7 +73,7 @@ class MoveCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         session.unsolicitedResponses(response); // EXISTS/RECENT/FETCH + EXPUNGE responses
-        response.commandComplete(responseCmd);
+        response.commandComplete(transfer.getResponseCommand());
     }
 
     private void moveMatchedMessages(ImapSessionFolder currentMailbox,

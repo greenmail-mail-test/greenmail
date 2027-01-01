@@ -58,7 +58,7 @@ jobs:
         # See https://maven.apache.org/ref/current/maven-embedder/cli.html
         run: ./mvnw --batch-mode -V --fail-at-end --errors install -Pdocker
       - name: Verify Javadoc and PMD
-        run: ./mvnw --batch-mode -V --fail-at-end --errors javadoc:javadoc pmd:check
+        run: ./mvnw --batch-mode -V --fail-at-end --errors javadoc:javadoc pmd:check pmd:cpd-check
   build-windows:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.runner == 'windows' }}
     runs-on: windows-latest
@@ -75,4 +75,4 @@ jobs:
         # See https://maven.apache.org/ref/current/maven-embedder/cli.html
         run: .\mvnw.cmd --batch-mode -V --fail-at-end --errors install
       - name: Verify Javadoc and PMD
-        run: .\mvnw.cmd --batch-mode -V --fail-at-end --errors javadoc:javadoc pmd:check
+        run: .\mvnw.cmd --batch-mode -V --fail-at-end --errors javadoc:javadoc pmd:check pmd:cpd-check

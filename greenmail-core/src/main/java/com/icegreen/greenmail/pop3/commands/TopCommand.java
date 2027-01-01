@@ -31,9 +31,8 @@ public class TopCommand
                 return;
             }
 
-            int msgNum = parseMessageNumber(cmdLine[1]);
+            int msgNum = parseMessageNumberOrErr(cmdLine[1], conn);
             if (msgNum < 1) {
-                conn.printlnErr("invalid message number");
                 return;
             }
 

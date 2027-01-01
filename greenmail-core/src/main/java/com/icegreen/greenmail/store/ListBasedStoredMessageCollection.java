@@ -77,8 +77,7 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
     @Override
     public StoredMessage getMessage(long uid) {
         synchronized (mailMessages) {
-            for (int i = 0; i < mailMessages.size(); i++) {
-                StoredMessage message = mailMessages.get(i);
+            for (StoredMessage message : mailMessages) {
                 if (message.getUid() == uid) {
                     return message;
                 }

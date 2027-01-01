@@ -28,6 +28,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+/**
+ * Manages GreenMail user accounts, authentication settings, and incoming message delivery.
+ */
 public class UserManager {
     private static final Logger log = LoggerFactory.getLogger(UserManager.class);
     /**
@@ -50,14 +53,31 @@ public class UserManager {
         return getOrCreateUser(email, email, email);
     };
 
+    /**
+     * Creates a user manager backed by the given IMAP host manager.
+     *
+     * @param imapHostManager the IMAP host manager used for user mailboxes
+     */
     public UserManager(ImapHostManager imapHostManager) {
         this.imapHostManager = imapHostManager;
     }
 
+    /**
+     * Looks up a user by login name (trimmed and case-insensitive).
+     *
+     * @param login the login name
+     * @return the matching user, or {@code null} if not found
+     */
     public GreenMailUser getUser(String login) {
         return loginToUser.get(normalizerUserName(login));
     }
 
+    /**
+     * Looks up a user by email address (trimmed and case-insensitive).
+     *
+     * @param email the email address
+     * @return the matching user, or {@code null} if not found
+     */
     public GreenMailUser getUserByEmail(String email) {
         return emailToUser.get(normalizerUserName(email));
     }
@@ -101,6 +121,15 @@ public class UserManager {
         return user;
     }
 
+    /**
+     * Creates a new user account and its default mailbox.
+     *
+     * @param email    the email address
+     * @param login    the login name
+     * @param password the password
+     * @return the created user
+     * @throws UserException if a user with the same email or login already exists
+     */
     public synchronized GreenMailUser createUser(String email, String login, String password) throws UserException {
         log.debug("Creating user {}", email);
         // Check that user does not exist
@@ -119,6 +148,11 @@ public class UserManager {
         return user;
     }
 
+    /**
+     * Deletes a user account and its mailboxes.
+     *
+     * @param user the user to delete
+     */
     public synchronized void deleteUser(GreenMailUser user) {
         log.debug("Deleting user {}", user);
         GreenMailUser deletedUser = loginToUser.remove(normalizerUserName(user.getLogin()));
@@ -128,10 +162,23 @@ public class UserManager {
         }
     }
 
+    /**
+     * Lists all registered users.
+     *
+     * @return an unmodifiable collection of registered users
+     */
     public Collection<GreenMailUser> listUser() {
         return Collections.unmodifiableCollection(loginToUser.values());
     }
 
+    /**
+     * Authenticates a user by login name and password.
+     * When authentication is disabled, auto-creates the user if needed and returns {@code true}.
+     *
+     * @param userId   the login name
+     * @param password the password
+     * @return {@code true} if authentication succeeds
+     */
     public boolean test(String userId, String password) {
         log.debug("Authenticating user {}", userId);
         GreenMailUser u = getUser(userId);
@@ -161,22 +208,47 @@ public class UserManager {
 
 
 
+    /**
+     * Enables or disables credential verification during authentication.
+     *
+     * @param auth {@code true} to require valid user credentials, {@code false} to accept any credentials
+     */
     public void setAuthRequired(boolean auth) {
         authRequired = auth;
     }
 
+    /**
+     * Checks whether authentication requires valid user credentials.
+     *
+     * @return {@code true} if authentication is required
+     */
     public boolean isAuthRequired() {
         return authRequired;
     }
 
+    /**
+     * Enables or disables RFC 5233 Sieve sub-address detail stripping during delivery.
+     *
+     * @param sieveIgnoreDetail {@code true} to strip address details
+     */
     public void setSieveIgnoreDetail(boolean sieveIgnoreDetail) {
         sieveIgnoreDetailEnabled = sieveIgnoreDetail;
     }
 
+    /**
+     * Enables or disables discarding attachments before storing delivered messages.
+     *
+     * @param discardAttachments {@code true} to strip attachments on delivery
+     */
     public void setDiscardAttachments(boolean discardAttachments) {
         discardAttachmentsEnabled = discardAttachments;
     }
 
+    /**
+     * Gets the backing IMAP host manager.
+     *
+     * @return the IMAP host manager
+     */
     public ImapHostManager getImapHostManager() {
         return imapHostManager;
     }
@@ -202,14 +274,32 @@ public class UserManager {
         return loginToUser.containsKey(normalized) || emailToUser.containsKey(normalized);
     }
 
+    /**
+     * Sets the handler responsible for resolving the destination user for an incoming message.
+     *
+     * @param deliveryHandler the delivery handler
+     */
     public void setMessageDeliveryHandler(MessageDeliveryHandler deliveryHandler) {
         this.messageDeliveryHandler = deliveryHandler;
     }
 
+    /**
+     * Gets the current message delivery handler.
+     *
+     * @return the message delivery handler
+     */
     public MessageDeliveryHandler getMessageDeliveryHandler() {
         return messageDeliveryHandler;
     }
 
+    /**
+     * Delivers an incoming message to the user resolved for the given recipient address.
+     *
+     * @param msg         the incoming message
+     * @param mailAddress the recipient address
+     * @throws MessagingException if processing or storing the message fails
+     * @throws UserException      if resolving or creating the destination user fails
+     */
     public void deliver(MovingMessage msg, MailAddress mailAddress) throws MessagingException, UserException {
         if (discardAttachmentsEnabled) {
             stripAttachments(msg.getMessage());

@@ -35,13 +35,7 @@ public class RetrCommand
                 return;
             }
 
-            int msgNum = parseMessageNumber(cmdLine[1]);
-            if (msgNum < 1) {
-                conn.printlnErr("invalid message number");
-                return;
-            }
-
-            msg = getNonDeletedMessage(state, msgNum, conn);
+            msg = resolveNonDeletedMessage(cmdLine[1], state, conn);
             if (msg == null) {
                 return;
             }

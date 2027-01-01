@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -48,19 +49,22 @@ public abstract class AbstractServer extends Thread implements Service {
     private final CountDownLatch startupMonitor = new CountDownLatch(1);
 
     protected AbstractServer(ServerSetup setup, Managers managers) {
-        this.setup = setup;
-        String bindAddress = setup.getBindAddress();
+        super(formatServerName(setup));
+        this.setup = Objects.requireNonNull(setup, "setup must not be null").createCopy();
+        String bindAddress = this.setup.getBindAddress();
         if (null == bindAddress) {
-            bindAddress = setup.getDefaultBindAddress();
+            bindAddress = this.setup.getDefaultBindAddress();
         }
         try {
             bindTo = InetAddress.getByName(bindAddress);
         } catch (UnknownHostException e) {
-            throw new IllegalStateException("Failed to setup bind address for " + getName(), e);
+            throw new IllegalStateException("Failed to setup bind address for " + formatServerName(this.setup), e);
         }
         this.managers = managers;
-        // Will be updated after bind for dynamic ports
-        setName(setup.getProtocol() + ':' + setup.getBindAddress() + ':' + setup.getPort());
+    }
+
+    private static String formatServerName(ServerSetup setup) {
+        return setup == null ? "greenmail" : setup.getProtocol() + ':' + setup.getBindAddress() + ':' + setup.getPort();
     }
 
     /**
@@ -92,7 +96,7 @@ public abstract class AbstractServer extends Thread implements Service {
 
         // Port gets dynamically allocated if 0, so need to wait till after bind
         setup = setup.port(socket.getLocalPort());
-        setName(setup.getProtocol() + ':' + setup.getBindAddress() + ':' + setup.getPort());
+        setName(formatServerName(setup));
 
         return socket;
     }

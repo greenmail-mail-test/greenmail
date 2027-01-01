@@ -150,7 +150,7 @@
           <!-- delete jks -->
           <execution>
             <id>delete-jks</id>
-            <phase>initialize</phase>
+            <phase>generate-resources</phase>
             <goals>
               <goal>clean</goal>
             </goals>

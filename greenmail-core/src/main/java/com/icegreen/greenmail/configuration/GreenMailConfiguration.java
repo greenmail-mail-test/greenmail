@@ -14,6 +14,12 @@ public class GreenMailConfiguration {
     private boolean discardAttachments = false;
     private String preloadDir;
 
+    /**
+     * Creates a default GreenMail configuration.
+     */
+    public GreenMailConfiguration() {
+    }
+
 
     /**
      * The given {@link com.icegreen.greenmail.user.GreenMailUser} will be created when servers will start.
@@ -40,14 +46,18 @@ public class GreenMailConfiguration {
     }
 
     /**
-     * @return New GreenMail configuration
+     * Creates a new {@link GreenMailConfiguration} instance.
+     *
+     * @return new GreenMail configuration
      */
     public static GreenMailConfiguration aConfig() {
         return new GreenMailConfiguration();
     }
 
     /**
-     * @return Users that should be created on server startup
+     * Gets the users configured to be created on server startup.
+     *
+     * @return users that should be created on server startup
      */
     public List<UserBean> getUsersToCreate() {
         return usersToCreate;
@@ -66,8 +76,9 @@ public class GreenMailConfiguration {
     }
 
     /**
-     * @return true, if authentication is disabled.
+     * Checks whether authentication is disabled.
      *
+     * @return {@code true} if authentication is disabled
      * @see GreenMailConfiguration#withDisabledAuthentication()
      */
     public boolean isAuthenticationDisabled() {
@@ -85,9 +96,10 @@ public class GreenMailConfiguration {
     }
 
     /**
-     * @return true, if Sieve detail handling is enabled.
+     * Checks whether Sieve detail handling (RFC 5233) is enabled.
      *
-     * @see GreenMailConfiguration#withSieveIgnoreDetail() ()
+     * @return {@code true} if Sieve detail handling is enabled
+     * @see GreenMailConfiguration#withSieveIgnoreDetail()
      */
     public boolean isSieveIgnoreDetailEnabled() {
         return sieveIgnoreDetail;
@@ -139,8 +151,9 @@ public class GreenMailConfiguration {
     }
 
     /**
-     * @return true if attachment discarding is enabled.
+     * Checks whether attachment discarding is enabled.
      *
+     * @return {@code true} if attachment discarding is enabled
      * @see GreenMailConfiguration#withDiscardAttachments()
      */
     public boolean isDiscardAttachmentsEnabled() {

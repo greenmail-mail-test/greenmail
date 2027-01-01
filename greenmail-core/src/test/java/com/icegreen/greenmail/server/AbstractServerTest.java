@@ -23,6 +23,23 @@ public class AbstractServerTest {
         assertClientSocketHasNagleDisabled(ServerSetup.SMTPS.dynamicPort());
     }
 
+    @Test
+    public void testConstructorDefensivelyCopiesServerSetup() {
+        ServerSetup original = ServerSetup.IMAP.dynamicPort();
+        assertThat(original.isStartTlsEnabled()).isTrue();
+
+        AbstractServer server = new AbstractServer(original, null) {
+            @Override
+            protected ProtocolHandler createProtocolHandler(Socket clientSocket) {
+                throw new UnsupportedOperationException();
+            }
+        };
+
+        assertThat(server.getServerSetup()).isNotSameAs(original);
+        server.getServerSetup().setStartTlsEnabled(false);
+        assertThat(original.isStartTlsEnabled()).isTrue();
+    }
+
     private void assertClientSocketHasNagleDisabled(ServerSetup setup) throws Exception {
         CountDownLatch handlerFinished = new CountDownLatch(1);
         AtomicReference<Boolean> tcpNoDelay = new AtomicReference<>();

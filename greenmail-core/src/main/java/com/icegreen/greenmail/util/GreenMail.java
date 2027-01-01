@@ -43,9 +43,13 @@ import java.util.stream.Stream;
  */
 public class GreenMail extends ConfiguredGreenMail {
     private static final long STOP_ON_FAILURE_TIMEOUT_MS = 1000L;
+    /** Logger for GreenMail lifecycle and message operations. */
     protected final Logger log = LoggerFactory.getLogger(GreenMail.class);
+    /** Shared protocol managers (IMAP host, user, and SMTP managers). */
     protected Managers managers;
+    /** Configured protocol servers keyed by protocol name. */
     protected final Map<String, AbstractServer> services = new ConcurrentHashMap<>();
+    /** Defensive copy of configured server setups. */
     protected ServerSetup[] config;
 
     /**
@@ -71,7 +75,7 @@ public class GreenMail extends ConfiguredGreenMail {
      * @param config Server setup to use
      */
     public GreenMail(ServerSetup[] config) {
-        this.config = config;
+        this.config = copySetups(config);
 
         // Log support information including JVM and default file encoding
         if (log.isDebugEnabled()) {
@@ -84,7 +88,17 @@ public class GreenMail extends ConfiguredGreenMail {
             log.debug("file.encoding : {}", System.getProperty("file.encoding", "file.encoding"));
         }
 
-        init();
+        this.managers = new Managers();
+        this.services.putAll(createDefaultServices(this.config, this.managers));
+    }
+
+    private static ServerSetup[] copySetups(ServerSetup[] setups) {
+        Objects.requireNonNull(setups, "config must not be null");
+        ServerSetup[] copy = new ServerSetup[setups.length];
+        for (int i = 0; i < setups.length; i++) {
+            copy[i] = Objects.requireNonNull(setups[i], "config element must not be null").createCopy();
+        }
+        return copy;
     }
 
     /**
@@ -188,27 +202,32 @@ public class GreenMail extends ConfiguredGreenMail {
     }
 
     /**
-     * Create the required services according to the server setup
+     * Create the required services according to the server setup.
      *
      * @param config Service configuration
+     * @param mgr    GreenMail protocol managers
      * @return Services map
      */
     protected Map<String, AbstractServer> createServices(ServerSetup[] config, Managers mgr) {
-        Map<String, AbstractServer> services = new HashMap<>();
+        return createDefaultServices(config, mgr);
+    }
+
+    private static Map<String, AbstractServer> createDefaultServices(ServerSetup[] config, Managers mgr) {
+        Map<String, AbstractServer> createdServices = new HashMap<>();
         for (ServerSetup setup : config) {
-            if (services.containsKey(setup.getProtocol())) {
+            if (createdServices.containsKey(setup.getProtocol())) {
                 throw new IllegalArgumentException("Server '" + setup.getProtocol() + "' was found at least twice in setup config");
             }
             final String protocol = setup.getProtocol();
             if (protocol.startsWith(ServerSetup.PROTOCOL_SMTP)) {
-                services.put(protocol, new SmtpServer(setup, mgr));
+                createdServices.put(protocol, new SmtpServer(setup, mgr));
             } else if (protocol.startsWith(ServerSetup.PROTOCOL_POP3)) {
-                services.put(protocol, new Pop3Server(setup, mgr));
+                createdServices.put(protocol, new Pop3Server(setup, mgr));
             } else if (protocol.startsWith(ServerSetup.PROTOCOL_IMAP)) {
-                services.put(protocol, new ImapServer(setup, mgr));
+                createdServices.put(protocol, new ImapServer(setup, mgr));
             }
         }
-        return services;
+        return createdServices;
     }
 
     @Override

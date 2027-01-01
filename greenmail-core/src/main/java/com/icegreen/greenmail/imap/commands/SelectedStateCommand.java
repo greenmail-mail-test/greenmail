@@ -6,11 +6,14 @@
  */
 package com.icegreen.greenmail.imap.commands;
 
+import com.icegreen.greenmail.imap.ImapRequestLineReader;
+import com.icegreen.greenmail.imap.ImapResponse;
 import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.imap.ProtocolException;
 import com.icegreen.greenmail.store.FolderException;
+import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.store.StoredMessage;
 
 import java.util.ArrayList;
@@ -129,6 +132,93 @@ abstract class SelectedStateCommand extends CommandTemplate {
                 || (high != IdRange.VALUE_WILDCARD && high > visibleMessageCount)) {
                 throw new ProtocolException("Message sequence number out of range (1.." + visibleMessageCount + ")");
             }
+        }
+    }
+
+    /**
+     * Parses, validates, and snapshots a selected-mailbox transfer command ({@code COPY} / {@code MOVE}).
+     *
+     * @param request         the client request reader
+     * @param response        the server response writer
+     * @param session         the current IMAP session
+     * @param useUids         {@code true} when invoked via {@code UID}
+     * @param requireWritable {@code true} when the selected mailbox must not be read-only
+     * @return the prepared {@link TransferContext}, or {@code null} if the session is closing or
+     *         a tagged {@code NO} failure response was already emitted
+     * @throws ProtocolException if request syntax or MSN range validation fails
+     * @throws FolderException   if no mailbox is selected or store lookup fails
+     */
+    protected final TransferContext parseAndPrepareTransfer(ImapRequestLineReader request,
+                                                            ImapResponse response,
+                                                            ImapSession session,
+                                                            boolean useUids,
+                                                            boolean requireWritable)
+            throws ProtocolException, FolderException {
+        IdRange[] idSet = parser.parseIdRange(request);
+        String mailboxName = parser.mailbox(request);
+        parser.endLine(request);
+
+        if (isSessionClosing(session)) {
+            return null;
+        }
+        ImapSessionFolder currentMailbox = requireSelectedFolder(session);
+        ImapSessionFolder.MessageSnapshot snapshot = currentMailbox.captureSnapshot();
+        if (snapshot == null) {
+            throw new FolderException("No mailbox selected.");
+        }
+
+        if (!useUids) {
+            validateMsnSequenceSet(idSet, snapshot.getVisibleMessageCount());
+        }
+
+        ImapCommand responseCmd = responseCommand(useUids);
+        if (requireWritable && currentMailbox.isReadonly()) {
+            response.commandFailed(responseCmd, "Mailbox selected read only.");
+            return null;
+        }
+
+        MailFolder toFolder = resolveSelectableDestination(mailboxName, session, responseCmd, response);
+        if (toFolder == null) {
+            return null;
+        }
+
+        List<Long> matchedUids = collectMatchingUids(snapshot, idSet, useUids);
+        return new TransferContext(currentMailbox, toFolder, responseCmd, matchedUids);
+    }
+
+    /**
+     * Validated source, destination, response command, and matched UIDs for {@code COPY}/{@code MOVE}.
+     */
+    protected static final class TransferContext {
+        private final ImapSessionFolder currentMailbox;
+        private final MailFolder destinationFolder;
+        private final ImapCommand responseCommand;
+        private final List<Long> matchedUids;
+
+        TransferContext(ImapSessionFolder currentMailbox,
+                        MailFolder destinationFolder,
+                        ImapCommand responseCommand,
+                        List<Long> matchedUids) {
+            this.currentMailbox = currentMailbox;
+            this.destinationFolder = destinationFolder;
+            this.responseCommand = responseCommand;
+            this.matchedUids = matchedUids;
+        }
+
+        ImapSessionFolder getCurrentMailbox() {
+            return currentMailbox;
+        }
+
+        MailFolder getDestinationFolder() {
+            return destinationFolder;
+        }
+
+        ImapCommand getResponseCommand() {
+            return responseCommand;
+        }
+
+        List<Long> getMatchedUids() {
+            return matchedUids;
         }
     }
 }

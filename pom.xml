@@ -187,8 +187,12 @@
             <format>html</format>
             <minimumTokens>100</minimumTokens>
             <targetJdk>1.8</targetJdk>
+            <!-- Test sources target Java 11 and are kept outside the strict Java 8 main ruleset -->
             <analysisCache>true</analysisCache>
             <printFailingErrors>true</printFailingErrors>
+            <rulesets>
+              <ruleset>${maven.multiModuleProjectDirectory}/config/pmd/pmd-ruleset.xml</ruleset>
+            </rulesets>
           </configuration>
         </plugin>
         <plugin>
