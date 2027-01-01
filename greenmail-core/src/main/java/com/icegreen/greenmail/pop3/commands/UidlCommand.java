@@ -8,60 +8,18 @@ package com.icegreen.greenmail.pop3.commands;
 
 import com.icegreen.greenmail.pop3.Pop3Connection;
 import com.icegreen.greenmail.pop3.Pop3State;
-import com.icegreen.greenmail.store.StoredMessage;
-
-import java.util.ArrayList;
-import java.util.List;
 
 
 public class UidlCommand
         extends Pop3Command {
     @Override
     public boolean isValidForState(Pop3State state) {
-
         return state.isAuthenticated();
     }
 
     @Override
     public void execute(Pop3Connection conn, Pop3State state,
                         String cmd) {
-        try {
-            String[] cmdLine = cmd.split(" ", -1);
-            if (cmdLine.length == 2) {
-                int msgNum = parseMessageNumber(cmdLine[1]);
-                if (msgNum < 1) {
-                    conn.printlnErr("invalid message number");
-                    return;
-                }
-
-                StoredMessage msg = getNonDeletedMessage(state, msgNum, conn);
-                if (msg == null) {
-                    return;
-                }
-
-                conn.printlnOk(msgNum + " " + msg.getUid());
-            } else if (cmdLine.length == 1) {
-                List<StoredMessage> messages = state.getMessages();
-                List<String> lines = new ArrayList<>();
-                for (int i = 0; i < messages.size(); i++) {
-                    StoredMessage msg = messages.get(i);
-                    if (!state.isDeleted(msg)) {
-                        lines.add((i + 1) + " " + msg.getUid());
-                    }
-                }
-
-                conn.printlnOk();
-                for (String line : lines) {
-                    conn.printlnResponseLine(line);
-                }
-
-                conn.println(".");
-            } else {
-                conn.printlnErr("Required syntax: UIDL [msg]");
-            }
-        } catch (Exception me) {
-            log.warn("UIDL command failed", me);
-            conn.printlnErr(errorMessage(me));
-        }
+        executeMessageListing("UIDL", cmd, conn, state, (s, msg) -> Long.toString(msg.getUid()));
     }
 }

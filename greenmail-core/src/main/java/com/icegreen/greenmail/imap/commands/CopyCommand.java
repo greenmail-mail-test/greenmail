@@ -46,33 +46,16 @@ class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
                           ImapSession session,
                           boolean useUids)
         throws ProtocolException, FolderException {
-        IdRange[] idSet = parser.parseIdRange(request);
-        String mailboxName = parser.mailbox(request);
-        parser.endLine(request);
-
-        if (isSessionClosing(session)) {
-            return;
-        }
-        ImapSessionFolder currentMailbox = requireSelectedFolder(session);
-        ImapSessionFolder.MessageSnapshot snapshot = currentMailbox.captureSnapshot();
-        if (snapshot == null) {
-            throw new FolderException("No mailbox selected.");
-        }
-
-        if (!useUids) {
-            validateMsnSequenceSet(idSet, snapshot.getVisibleMessageCount());
-        }
-
-        ImapCommand responseCmd = responseCommand(useUids);
-        MailFolder toFolder = resolveSelectableDestination(mailboxName, session, responseCmd, response);
-        if (toFolder == null) {
+        TransferContext transfer = parseAndPrepareTransfer(request, response, session, useUids, false);
+        if (transfer == null) {
             return;
         }
 
-        List<Long> matchedUids = collectMatchingUids(snapshot, idSet, useUids);
+        MailFolder toFolder = transfer.getDestinationFolder();
+        List<Long> matchedUids = transfer.getMatchedUids();
         List<Long> copiedSourceUids = new ArrayList<>(matchedUids.size());
         List<Long> copiedDestUids = new ArrayList<>(matchedUids.size());
-        copyMatchedMessages(currentMailbox, toFolder, matchedUids, copiedSourceUids, copiedDestUids);
+        copyMatchedMessages(transfer.getCurrentMailbox(), toFolder, matchedUids, copiedSourceUids, copiedDestUids);
 
         if (isSessionClosing(session)) {
             return;
@@ -80,9 +63,9 @@ class CopyCommand extends SelectedStateCommand implements UidEnabledCommand {
         session.unsolicitedResponses(response);
         // RFC 4315 §3: COPYUID uid-sets must be non-empty; omit COPYUID when no messages were copied.
         if (copiedSourceUids.isEmpty()) {
-            response.commandComplete(responseCmd);
+            response.commandComplete(transfer.getResponseCommand());
         } else {
-            response.commandComplete(responseCmd,
+            response.commandComplete(transfer.getResponseCommand(),
                 generateCopyUidResponseCode(toFolder, copiedSourceUids, copiedDestUids));
         }
     }

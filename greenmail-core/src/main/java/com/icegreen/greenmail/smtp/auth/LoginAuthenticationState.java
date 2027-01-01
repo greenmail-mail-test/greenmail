@@ -30,6 +30,7 @@ public class LoginAuthenticationState implements AuthenticationState, UsernameAu
      * Note that this will return {@code null} when no authentication was performed or needed.
      * @return The username from the AUTH command.
      */
+    @Override
     public String getUsername() {
         return username;
     }

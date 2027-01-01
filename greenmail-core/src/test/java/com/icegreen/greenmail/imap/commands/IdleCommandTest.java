@@ -702,7 +702,7 @@ public class IdleCommandTest {
         CountDownLatch idleListenerRemoved = new CountDownLatch(1);
         AtomicInteger addedListeners = new AtomicInteger();
         AtomicInteger removedListeners = new AtomicInteger();
-        MailFolder trackingFolder = new TrackingListenerFolder(realBox, listener -> {
+        MailFolder trackingFolder = trackingListenerFolder(realBox, listener -> {
             if (addedListeners.incrementAndGet() == 2) {
                 idleListenerRegistered.countDown();
             }
@@ -883,29 +883,24 @@ public class IdleCommandTest {
         }
     }
 
-    private static final class TrackingListenerFolder extends ImapSessionFolder {
-        private final java.util.function.Consumer<FolderListener> onAdd;
-        private final java.util.function.Consumer<FolderListener> onRemove;
-
-        private TrackingListenerFolder(MailFolder delegate,
-                                       java.util.function.Consumer<FolderListener> onAdd,
-                                       java.util.function.Consumer<FolderListener> onRemove) {
-            super(delegate, null, false);
-            delegate.removeListener(this);
-            this.onAdd = onAdd;
-            this.onRemove = onRemove;
-        }
-
-        @Override
-        public void addListener(FolderListener listener) {
-            super.addListener(listener);
-            onAdd.accept(listener);
-        }
-
-        @Override
-        public void removeListener(FolderListener listener) {
-            super.removeListener(listener);
-            onRemove.accept(listener);
-        }
+    private static MailFolder trackingListenerFolder(MailFolder delegate,
+                                                     java.util.function.Consumer<FolderListener> onAdd,
+                                                     java.util.function.Consumer<FolderListener> onRemove) {
+        return (MailFolder) java.lang.reflect.Proxy.newProxyInstance(
+            MailFolder.class.getClassLoader(),
+            new Class<?>[]{MailFolder.class},
+            (proxy, method, args) -> {
+                try {
+                    Object result = method.invoke(delegate, args);
+                    if ("addListener".equals(method.getName()) && args != null && args.length == 1) {
+                        onAdd.accept((FolderListener) args[0]);
+                    } else if ("removeListener".equals(method.getName()) && args != null && args.length == 1) {
+                        onRemove.accept((FolderListener) args[0]);
+                    }
+                    return result;
+                } catch (java.lang.reflect.InvocationTargetException e) {
+                    throw e.getCause();
+                }
+            });
     }
 }

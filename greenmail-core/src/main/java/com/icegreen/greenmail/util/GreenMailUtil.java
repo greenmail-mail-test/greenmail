@@ -25,6 +25,8 @@ import java.util.Properties;
 import java.util.Random;
 
 /**
+ * Static helper methods for creating, sending, parsing, and inspecting emails in GreenMail tests.
+ *
  * @author Wael Chatila
  * @since Jan 29, 2006
  */
@@ -43,8 +45,10 @@ public class GreenMailUtil {
     }
 
     /**
-     * Writes the content of an input stream to an output stream
+     * Writes the content of an input stream to an output stream.
      *
+     * @param src  source input stream
+     * @param dest destination output stream
      * @throws IOException on io error.
      */
     public static void copyStream(final InputStream src, OutputStream dest) throws IOException {
@@ -59,6 +63,7 @@ public class GreenMailUtil {
     /**
      * Convenience method which creates a new {@link MimeMessage} from an input stream.
      *
+     * @param inputStream input stream containing raw RFC 5322 message data
      * @return the created mime message.
      */
     public static MimeMessage newMimeMessage(InputStream inputStream) {
@@ -72,12 +77,21 @@ public class GreenMailUtil {
     }
 
     /**
-     * Convenience method which creates a new {@link MimeMessage} from a string
+     * Convenience method which creates a new {@link MimeMessage} from a string.
+     *
+     * @param mailString raw RFC 5322 message string
+     * @return the created mime message
      */
     public static MimeMessage newMimeMessage(String mailString) {
         return newMimeMessage(EncodingUtil.toStream(mailString, EncodingUtil.CHARSET_EIGHT_BIT_ENCODING));
     }
 
+    /**
+     * Checks whether the given MIME part contains any non-text attachment parts.
+     *
+     * @param m the MIME part to inspect
+     * @return {@code true} if a non-text part is found
+     */
     public static boolean hasNonTextAttachments(Part m) {
         try {
             Object content = m.getContent();
@@ -118,10 +132,13 @@ public class GreenMailUtil {
     }
 
     /**
-     * @return The content part of an email (or a Part)
+     * Extracts the raw content part of an email or MIME part.
      * <p>
-     * Note: You might have to use  MimeUtility.decodeText(contentPart)
-     * on the result to decode the (possibly) quoted-printable encoded special characters.
+     * Note: You might have to use {@code MimeUtility.decodeText(contentPart)}
+     * on the result to decode (possibly) quoted-printable encoded special characters.
+     *
+     * @param msg the email or MIME part
+     * @return the content part of the email (or an empty string if there is no body)
      */
     public static String getBody(Part msg) {
         String all = getWholeMessage(msg);
@@ -130,7 +147,10 @@ public class GreenMailUtil {
     }
 
     /**
-     * @return The headers of an email (or a Part)
+     * Extracts the raw headers of an email or MIME part.
+     *
+     * @param msg the email or MIME part
+     * @return the headers of the email
      */
     public static String getHeaders(Part msg) {
         String all = getWholeMessage(msg);
@@ -139,7 +159,10 @@ public class GreenMailUtil {
     }
 
     /**
-     * @return The both header and body for an email (or a Part)
+     * Serializes both headers and body of an email or MIME part to a string.
+     *
+     * @param msg the email or MIME part
+     * @return both headers and body of the email
      */
     public static String getWholeMessage(Part msg) {
         try {
@@ -151,16 +174,31 @@ public class GreenMailUtil {
         }
     }
 
+    /**
+     * Extracts the raw body of a MIME part as 8-bit encoded bytes.
+     *
+     * @param msg the email or MIME part
+     * @return the body bytes
+     */
     public static byte[] getBodyAsBytes(Part msg) {
         return getBody(msg).getBytes(EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
     }
 
+    /**
+     * Extracts the raw headers of a MIME part as 8-bit encoded bytes.
+     *
+     * @param part the email or MIME part
+     * @return the header bytes
+     */
     public static byte[] getHeaderAsBytes(Part part) {
         return getHeaders(part).getBytes(EncodingUtil.CHARSET_EIGHT_BIT_ENCODING);
     }
 
     /**
-     * @return same as {@link #getWholeMessage(jakarta.mail.Part)}
+     * Serializes a MIME part to a string; equivalent to {@link #getWholeMessage(jakarta.mail.Part)}.
+     *
+     * @param msg the email or MIME part
+     * @return the serialized headers and body
      */
     public static String toString(Part msg) {
         return getWholeMessage(msg);
@@ -181,6 +219,12 @@ public class GreenMailUtil {
         return random(nbrOfLetters);
     }
 
+    /**
+     * Generates a random alphanumeric string of the requested length.
+     *
+     * @param nbrOfLetters number of characters to generate
+     * @return the random string
+     */
     public static String random(int nbrOfLetters) {
         StringBuilder ret = new StringBuilder();
         for (/* empty */; nbrOfLetters > 0; nbrOfLetters--) {
@@ -216,6 +260,12 @@ public class GreenMailUtil {
         sendTextEmail(to, from, subject, msg, ServerSetupTest.SMTPS);
     }
 
+    /**
+     * Formats an array of addresses as a comma-separated list.
+     *
+     * @param addresses addresses to format, or {@code null}
+     * @return comma-separated address list, or {@code null} if {@code addresses} is {@code null}
+     */
     public static String getAddressList(Address[] addresses) {
         if (null == addresses) {
             return null;
@@ -230,6 +280,16 @@ public class GreenMailUtil {
         return ret.toString();
     }
 
+    /**
+     * Creates a plain-text {@link MimeMessage} configured for the given server setup.
+     *
+     * @param to      the recipient address
+     * @param from    the sender address
+     * @param subject the message subject
+     * @param msg     the plain-text body
+     * @param setup   the server setup used to create the mail session
+     * @return the constructed MIME message
+     */
     public static MimeMessage createTextEmail(String to, String from, String subject, String msg, final ServerSetup setup) {
         try {
             Session session = getSession(setup);
@@ -313,6 +373,19 @@ public class GreenMailUtil {
         }
     }
 
+    /**
+     * Sends a multipart email containing a text part and a binary attachment.
+     *
+     * @param to          destination address
+     * @param from        sender address
+     * @param subject     message subject
+     * @param msg         text body
+     * @param attachment  attachment bytes
+     * @param contentType MIME content type of the attachment
+     * @param filename    attachment file name
+     * @param description attachment description
+     * @param setup       SMTP server setup
+     */
     public static void sendAttachmentEmail(String to, String from,
                                            String subject, String msg, final byte[] attachment,
                                            final String contentType, final String filename,

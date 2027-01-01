@@ -43,4 +43,24 @@ public class GreenMailBaseTest {
         assertThat(greenMail.isHiddenOrInHiddenDir(baseDirectory, fileInHiddenDirectory)).isTrue();
         assertThat(greenMail.isHiddenOrInHiddenDir(baseDirectory, visibleFile)).isFalse();
     }
+
+    @Test
+    public void testServerSetupIsDefensivelyCopied() {
+        ServerSetup originalImap = ServerSetupTest.IMAP.createCopy();
+        assertThat(originalImap.isStartTlsEnabled()).isTrue();
+        ServerSetup[] inputArray = new ServerSetup[]{originalImap};
+
+        GreenMail greenMail = new GreenMail(inputArray);
+        // Mutating the array or input ServerSetup after construction must not affect GreenMail
+        inputArray[0] = ServerSetupTest.SMTP.createCopy();
+        originalImap.setStartTlsEnabled(false);
+        assertThat(greenMail.getImap().getServerSetup().isStartTlsEnabled()).isTrue();
+
+        // Mutating a server's live ServerSetup must not leak back to the caller's ServerSetup
+        ServerSetup sharedSingleton = ServerSetupTest.IMAP;
+        boolean originalStartTls = sharedSingleton.isStartTlsEnabled();
+        GreenMail second = new GreenMail(sharedSingleton);
+        second.getImap().getServerSetup().setStartTlsEnabled(!originalStartTls);
+        assertThat(sharedSingleton.isStartTlsEnabled()).isEqualTo(originalStartTls);
+    }
 }

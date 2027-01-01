@@ -28,20 +28,20 @@ package com.icegreen.greenmail.util;
 public class ServerSetupTest {
     public static final int portOffset = 3000;
 
-    public static final ServerSetup SMTP = new ServerSetup(25+portOffset, null, ServerSetup.PROTOCOL_SMTP);
-    public static final ServerSetup SMTPS = new ServerSetup(465+portOffset, null, ServerSetup.PROTOCOL_SMTPS);
-    public static final ServerSetup POP3 = new ServerSetup(110+portOffset, null, ServerSetup.PROTOCOL_POP3);
-    public static final ServerSetup POP3S = new ServerSetup(995+portOffset, null, ServerSetup.PROTOCOL_POP3S);
-    public static final ServerSetup IMAP = new ServerSetup(143+portOffset, null, ServerSetup.PROTOCOL_IMAP);
-    public static final ServerSetup IMAPS = new ServerSetup(993+portOffset, null, ServerSetup.PROTOCOL_IMAPS);
+    public static final ServerSetup SMTP = ServerSetup.SMTP.port(ServerSetup.PORT_SMTP + portOffset);
+    public static final ServerSetup SMTPS = ServerSetup.SMTPS.port(ServerSetup.PORT_SMTPS + portOffset);
+    public static final ServerSetup POP3 = ServerSetup.POP3.port(ServerSetup.PORT_POP3 + portOffset);
+    public static final ServerSetup POP3S = ServerSetup.POP3S.port(ServerSetup.PORT_POP3S + portOffset);
+    public static final ServerSetup IMAP = ServerSetup.IMAP.port(ServerSetup.PORT_IMAP + portOffset);
+    public static final ServerSetup IMAPS = ServerSetup.IMAPS.port(ServerSetup.PORT_IMAPS + portOffset);
 
-    public static final ServerSetup[] SMTP_POP3 = new ServerSetup[]{SMTP, POP3};
-    public static final ServerSetup[] SMTP_IMAP = new ServerSetup[]{SMTP, IMAP};
-    public static final ServerSetup[] SMTP_POP3_IMAP = new ServerSetup[]{SMTP, POP3, IMAP};
+    public static final ServerSetup[] SMTP_POP3 = {SMTP, POP3};
+    public static final ServerSetup[] SMTP_IMAP = {SMTP, IMAP};
+    public static final ServerSetup[] SMTP_POP3_IMAP = {SMTP, POP3, IMAP};
 
-    public static final ServerSetup[] SMTPS_POP3S = new ServerSetup[]{SMTPS, POP3S};
-    public static final ServerSetup[] SMTPS_POP3S_IMAPS = new ServerSetup[]{SMTPS, POP3S, IMAPS};
-    public static final ServerSetup[] SMTPS_IMAPS = new ServerSetup[]{SMTPS, IMAPS};
+    public static final ServerSetup[] SMTPS_POP3S = {SMTPS, POP3S};
+    public static final ServerSetup[] SMTPS_POP3S_IMAPS = {SMTPS, POP3S, IMAPS};
+    public static final ServerSetup[] SMTPS_IMAPS = {SMTPS, IMAPS};
 
-    public static final ServerSetup[] ALL = new ServerSetup[]{SMTP, SMTPS, POP3, POP3S, IMAP, IMAPS};
+    public static final ServerSetup[] ALL = {SMTP, SMTPS, POP3, POP3S, IMAP, IMAPS};
 }

@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-public class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder {
+public final class ImapSessionFolder implements MailFolder, FolderListener, UIDFolder {
     private static final int[] EMPTY_EXPUNGED = new int[0];
 
     private volatile MailFolder folder;

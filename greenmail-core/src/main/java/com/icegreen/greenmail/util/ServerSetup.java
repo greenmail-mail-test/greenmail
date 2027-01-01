@@ -26,36 +26,62 @@ import java.util.function.UnaryOperator;
  * @see ServerSetupTest
  */
 public class ServerSetup {
+    /** SMTP protocol name. */
     public static final String PROTOCOL_SMTP = "smtp";
+    /** SMTPS protocol name. */
     public static final String PROTOCOL_SMTPS = "smtps";
+    /** POP3 protocol name. */
     public static final String PROTOCOL_POP3 = "pop3";
+    /** POP3S protocol name. */
     public static final String PROTOCOL_POP3S = "pop3s";
+    /** IMAP protocol name. */
     public static final String PROTOCOL_IMAP = "imap";
+    /** IMAPS protocol name. */
     public static final String PROTOCOL_IMAPS = "imaps";
+    /** All supported protocol names. */
     public static final String[] PROTOCOLS = {PROTOCOL_SMTP, PROTOCOL_SMTPS, PROTOCOL_IMAP, PROTOCOL_IMAPS, PROTOCOL_POP3, PROTOCOL_POP3S};
 
+    /** Default SMTP port (25). */
     public static final int PORT_SMTP = 25;
+    /** Default SMTPS port (465). */
     public static final int PORT_SMTPS = 465;
+    /** Default POP3 port (110). */
     public static final int PORT_POP3 = 110;
+    /** Default POP3S port (995). */
     public static final int PORT_POP3S = 995;
+    /** Default IMAP port (143). */
     public static final int PORT_IMAP = 143;
+    /** Default IMAPS port (993). */
     public static final int PORT_IMAPS = 993;
 
+    /** Default SMTP server setup on port 25. */
     public static final ServerSetup SMTP = new ServerSetup(PORT_SMTP, null, PROTOCOL_SMTP);
+    /** Default SMTPS server setup on port 465. */
     public static final ServerSetup SMTPS = new ServerSetup(PORT_SMTPS, null, PROTOCOL_SMTPS);
+    /** Default POP3 server setup on port 110. */
     public static final ServerSetup POP3 = new ServerSetup(PORT_POP3, null, PROTOCOL_POP3);
+    /** Default POP3S server setup on port 995. */
     public static final ServerSetup POP3S = new ServerSetup(PORT_POP3S, null, PROTOCOL_POP3S);
+    /** Default IMAP server setup on port 143. */
     public static final ServerSetup IMAP = new ServerSetup(PORT_IMAP, null, PROTOCOL_IMAP);
+    /** Default IMAPS server setup on port 993. */
     public static final ServerSetup IMAPS = new ServerSetup(PORT_IMAPS, null, PROTOCOL_IMAPS);
 
+    /** Preset combining default SMTP and POP3 setups. */
     public static final ServerSetup[] SMTP_POP3 = new ServerSetup[]{SMTP, POP3};
+    /** Preset combining default SMTP and IMAP setups. */
     public static final ServerSetup[] SMTP_IMAP = new ServerSetup[]{SMTP, IMAP};
+    /** Preset combining default SMTP, POP3, and IMAP setups. */
     public static final ServerSetup[] SMTP_POP3_IMAP = new ServerSetup[]{SMTP, POP3, IMAP};
 
+    /** Preset combining default SMTPS and POP3S setups. */
     public static final ServerSetup[] SMTPS_POP3S = new ServerSetup[]{SMTPS, POP3S};
+    /** Preset combining default SMTPS, POP3S, and IMAPS setups. */
     public static final ServerSetup[] SMTPS_POP3S_IMAPS = new ServerSetup[]{SMTPS, POP3S, IMAPS};
+    /** Preset combining default SMTPS and IMAPS setups. */
     public static final ServerSetup[] SMTPS_IMAPS = new ServerSetup[]{SMTPS, IMAPS};
 
+    /** Preset combining all six default protocol setups. */
     public static final ServerSetup[] ALL = new ServerSetup[]{SMTP, SMTPS, POP3, POP3S, IMAP, IMAPS};
 
 
@@ -111,6 +137,11 @@ public class ServerSetup {
         this.protocol = protocol;
     }
 
+    /**
+     * Gets the loopback host address ({@code 127.0.0.1}) used as the default bind address.
+     *
+     * @return the loopback IP address
+     */
     @SuppressWarnings("PMD.AvoidUsingHardCodedIP")
     public static String getLocalHostAddress() {
         // Always pretend that we are 127.0.0.1.
@@ -130,20 +161,29 @@ public class ServerSetup {
         return "0.0.0.0";
     }
 
+    /**
+     * Checks whether this setup uses an implicit TLS/SSL protocol (SMTPS, POP3S, or IMAPS).
+     *
+     * @return {@code true} if the protocol uses implicit TLS/SSL
+     */
     public boolean isSecure() {
         return protocol.endsWith("s");
     }
 
     /**
-     * @return true if STARTTLS is enabled for this setup.
+     * Checks whether STARTTLS/STLS support is enabled for this setup.
+     *
+     * @return {@code true} if STARTTLS is enabled for this setup
      */
     public boolean isStartTlsEnabled() {
         return startTlsEnabled;
     }
 
     /**
-     * @param startTlsEnabled if true enables STARTTLS support.
-     * @return this setup.
+     * Enables or disables STARTTLS/STLS support on this setup.
+     *
+     * @param startTlsEnabled if {@code true} enables STARTTLS support
+     * @return this setup
      */
     public ServerSetup setStartTlsEnabled(boolean startTlsEnabled) {
         this.startTlsEnabled = startTlsEnabled;
@@ -193,42 +233,92 @@ public class ServerSetup {
         return createCopy().setMaxDataSize(maxDataSize);
     }
 
+    /**
+     * Gets the protocol name (e.g. {@code smtp}, {@code imap}, {@code pop3}).
+     *
+     * @return the protocol name
+     */
     public String getProtocol() {
         return protocol;
     }
 
+    /**
+     * Gets the bind address for this server setup.
+     *
+     * @return the bind address
+     */
     public String getBindAddress() {
         return bindAddress;
     }
 
+    /**
+     * Gets the configured port number ({@code 0} for dynamic allocation).
+     *
+     * @return the port number
+     */
     public int getPort() {
         return port;
     }
 
+    /**
+     * Gets the client connection timeout in milliseconds, or {@code -1} to use {@link #CONNECTION_TIMEOUT}.
+     *
+     * @return connection timeout in milliseconds
+     */
     public long getConnectionTimeout() {
         return connectionTimeout;
     }
 
+    /**
+     * Sets the client connection timeout in milliseconds.
+     *
+     * @param connectionTimeout connection timeout in milliseconds
+     */
     public void setConnectionTimeout(long connectionTimeout) {
         this.connectionTimeout = connectionTimeout;
     }
 
+    /**
+     * Gets the client socket read timeout in milliseconds, or {@code -1} to use {@link #READ_TIMEOUT}.
+     *
+     * @return read timeout in milliseconds
+     */
     public long getReadTimeout() {
         return readTimeout;
     }
 
+    /**
+     * Sets the client socket read timeout in milliseconds.
+     *
+     * @param readTimeout read timeout in milliseconds
+     */
     public void setReadTimeout(long readTimeout) {
         this.readTimeout = readTimeout;
     }
 
+    /**
+     * Gets the client socket write timeout in milliseconds, or {@code -1} if disabled.
+     *
+     * @return write timeout in milliseconds
+     */
     public long getWriteTimeout() {
         return writeTimeout;
     }
 
+    /**
+     * Sets the client socket write timeout in milliseconds.
+     *
+     * @param writeTimeout write timeout in milliseconds
+     */
     public void setWriteTimeout(long writeTimeout) {
         this.writeTimeout = writeTimeout;
     }
 
+    /**
+     * Gets the timeout in milliseconds to wait for the server to start.
+     *
+     * @return server startup timeout in milliseconds
+     */
     public long getServerStartupTimeout() {
         return serverStartupTimeout;
     }
@@ -273,12 +363,20 @@ public class ServerSetup {
         return createCopy(0, getBindAddress(), getProtocol());
     }
 
+    /**
+     * Checks whether verbose protocol and JavaMail debug output is enabled.
+     *
+     * @return {@code true} if verbose mode is enabled
+     */
     public boolean isVerbose() {
         return verbose;
     }
 
     /**
-     * @param verbose if true enables JavaMail debug output by setting JavaMail property 'mail.debug'
+     * Enables or disables verbose protocol and JavaMail debug output.
+     *
+     * @param verbose if {@code true} enables JavaMail debug output by setting JavaMail property {@code mail.debug}
+     * @return this setup
      */
     public ServerSetup setVerbose(boolean verbose) {
         this.verbose = verbose;
@@ -482,12 +580,11 @@ public class ServerSetup {
 
     /**
      * Create a new server setup copy, configured with given JavaMail session property.
-     * <p>
-     * @see ServerSetup#configureJavaMailSessionProperties
      *
      * @param key the key
      * @param value the value
      * @return a deep copy with configured session property
+     * @see ServerSetup#configureJavaMailSessionProperties
      */
     public ServerSetup mailSessionProperty(String key, String value) {
         ServerSetup updatedServerSetup = createCopy();
@@ -525,7 +622,7 @@ public class ServerSetup {
      * Creates a copy with dynamic ports (auto-detecting available ports) enabled.
      *
      * @param serverSetups the server setups.
-     * @return copies of server setups with verbose mode enabled.
+     * @return copies of server setups with dynamic port allocation enabled.
      */
     public static ServerSetup[] dynamicPort(ServerSetup[] serverSetups) {
         return createCopy(serverSetups, ServerSetup::dynamicPort);
@@ -533,12 +630,12 @@ public class ServerSetup {
 
     /**
      * Creates a copy with configured default mail session property.
-     * @see #mailSessionProperty(String, String)
      *
      * @param serverSetups the server setups.
      * @param key the key
      * @param value the value
-     * @return copies of server setups with verbose mode enabled.
+     * @return copies of server setups with the given mail session property configured.
+     * @see #mailSessionProperty(String, String)
      */
     public static ServerSetup[] mailSessionProperty(ServerSetup[] serverSetups,
                                                     String key, String value) {

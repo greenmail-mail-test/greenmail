@@ -21,42 +21,58 @@ import java.util.stream.Stream;
  */
 public interface GreenMailOperations {
     /**
-     * @return SMTP server operated by this GreenMail instance or null if there is none
+     * Gets the SMTP server operated by this GreenMail instance.
+     *
+     * @return SMTP server operated by this GreenMail instance, or {@code null} if not configured
      */
     SmtpServer getSmtp();
 
     /**
-     * @return SMTP server operated by this GreenMail instance or null if there is none
+     * Gets the IMAP server operated by this GreenMail instance.
+     *
+     * @return IMAP server operated by this GreenMail instance, or {@code null} if not configured
      */
     ImapServer getImap();
 
     /**
-     * @return SMTP server operated by this GreenMail instance or null if there is none
+     * Gets the POP3 server operated by this GreenMail instance.
+     *
+     * @return POP3 server operated by this GreenMail instance, or {@code null} if not configured
      */
     Pop3Server getPop3();
 
     /**
-     * @return SMTP server operated by this GreenMail instance or null if there is none
+     * Gets the SMTPS server operated by this GreenMail instance.
+     *
+     * @return SMTPS server operated by this GreenMail instance, or {@code null} if not configured
      */
     SmtpServer getSmtps();
 
     /**
-     * @return SMTP server operated by this GreenMail instance or null if there is none
+     * Gets the IMAPS server operated by this GreenMail instance.
+     *
+     * @return IMAPS server operated by this GreenMail instance, or {@code null} if not configured
      */
     ImapServer getImaps();
 
     /**
-     * @return SMTP server operated by this GreenMail instance or null if there is none
+     * Gets the POP3S server operated by this GreenMail instance.
+     *
+     * @return POP3S server operated by this GreenMail instance, or {@code null} if not configured
      */
     Pop3Server getPop3s();
 
     /**
-     * @return Greenmail protocol managers
+     * Gets the GreenMail protocol managers.
+     *
+     * @return GreenMail protocol managers
      */
     Managers getManagers();
 
     /**
-     * @return the user manager for
+     * Gets the user manager for this GreenMail instance.
+     *
+     * @return the user manager
      */
     UserManager getUserManager();
 
@@ -80,8 +96,10 @@ public interface GreenMailOperations {
     boolean waitForIncomingEmail(int emailCount);
 
     /**
-     * @return Returns all messages in all folders for all users
-     * {@link com.icegreen.greenmail.util.GreenMailUtil} has a bunch of static helper methods to extract body text etc.
+     * Gets all messages across all folders for all users.
+     * {@link com.icegreen.greenmail.util.GreenMailUtil} provides static helper methods to extract body text etc.
+     *
+     * @return all received messages in all folders for all users
      */
     MimeMessage[] getReceivedMessages();
 
@@ -203,6 +221,7 @@ public interface GreenMailOperations {
      * </ul>
      *
      * @param path base path with email structure
+     * @return this GreenMail operations instance for method chaining
      * @throws IOException on IO error
      * @throws FolderException if e.g. fails to create intermediate folder
      * @since 2.1-alpha-3 / 2.0.1 / 1.6.15

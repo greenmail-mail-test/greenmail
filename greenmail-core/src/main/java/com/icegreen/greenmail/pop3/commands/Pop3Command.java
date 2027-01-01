@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -53,6 +54,105 @@ public abstract class Pop3Command {
             return Integer.parseInt(arg);
         } catch (NumberFormatException e) {
             return -1;
+        }
+    }
+
+    /**
+     * Extracts a single per-message metric (e.g. octet size or UID) for POP3 listing commands.
+     */
+    @FunctionalInterface
+    protected interface MessageMetricExtractor {
+        /**
+         * Extracts the metric string for the given message.
+         *
+         * @param state the POP3 session state
+         * @param msg   the message
+         * @return formatted metric string
+         * @throws Exception if extracting the metric fails
+         */
+        String extract(Pop3State state, StoredMessage msg) throws Exception;
+    }
+
+    /**
+     * Parses a 1-based POP3 message number argument, replying with {@code -ERR invalid message number}
+     * and returning {@code -1} if invalid.
+     *
+     * @param arg  raw command argument
+     * @param conn the POP3 connection
+     * @return positive 1-based message number, or {@code -1} after writing {@code -ERR}
+     */
+    protected static int parseMessageNumberOrErr(String arg, Pop3Connection conn) {
+        int msgNum = parseMessageNumber(arg);
+        if (msgNum < 1) {
+            conn.printlnErr("invalid message number");
+            return -1;
+        }
+        return msgNum;
+    }
+
+    /**
+     * Parses a 1-based POP3 message number argument and resolves the corresponding non-deleted
+     * message in the current session, replying with {@code -ERR} if invalid, missing, or deleted.
+     *
+     * @param arg   raw command argument
+     * @param state the POP3 session state
+     * @param conn  the POP3 connection
+     * @return the matching non-deleted message, or {@code null} after writing {@code -ERR}
+     */
+    protected static StoredMessage resolveNonDeletedMessage(String arg, Pop3State state, Pop3Connection conn) {
+        int msgNum = parseMessageNumberOrErr(arg, conn);
+        if (msgNum < 1) {
+            return null;
+        }
+        return getNonDeletedMessage(state, msgNum, conn);
+    }
+
+    /**
+     * Executes a single- or multi-line POP3 message listing command ({@code LIST} / {@code UIDL}).
+     *
+     * @param commandName canonical uppercase command name
+     * @param cmd         the raw command line
+     * @param conn        the POP3 connection
+     * @param state       the POP3 session state
+     * @param metric      extractor producing the per-message metric value
+     */
+    protected void executeMessageListing(String commandName,
+                                         String cmd,
+                                         Pop3Connection conn,
+                                         Pop3State state,
+                                         MessageMetricExtractor metric) {
+        try {
+            String[] cmdLine = cmd.split(" ", -1);
+            if (cmdLine.length == 2) {
+                int msgNum = parseMessageNumberOrErr(cmdLine[1], conn);
+                if (msgNum < 1) {
+                    return;
+                }
+                StoredMessage msg = getNonDeletedMessage(state, msgNum, conn);
+                if (msg == null) {
+                    return;
+                }
+                conn.printlnOk(msgNum + " " + metric.extract(state, msg));
+            } else if (cmdLine.length == 1) {
+                List<StoredMessage> messages = state.getMessages();
+                List<String> lines = new ArrayList<>();
+                for (int i = 0; i < messages.size(); i++) {
+                    StoredMessage msg = messages.get(i);
+                    if (!state.isDeleted(msg)) {
+                        lines.add((i + 1) + " " + metric.extract(state, msg));
+                    }
+                }
+                conn.printlnOk();
+                for (String line : lines) {
+                    conn.printlnResponseLine(line);
+                }
+                conn.println(".");
+            } else {
+                conn.printlnErr("Required syntax: " + commandName + " [msg]");
+            }
+        } catch (Exception me) {
+            log.warn("{} command failed", commandName, me);
+            conn.printlnErr(errorMessage(me));
         }
     }
 
