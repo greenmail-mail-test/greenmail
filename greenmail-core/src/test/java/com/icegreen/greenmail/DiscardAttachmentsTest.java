@@ -32,6 +32,26 @@ public class DiscardAttachmentsTest {
 
     private static final String TO = "to@example.com";
     private static final String FROM = "from@example.com";
+    private static final String MULTIPART_WITH_ATTACHMENT =
+        "MIME-Version: 1.0\r\n" +
+            "Content-Type: multipart/mixed; boundary=\"b1\"\r\n" +
+            "\r\n" +
+            "--b1\r\n" +
+            "Content-Type: text/plain\r\n" +
+            "\r\n" +
+            "body text\r\n" +
+            "--b1\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Disposition: attachment; filename=\"file.bin\"\r\n" +
+            "\r\n" +
+            "data\r\n" +
+            "--b1--\r\n";
+    private static final String SINGLE_PART_ATTACHMENT =
+        "MIME-Version: 1.0\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Disposition: attachment; filename=\"file.bin\"\r\n" +
+            "\r\n" +
+            "data\r\n";
 
     @Rule
     public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP)
@@ -75,6 +95,59 @@ public class DiscardAttachmentsTest {
         assertThat(received).hasSize(1);
         // Plain text messages have no Multipart content; content must pass through unchanged
         assertThat(received[0].getContent().toString().trim()).isEqualTo("plain body");
+    }
+
+    @Test
+    public void messageIdIsPreservedForAllRecipients() throws MessagingException, IOException {
+        String messageId = "<sent-by-client@example.com>";
+        sendUnchanged("To: " + TO + ", to2@example.com\r\n" +
+            "Message-ID: " + messageId + "\r\n" +
+            MULTIPART_WITH_ATTACHMENT);
+
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(2);
+        for (MimeMessage message : received) {
+            assertThat(((Multipart) message.getContent()).getCount()).isEqualTo(1);
+            assertThat(message.getMessageID()).isEqualTo(messageId);
+        }
+    }
+
+    @Test
+    public void messageIdOfSinglePartAttachmentIsPreserved() throws MessagingException, IOException {
+        String messageId = "<sent-by-client@example.com>";
+        sendUnchanged("To: " + TO + "\r\n" +
+            "Message-ID: " + messageId + "\r\n" +
+            SINGLE_PART_ATTACHMENT);
+
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(1);
+        assertThat(received[0].getDisposition()).isNull();
+        assertThat(received[0].getContent()).isEqualTo("");
+        assertThat(received[0].getMessageID()).isEqualTo(messageId);
+    }
+
+    @Test
+    public void missingMessageIdIsNotAdded() throws MessagingException, IOException {
+        sendUnchanged("To: " + TO + "\r\n" + MULTIPART_WITH_ATTACHMENT);
+        sendUnchanged("To: " + TO + "\r\n" + SINGLE_PART_ATTACHMENT);
+
+        MimeMessage[] received = greenMail.getReceivedMessages();
+        assertThat(received).hasSize(2);
+        assertThat(((Multipart) received[0].getContent()).getCount()).isEqualTo(1);
+        assertThat(received[0].getMessageID()).isNull();
+        assertThat(received[1].getContent()).isEqualTo("");
+        assertThat(received[1].getMessageID()).isNull();
+    }
+
+    /**
+     * Unlike Transport.send(), sendMessage() leaves the Message-ID as it is.
+     */
+    private void sendUnchanged(String messageWithoutFrom) throws MessagingException {
+        MimeMessage message = GreenMailUtil.newMimeMessage("From: " + FROM + "\r\n" + messageWithoutFrom);
+        try (var transport = greenMail.getSmtp().createSession().getTransport("smtp")) {
+            transport.connect();
+            transport.sendMessage(message, message.getAllRecipients());
+        }
     }
 
     @Test

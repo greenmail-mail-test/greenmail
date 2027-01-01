@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -217,6 +218,7 @@ public class UserManager {
     }
 
     private static void stripAttachments(MimeMessage message) throws MessagingException {
+        String messageId = message.getMessageID();
         try {
             if (message.isMimeType("multipart/*")) {
                 Object content = message.getContent();
@@ -240,6 +242,14 @@ public class UserManager {
             }
         } catch (IOException e) {
             throw new MessagingException("Failed to strip attachments from message", e);
+        }
+        if (!Objects.equals(messageId, message.getMessageID())) {
+            // saveChanges() generated a new Message-ID: restore what the sender sent, also when there was none
+            if (messageId != null) {
+                message.setHeader("Message-ID", messageId);
+            } else {
+                message.removeHeader("Message-ID");
+            }
         }
     }
 
