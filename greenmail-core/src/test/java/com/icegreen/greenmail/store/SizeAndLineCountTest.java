@@ -1,15 +1,11 @@
 package com.icegreen.greenmail.store;
 
-import jakarta.mail.Session;
-import jakarta.mail.internet.MimeMessage;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Date;
-import java.util.Properties;
 
+import static com.icegreen.greenmail.store.SimpleMessageAttributesTestSupport.attributes;
+import static com.icegreen.greenmail.store.SimpleMessageAttributesTestSupport.serialize;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -25,10 +21,11 @@ public class SizeAndLineCountTest {
     // -----------------------------------------------------------------------
 
     private static SimpleMessageAttributes attributesFor(String rawAscii) throws Exception {
-        Session session = Session.getInstance(new Properties());
-        MimeMessage msg = new MimeMessage(session,
-                new ByteArrayInputStream(rawAscii.getBytes(StandardCharsets.US_ASCII)));
-        return new SimpleMessageAttributes(msg, new Date());
+        return attributes(rawAscii, StandardCharsets.US_ASCII);
+    }
+
+    private static byte[] serializeAscii(String rawAscii) throws Exception {
+        return serialize(rawAscii, StandardCharsets.US_ASCII);
     }
 
     /**
@@ -80,12 +77,7 @@ public class SizeAndLineCountTest {
 
         // The expected size is the byte count of what writeTo() produces, which
         // mirrors exactly what the implementation measures.
-        Session session = Session.getInstance(new Properties());
-        MimeMessage reference = new MimeMessage(session,
-                new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        reference.writeTo(baos);
-        int expectedSize = baos.size();
+        int expectedSize = serializeAscii(raw).length;
 
         assertThat(attrs.getSize())
                 .as("RFC822.SIZE must equal the byte count of the serialised part")
@@ -149,12 +141,7 @@ public class SizeAndLineCountTest {
 
         // Re-serialise through writeTo() to get the canonical bytes (jakarta
         // mail may reorder or fold headers).
-        Session session = Session.getInstance(new Properties());
-        MimeMessage reference = new MimeMessage(session,
-                new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        reference.writeTo(baos);
-        int expectedLineCount = countLf(baos.toString(StandardCharsets.US_ASCII));
+        int expectedLineCount = countLf(new String(serializeAscii(raw), StandardCharsets.US_ASCII));
 
         SimpleMessageAttributes attrs = attributesFor(raw);
         String bs = attrs.getBodyStructure(false);
@@ -197,12 +184,7 @@ public class SizeAndLineCountTest {
                 "\r\n" +
                 "binarydata\r\n";
 
-        Session session = Session.getInstance(new Properties());
-        MimeMessage reference = new MimeMessage(session,
-                new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        reference.writeTo(baos);
-        int expectedSize = baos.size();
+        int expectedSize = serializeAscii(raw).length;
 
         assertThat(attributesFor(raw).getSize())
                 .as("RFC822.SIZE must be correct for non-text parts too")

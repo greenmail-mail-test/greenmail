@@ -7,11 +7,12 @@ import jakarta.mail.internet.MimeMessage;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.Properties;
 
+import static com.icegreen.greenmail.store.SimpleMessageAttributesTestSupport.attributes;
+import static com.icegreen.greenmail.store.SimpleMessageAttributesTestSupport.serialize;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -23,14 +24,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class SimpleMessageAttributesTest {
 
     private static SimpleMessageAttributes attributesFor(String raw) throws Exception {
-        return attributesFor(raw, new Date(1_700_000_000_000L));
+        return attributes(raw, new Date(1_700_000_000_000L));
     }
 
     private static SimpleMessageAttributes attributesFor(String raw, Date receivedDate) throws Exception {
-        Session session = Session.getInstance(new Properties());
-        MimeMessage msg = new MimeMessage(session,
-                new ByteArrayInputStream(raw.getBytes(StandardCharsets.ISO_8859_1)));
-        return new SimpleMessageAttributes(msg, receivedDate);
+        return attributes(raw, receivedDate);
     }
 
     // -----------------------------------------------------------------------
@@ -457,14 +455,10 @@ public class SimpleMessageAttributesTest {
                 "0123456789\r\n" +
                 "--X--\r\n";
 
-        Session session = Session.getInstance(new Properties());
-        MimeMessage msg = new MimeMessage(session,
-                new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
-        ByteArrayOutputStream expectedOut = new ByteArrayOutputStream();
-        msg.writeTo(expectedOut);
+        byte[] expectedBytes = serialize(raw, StandardCharsets.US_ASCII);
 
-        SimpleMessageAttributes attrs = new SimpleMessageAttributes(msg, new Date());
-        assertThat(attrs.getSize()).isEqualTo(expectedOut.size());
+        SimpleMessageAttributes attrs = attributes(raw, StandardCharsets.US_ASCII);
+        assertThat(attrs.getSize()).isEqualTo(expectedBytes.length);
     }
 
     @Test
