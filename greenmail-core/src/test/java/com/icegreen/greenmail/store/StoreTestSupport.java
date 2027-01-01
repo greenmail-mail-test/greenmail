@@ -1,5 +1,6 @@
 package com.icegreen.greenmail.store;
 
+import com.icegreen.greenmail.imap.ImapConstants;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 
@@ -11,11 +12,11 @@ import java.util.Date;
 import java.util.Properties;
 
 /**
- * Shared test helper for building {@link MimeMessage} and {@link SimpleMessageAttributes}
- * instances from raw RFC 5322 message strings in {@code com.icegreen.greenmail.store} tests.
+ * Shared test helpers for building {@link MimeMessage}, {@link SimpleMessageAttributes},
+ * and {@link InMemoryStore} mailbox fixtures in {@code com.icegreen.greenmail.store} tests.
  */
-final class SimpleMessageAttributesTestSupport {
-    private SimpleMessageAttributesTestSupport() {
+final class StoreTestSupport {
+    private StoreTestSupport() {
     }
 
     static MimeMessage mimeMessage(String raw) throws Exception {
@@ -25,6 +26,15 @@ final class SimpleMessageAttributesTestSupport {
     static MimeMessage mimeMessage(String raw, Charset charset) throws Exception {
         Session session = Session.getInstance(new Properties());
         return new MimeMessage(session, new ByteArrayInputStream(raw.getBytes(charset)));
+    }
+
+    static MimeMessage rawMimeMessage(String subject, String body) throws Exception {
+        String raw = "From: sender@example.com\r\n"
+            + "To: recipient@example.com\r\n"
+            + "Subject: " + subject + "\r\n"
+            + "\r\n"
+            + body + "\r\n";
+        return mimeMessage(raw, StandardCharsets.US_ASCII);
     }
 
     static SimpleMessageAttributes attributes(String raw) throws Exception {
@@ -51,5 +61,15 @@ final class SimpleMessageAttributesTestSupport {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         mimeMessage(raw, charset).writeTo(baos);
         return baos.toByteArray();
+    }
+
+    static MailFolder createUserRoot(InMemoryStore store, String user) throws FolderException {
+        MailFolder root = store.getMailbox(ImapConstants.USER_NAMESPACE);
+        return store.createMailbox(root, user, false);
+    }
+
+    static MailFolder createUserInbox(InMemoryStore store, String user) throws FolderException {
+        MailFolder userRoot = createUserRoot(store, user);
+        return store.createMailbox(userRoot, ImapConstants.INBOX_NAME, true);
     }
 }

@@ -3,7 +3,6 @@ package com.icegreen.greenmail.store;
 import com.icegreen.greenmail.imap.ImapConstants;
 import com.icegreen.greenmail.test.ConcurrencyTestSupport;
 import com.icegreen.greenmail.test.ConcurrencyTestSupport.ThrowingRunnable;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import jakarta.mail.Flags;
 import jakarta.mail.Quota;
 import jakarta.mail.internet.MimeMessage;
@@ -17,6 +16,9 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
+import static com.icegreen.greenmail.store.StoreTestSupport.createUserInbox;
+import static com.icegreen.greenmail.store.StoreTestSupport.createUserRoot;
+import static com.icegreen.greenmail.store.StoreTestSupport.rawMimeMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -61,7 +63,7 @@ public class InMemoryStoreTest {
     public void createDeleteAndSetSelectableEnforceHierarchyInvariants() throws Exception {
         InMemoryStore store = new InMemoryStore();
         MailFolder root = store.getMailbox(ImapConstants.USER_NAMESPACE);
-        MailFolder userRoot = store.createMailbox(root, "alice", false);
+        MailFolder userRoot = createUserRoot(store, "alice");
         MailFolder parent = store.createMailbox(userRoot, "Parent", true);
 
         // Invalid create arguments
@@ -103,7 +105,7 @@ public class InMemoryStoreTest {
                 .hasMessageContaining("children");
 
         // Non-empty mailbox cannot be deleted
-        child.store(GreenMailUtil.newMimeMessage("From: b@test.com\r\nTo: a@test.com\r\nSubject: sub\r\n\r\nbody"));
+        child.store(rawMimeMessage("sub", "body"));
         assertThatThrownBy(() -> store.deleteMailbox(child))
                 .isInstanceOf(FolderException.class)
                 .hasMessageContaining("non-empty");
@@ -131,7 +133,7 @@ public class InMemoryStoreTest {
     public void renameEnforcesValidationDetachedCheckAndRetiredUidValidity() throws Exception {
         InMemoryStore store = new InMemoryStore();
         MailFolder root = store.getMailbox(ImapConstants.USER_NAMESPACE);
-        MailFolder userRoot = store.createMailbox(root, "alice", false);
+        MailFolder userRoot = createUserRoot(store, "alice");
 
         MailFolder folderA = store.createMailbox(userRoot, "A", true);
         MailFolder subA = store.createMailbox(folderA, "Sub", true);
@@ -173,7 +175,7 @@ public class InMemoryStoreTest {
 
         // A folder from a different store (not attached to this store's root) cannot be deleted or renamed
         InMemoryStore otherStore = new InMemoryStore();
-        MailFolder otherUser = otherStore.createMailbox(otherStore.getMailbox(ImapConstants.USER_NAMESPACE), "alice", false);
+        MailFolder otherUser = createUserRoot(otherStore, "alice");
         MailFolder foreignFolder = otherStore.createMailbox(otherUser, "Foreign", true);
         assertThatThrownBy(() -> store.deleteMailbox(foreignFolder))
                 .isInstanceOf(FolderException.class)
@@ -186,8 +188,7 @@ public class InMemoryStoreTest {
     @Test
     public void listMailboxesReturnsUnmodifiableMatchesAndHandlesEdgePatterns() throws Exception {
         InMemoryStore store = new InMemoryStore();
-        MailFolder root = store.getMailbox(ImapConstants.USER_NAMESPACE);
-        MailFolder alice = store.createMailbox(root, "alice", false);
+        MailFolder alice = createUserRoot(store, "alice");
         MailFolder inbox = store.createMailbox(alice, "INBOX", true);
         MailFolder work = store.createMailbox(alice, "Work", true);
         MailFolder proj = store.createMailbox(work, "Proj", true);
@@ -213,15 +214,12 @@ public class InMemoryStoreTest {
     @Test
     public void quotaStorageCalculationAndPrefixIsolationAreAccurate() throws Exception {
         InMemoryStore store = new InMemoryStore();
-        MailFolder root = store.getMailbox(ImapConstants.USER_NAMESPACE);
-        MailFolder alice = store.createMailbox(root, "alice", false);
-        MailFolder aliceInbox = store.createMailbox(alice, "INBOX", true);
+        MailFolder aliceInbox = createUserInbox(store, "alice");
         MailFolder aliceSub = store.createMailbox(aliceInbox, "Sub", true);
-        MailFolder bob = store.createMailbox(root, "bob", false);
-        MailFolder bobInbox = store.createMailbox(bob, "INBOX", true);
+        MailFolder bobInbox = createUserInbox(store, "bob");
 
-        MimeMessage m1 = GreenMailUtil.newMimeMessage("From: b@test.com\r\nTo: a@test.com\r\nSubject: s1\r\n\r\nhello");
-        MimeMessage m2 = GreenMailUtil.newMimeMessage("From: b@test.com\r\nTo: a@test.com\r\nSubject: s2\r\n\r\nworld");
+        MimeMessage m1 = rawMimeMessage("s1", "hello");
+        MimeMessage m2 = rawMimeMessage("s2", "world");
         aliceInbox.appendMessage(m1, new Flags(), new Date());
         aliceSub.appendMessage(m2, new Flags(), new Date());
         bobInbox.appendMessage(m1, new Flags(), new Date());
@@ -272,10 +270,9 @@ public class InMemoryStoreTest {
     @Test
     public void concurrentRenameAndListNeverObserveMissingOrTornFolders() throws Exception {
         InMemoryStore store = new InMemoryStore();
-        MailFolder root = store.getMailbox(ImapConstants.USER_NAMESPACE);
-        MailFolder userRoot = store.createMailbox(root, "alice", false);
+        MailFolder userRoot = createUserRoot(store, "alice");
         MailFolder branchA = store.createMailbox(userRoot, "BranchA", true);
-        MailFolder branchB = store.createMailbox(userRoot, "BranchB", true);
+        store.createMailbox(userRoot, "BranchB", true);
         MailFolder target = store.createMailbox(branchA, "Item1", true);
 
         AtomicBoolean stop = new AtomicBoolean(false);

@@ -11,15 +11,19 @@ import com.icegreen.greenmail.test.SaslTestUtil;
 import com.icegreen.greenmail.test.SingleConnectionServerHarness;
 import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.user.UserManager;
+import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
+import static com.icegreen.greenmail.smtp.SmtpTestSupport.captureAuthStates;
+import static com.icegreen.greenmail.smtp.SmtpTestSupport.runHandler;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class SmtpDataAndFramingTest {
@@ -30,11 +34,7 @@ public class SmtpDataAndFramingTest {
     @Test
     public void dataRejectedByCheckDataClearsTransactionAndPreservesSessionState() throws Exception {
         greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
-        AtomicReference<AuthenticationState> capturedAuthState = new AtomicReference<>();
-        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
-            capturedAuthState.set(msg.getAuthenticationState());
-            return greenMail.getUserManager().getUser("authlogin");
-        });
+        List<AuthenticationState> capturedAuthStates = captureAuthStates(greenMail, "authlogin");
 
         AtomicInteger checkDataCalls = new AtomicInteger();
         SmtpManager rejectingManager = new SmtpManager(
@@ -52,46 +52,35 @@ public class SmtpDataAndFramingTest {
 
         String authPlainPayload = SaslTestUtil.plain("", "authlogin", "authpass");
 
-        SingleConnectionServerHarness.run(
-            accepted -> new SmtpHandler(
-                new SmtpCommandRegistry(),
-                rejectingManager,
-                accepted,
-                greenMail.getSmtp().getServerSetup()
-            ),
-            (host, p) -> {
-                try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
-                    assertThat(client.readGreeting()).startsWith("220 ");
+        runHandler(new SmtpCommandRegistry(), rejectingManager, greenMail.getSmtp().getServerSetup(), (host, p) -> {
+            try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
+                assertThat(client.readGreeting()).startsWith("220 ");
 
-                    client.ehlo("policy.example");
+                client.ehlo("policy.example");
 
-                    assertThat(client.command("AUTH PLAIN " + authPlainPayload)).isEqualTo(AuthCommand.AUTH_SUCCEDED);
+                assertThat(client.command("AUTH PLAIN " + authPlainPayload)).isEqualTo(AuthCommand.AUTH_SUCCEDED);
 
-                    // First transaction is rejected during DATA by checkData().
-                    assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("RCPT TO:<authuser@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("DATA")).startsWith("354 ");
-                    assertThat(client.sendData("Subject: rejected\r\n\r\nbody")).isEqualTo("554 Rejected by policy");
+                // First transaction is rejected during DATA by checkData().
+                assertThat(client.sendMessage("sender@localhost", "authuser@localhost",
+                    "Subject: rejected\r\n\r\nbody")).isEqualTo("554 Rejected by policy");
 
-                    // RFC 5321 §4.1.1.4: transaction buffers must be cleared after DATA completes,
-                    // even when checkData() rejects the message.
-                    assertThat(client.command("DATA")).isEqualTo("503 MAIL command required");
-                    assertThat(client.command("RCPT TO:<authuser@localhost>")).isEqualTo("503 MAIL must come before RCPT");
+                // RFC 5321 §4.1.1.4: transaction buffers must be cleared after DATA completes,
+                // even when checkData() rejects the message.
+                assertThat(client.command("DATA")).isEqualTo("503 MAIL command required");
+                assertThat(client.command("RCPT TO:<authuser@localhost>")).isEqualTo("503 MAIL must come before RCPT");
 
-                    // Session greeting and authentication state must remain intact for the next transaction.
-                    assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("RCPT TO:<authuser@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("DATA")).startsWith("354 ");
-                    assertThat(client.sendData("Subject: accepted\r\n\r\nbody")).isEqualTo("250 OK");
+                // Session greeting and authentication state must remain intact for the next transaction.
+                assertThat(client.sendMessage("sender@localhost", "authuser@localhost",
+                    "Subject: accepted\r\n\r\nbody")).isEqualTo("250 OK");
 
-                    assertThat(client.quit()).startsWith("221 ");
-                }
+                assertThat(client.quit()).startsWith("221 ");
             }
-        );
+        });
 
         assertThat(checkDataCalls.get()).isEqualTo(2);
-        assertThat(capturedAuthState.get()).isInstanceOf(UsernameAuthentication.class);
-        assertThat(((UsernameAuthentication) capturedAuthState.get()).getUsername()).isEqualTo("authlogin");
+        assertThat(capturedAuthStates).hasSize(1);
+        assertThat(capturedAuthStates.get(0)).isInstanceOf(UsernameAuthentication.class);
+        assertThat(((UsernameAuthentication) capturedAuthStates.get(0)).getUsername()).isEqualTo("authlogin");
         MimeMessage[] messages = greenMail.getReceivedMessages();
         assertThat(messages).hasSize(1);
         assertThat(messages[0].getSubject()).isEqualTo("accepted");
@@ -119,7 +108,7 @@ public class SmtpDataAndFramingTest {
 
     @Test
     public void unterminatedCommandOnClientEofIsNotExecutedAndClosesCleanly() throws Exception {
-        runDefaultHandler((host, p) -> {
+        runHandler(greenMail, (host, p) -> {
             try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
                 assertThat(client.readGreeting()).startsWith("220 ");
 
@@ -147,10 +136,8 @@ public class SmtpDataAndFramingTest {
             assertThat(client.command(".")).isEqualTo("250 OK");
 
             // RFC 5321 §4.5.2: any leading period followed by other characters is deleted.
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<recipient@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: dot-unstuff\r\n\r\n.single\r\n..double\r\n..")).isEqualTo("250 OK");
+            assertThat(client.sendMessage("sender@localhost", "recipient@localhost",
+                "Subject: dot-unstuff\r\n\r\n.single\r\n..double\r\n..")).isEqualTo("250 OK");
 
             assertThat(client.quit()).startsWith("221 ");
         }
@@ -164,8 +151,32 @@ public class SmtpDataAndFramingTest {
     }
 
     @Test
+    public void firstLineAndBodyDotUnstuffing() throws IOException {
+        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
+            assertThat(client.readGreeting()).startsWith("220");
+            assertThat(client.command("HELO localhost")).startsWith("250");
+
+            // Dot-stuffed line at the very beginning of DATA body
+            assertThat(client.sendMessage("from@localhost", "to@localhost",
+                "\r\n..first line with two dots")).startsWith("250");
+
+            // Dot-stuffed line after headers
+            assertThat(client.sendMessage("from@localhost", "to@localhost",
+                "Subject: test\r\n\r\n..stuffed dot in body")).startsWith("250");
+
+            assertThat(client.quit()).startsWith("221 ");
+        }
+
+        assertThat(greenMail.waitForIncomingEmail(1500, 2)).isTrue();
+        MimeMessage[] emails = greenMail.getReceivedMessages();
+        assertThat(emails).hasSize(2);
+        assertThat(GreenMailUtil.getBody(emails[0])).isEqualTo(".first line with two dots");
+        assertThat(GreenMailUtil.getBody(emails[1])).isEqualTo(".stuffed dot in body");
+    }
+
+    @Test
     public void dataPrematureEofClosesCleanlyWithoutDeliveringMessage() throws Exception {
-        runDefaultHandler((host, p) -> {
+        runHandler(greenMail, (host, p) -> {
             try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
                 assertThat(client.readGreeting()).startsWith("220 ");
                 assertThat(client.command("HELO eof.example")).startsWith("250 ");
@@ -231,19 +242,15 @@ public class SmtpDataAndFramingTest {
                     assertThat(client.command("HELO sizelimit.example")).startsWith("250 ");
 
                     // Oversized message -> 552, transaction cleared, session remains synchronized.
-                    assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("RCPT TO:<recipient@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("DATA")).startsWith("354 ");
-                    assertThat(client.sendData("Subject: too big\r\n\r\n" + "B".repeat(200))).startsWith("552 ");
+                    assertThat(client.sendMessage("sender@localhost", "recipient@localhost",
+                        "Subject: too big\r\n\r\n" + "B".repeat(200))).startsWith("552 ");
 
                     // Transaction must have been cleared.
                     assertThat(client.command("DATA")).isEqualTo("503 MAIL command required");
 
                     // Subsequent small message on the same session succeeds.
-                    assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("RCPT TO:<recipient@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("DATA")).startsWith("354 ");
-                    assertThat(client.sendData("Subject: ok\r\n\r\nsmall")).isEqualTo("250 OK");
+                    assertThat(client.sendMessage("sender@localhost", "recipient@localhost",
+                        "Subject: ok\r\n\r\nsmall")).isEqualTo("250 OK");
 
                     assertThat(client.quit()).startsWith("221 ");
                 }
@@ -279,38 +286,27 @@ public class SmtpDataAndFramingTest {
             }
         };
 
-        SingleConnectionServerHarness.run(
-            accepted -> new SmtpHandler(
-                customRegistry,
-                greenMail.getManagers().getSmtpManager(),
-                accepted,
-                greenMail.getSmtp().getServerSetup()
-            ),
-            (host, p) -> {
+        runHandler(customRegistry, greenMail.getManagers().getSmtpManager(),
+            greenMail.getSmtp().getServerSetup(), (host, p) -> {
                 try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
                     assertThat(client.readGreeting()).startsWith("220 ");
                     client.ehlo("parseerr.example");
 
                     // First DATA fails MIME parsing -> 451, transaction cleared, session remains open
-                    assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("RCPT TO:<recipient@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("DATA")).startsWith("354 ");
-                    assertThat(client.sendData("Subject: bad\r\n\r\nbody"))
+                    assertThat(client.sendMessage("sender@localhost", "recipient@localhost",
+                        "Subject: bad\r\n\r\nbody"))
                         .isEqualTo("451 Requested action aborted: local error in processing");
 
                     // Transaction must have been cleared
                     assertThat(client.command("DATA")).isEqualTo("503 MAIL command required");
 
                     // Subsequent transaction on the same connection succeeds
-                    assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("RCPT TO:<recipient@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("DATA")).startsWith("354 ");
-                    assertThat(client.sendData("Subject: recovered\r\n\r\nbody")).isEqualTo("250 OK");
+                    assertThat(client.sendMessage("sender@localhost", "recipient@localhost",
+                        "Subject: recovered\r\n\r\nbody")).isEqualTo("250 OK");
 
                     assertThat(client.quit()).startsWith("221 ");
                 }
-            }
-        );
+            });
 
         assertThat(parseAttempts.get()).isEqualTo(2);
         MimeMessage[] messages = greenMail.getReceivedMessages();
@@ -321,7 +317,7 @@ public class SmtpDataAndFramingTest {
     @Test
     public void handlerClosesCleanlyOnFailedStartTlsHandshakeAndAbruptReset() throws Exception {
         // 1. Failed STARTTLS handshake (non-TLS plaintext sent after 220 Ready to start TLS)
-        runDefaultHandler((host, p) -> {
+        runHandler(greenMail, (host, p) -> {
             try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
                 assertThat(client.readGreeting()).startsWith("220 ");
                 client.ehlo("badtls.example");
@@ -332,7 +328,7 @@ public class SmtpDataAndFramingTest {
         });
 
         // 2. Abrupt TCP reset (SO_LINGER=0) while handler is waiting for commands
-        runDefaultHandler((host, p) -> {
+        runHandler(greenMail, (host, p) -> {
             try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
                 assertThat(client.readGreeting()).startsWith("220 ");
                 client.getSocket().setSoLinger(true, 0);
@@ -353,35 +349,25 @@ public class SmtpDataAndFramingTest {
             failingAuthUserManager
         );
 
-        SingleConnectionServerHarness.run(
-            accepted -> new SmtpHandler(
-                new SmtpCommandRegistry(),
-                customManager,
-                accepted,
-                greenMail.getSmtp().getServerSetup()
-            ),
-            (host, p) -> {
-                try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
-                    assertThat(client.readGreeting()).startsWith("220 ");
+        runHandler(new SmtpCommandRegistry(), customManager, greenMail.getSmtp().getServerSetup(), (host, p) -> {
+            try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
+                assertThat(client.readGreeting()).startsWith("220 ");
 
-                    assertThat(client.ehlo("client.example")).isNotEmpty();
+                assertThat(client.ehlo("client.example")).isNotEmpty();
 
-                    String plainToken = SaslTestUtil.plain("", "user", "secret");
-                    assertThat(client.command("AUTH PLAIN " + plainToken))
-                        .isEqualTo("451 Requested action aborted: local error in processing");
+                String plainToken = SaslTestUtil.plain("", "user", "secret");
+                assertThat(client.command("AUTH PLAIN " + plainToken))
+                    .isEqualTo("451 Requested action aborted: local error in processing");
 
-                    // Session must remain open and usable after the failed command.
-                    assertThat(client.command("NOOP")).isEqualTo("250 Is that all?");
+                // Session must remain open and usable after the failed command.
+                assertThat(client.command("NOOP")).isEqualTo("250 Is that all?");
 
-                    assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("RCPT TO:<recipient@localhost>")).isEqualTo("250 OK");
-                    assertThat(client.command("DATA")).startsWith("354 ");
-                    assertThat(client.sendData("Subject: after runtime error\r\n\r\nstill works")).isEqualTo("250 OK");
+                assertThat(client.sendMessage("sender@localhost", "recipient@localhost",
+                    "Subject: after runtime error\r\n\r\nstill works")).isEqualTo("250 OK");
 
-                    assertThat(client.quit()).startsWith("221 ");
-                }
+                assertThat(client.quit()).startsWith("221 ");
             }
-        );
+        });
 
         MimeMessage[] messages = greenMail.getReceivedMessages();
         assertThat(messages).hasSize(1);
@@ -411,10 +397,8 @@ public class SmtpDataAndFramingTest {
             assertThat(client.sendData("Subject: partial delivery\r\n\r\nbody")).isEqualTo("250 OK");
 
             // 2. Total failure (0 of 1 succeed) -> 451
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<fail@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: total failure\r\n\r\nbody"))
+            assertThat(client.sendMessage("sender@localhost", "fail@localhost",
+                "Subject: total failure\r\n\r\nbody"))
                 .isEqualTo("451 Requested action aborted: local error in processing");
 
             assertThat(client.quit()).startsWith("221 ");
@@ -426,17 +410,5 @@ public class SmtpDataAndFramingTest {
         assertThat(received).hasSize(3);
         assertThat(received[2].getContentType()).contains("multipart/report").contains("report-type=delivery-status");
         assertThat(received[2].getHeader("Return-Path")).containsExactly("<>");
-    }
-
-    private void runDefaultHandler(SingleConnectionServerHarness.ClientAction clientAction) throws Exception {
-        SingleConnectionServerHarness.run(
-            accepted -> new SmtpHandler(
-                new SmtpCommandRegistry(),
-                greenMail.getManagers().getSmtpManager(),
-                accepted,
-                greenMail.getSmtp().getServerSetup()
-            ),
-            clientAction
-        );
     }
 }

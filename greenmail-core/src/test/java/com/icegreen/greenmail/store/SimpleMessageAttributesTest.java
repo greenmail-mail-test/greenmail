@@ -11,8 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.Properties;
 
-import static com.icegreen.greenmail.store.SimpleMessageAttributesTestSupport.attributes;
-import static com.icegreen.greenmail.store.SimpleMessageAttributesTestSupport.serialize;
+import static com.icegreen.greenmail.store.StoreTestSupport.attributes;
+import static com.icegreen.greenmail.store.StoreTestSupport.serialize;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

@@ -8,7 +8,6 @@ import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Folder;
 import org.eclipse.angus.mail.imap.IMAPFolder;
@@ -21,6 +20,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,7 +34,7 @@ public class CreateDeleteRenameCommandTest {
     private static final Pattern UIDVALIDITY_PATTERN = Pattern.compile("\\[UIDVALIDITY (\\d+)]");
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void stateEnforcementAndUidRejection() throws Exception {
@@ -161,8 +161,7 @@ public class CreateDeleteRenameCommandTest {
         GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
         String qualifiedInbox = ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER
             + user.getQualifiedMailboxName() + ImapConstants.HIERARCHY_DELIMITER + ImapConstants.INBOX_NAME;
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "keep me", "body",
-            greenMail.getSmtp().getServerSetup());
+        deliverTextMessage(user, "keep me", "body", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             client.readGreeting();
@@ -320,10 +319,8 @@ public class CreateDeleteRenameCommandTest {
         MailFolder inbox = greenMail.getManagers().getImapHostManager().getInbox(user);
         long inboxUidValidity = inbox.getUidValidity();
 
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "m1", "body1",
-            greenMail.getSmtp().getServerSetup());
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "m2", "body2",
-            greenMail.getSmtp().getServerSetup());
+        deliverTextMessage(user, "m1", "body1", greenMail.getImap().getServerSetup());
+        deliverTextMessage(user, "m2", "body2", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
@@ -439,7 +436,7 @@ public class CreateDeleteRenameCommandTest {
 
     @Test
     public void unsolicitedResponsesDeliveredOnCreateDeleteRenameWhileSelected() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             client.readGreeting();
@@ -447,24 +444,21 @@ public class CreateDeleteRenameCommandTest {
 
             assertThat(client.lastLine("s1", "EXAMINE INBOX")).startsWith("s1 OK [READ-ONLY]");
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "arr1", "body1",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "arr1", "body1", greenMail.getImap().getServerSetup());
             assertThat(client.command("c1", "CREATE Box1")).containsExactly(
                 "* 1 EXISTS",
                 "* 1 RECENT",
                 "c1 OK CREATE completed."
             );
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "arr2", "body2",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "arr2", "body2", greenMail.getImap().getServerSetup());
             assertThat(client.command("r1", "RENAME Box1 Box2")).containsExactly(
                 "* 2 EXISTS",
                 "* 2 RECENT",
                 "r1 OK RENAME completed."
             );
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "arr3", "body3",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "arr3", "body3", greenMail.getImap().getServerSetup());
             assertThat(client.command("d1", "DELETE Box2")).containsExactly(
                 "* 3 EXISTS",
                 "* 3 RECENT",
@@ -493,9 +487,8 @@ public class CreateDeleteRenameCommandTest {
 
     @Test
     public void jakartaMailCreateRenameAndDeleteWorkEndToEnd() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "j1", "body",
-            greenMail.getSmtp().getServerSetup());
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "j1", "body", greenMail.getImap().getServerSetup());
 
         try (IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");
@@ -534,8 +527,7 @@ public class CreateDeleteRenameCommandTest {
     @Test
     public void renameToUnusableParentKeepsMailboxAndMessages() throws Exception {
         GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
-        user.deliver(GreenMailUtil.createTextEmail(
-            user.getEmail(), "sender@localhost", "keep", "body", greenMail.getImap().getServerSetup()));
+        deliverTextMessage(user, "keep", "body", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             client.readGreeting();
@@ -638,6 +630,28 @@ public class CreateDeleteRenameCommandTest {
 
             assertThat(greenMail.getManagers().getImapHostManager().getFolder(foo, "MyBox")).isNotNull();
             assertThat(greenMail.getManagers().getImapHostManager().listMailboxes(other, "*")).hasSize(1);
+        }
+    }
+
+    @Test
+    public void mailboxNameInErrorResponseDoesNotInjectLines() throws Exception {
+        greenMail.setUser("foo@localhost", "pwd");
+
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+
+            // Non-existent mailbox name supplied as a non-synchronizing literal carrying a
+            // CRLF ("INBOX\r\nX" == 8 bytes). DELETE fails and the name is echoed back in
+            // the tagged "NO ... No such folder : <name>" response.
+            client.sendRaw("a2 DELETE {8+}" + CRLF + "INBOX" + CRLF + "X" + CRLF);
+
+            List<String> lines = client.readUntilTag("a2");
+            // The CRLF carried in the mailbox name must not split the response into a
+            // forged "X" line; the whole reason stays on the single tagged line.
+            assertThat(lines).doesNotContain("X");
+            assertThat(lines).hasSize(1);
+            assertThat(lines.get(0)).startsWith("a2 NO").contains("No such folder : INBOXX");
         }
     }
 

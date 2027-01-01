@@ -6,6 +6,7 @@ import com.icegreen.greenmail.pop3.commands.Pop3CommandRegistry;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
+import com.icegreen.greenmail.test.SaslTestUtil;
 import com.icegreen.greenmail.test.TestSockets;
 import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.user.GreenMailUser;
@@ -25,8 +26,8 @@ import java.io.OutputStream;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 
+import static com.icegreen.greenmail.pop3.Pop3TestSupport.createUserManager;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -38,7 +39,7 @@ public class Pop3HandlerTest {
 
     @Test
     public void abruptSocketResetExitsCleanlyAndReleasesLock() throws Exception {
-        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        UserManager userManager = createUserManager();
         GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
 
         byte[] authInput = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
@@ -53,7 +54,7 @@ public class Pop3HandlerTest {
 
     @Test
     public void sslHandshakeOrTransportFailureExitsCleanlyAndReleasesLock() throws Exception {
-        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        UserManager userManager = createUserManager();
         GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
 
         byte[] authInput = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
@@ -68,7 +69,7 @@ public class Pop3HandlerTest {
 
     @Test
     public void genericIoExceptionExitsCleanlyAndReleasesLock() throws Exception {
-        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        UserManager userManager = createUserManager();
         GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
 
         byte[] authInput = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
@@ -97,7 +98,7 @@ public class Pop3HandlerTest {
         assertThat(state.isAuthenticated()).isFalse();
 
         // Wire contract: both PASS and AUTH PLAIN must reply -ERR (never +OK) when inbox is missing.
-        String plain = Base64.getEncoder().encodeToString("\u0000user\u0000pwd".getBytes(StandardCharsets.UTF_8));
+        String plain = SaslTestUtil.plain("", "user", "pwd");
         byte[] input = ("USER user\r\nPASS pwd\r\nAUTH PLAIN " + plain + "\r\nSTAT\r\nQUIT\r\n")
             .getBytes(StandardCharsets.ISO_8859_1);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -214,7 +215,7 @@ public class Pop3HandlerTest {
 
     @Test
     public void unterminatedStreamBeyondDrainLimitSendsErrClosesAndReleasesLock() throws Exception {
-        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        UserManager userManager = createUserManager();
         GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
 
         byte[] prefix = "USER user\r\nPASS pwd\r\n".getBytes(StandardCharsets.ISO_8859_1);
@@ -249,7 +250,7 @@ public class Pop3HandlerTest {
 
     @Test
     public void controlCharsInRecognizedCommandNameReportInvalidCommandSyntax() throws Exception {
-        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        UserManager userManager = createUserManager();
         byte[] input = "STAT\t\r\nNOOP\u0000\r\nFOO\tBAR\r\nQUIT\r\n".getBytes(StandardCharsets.ISO_8859_1);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Socket socket = TestSockets.withStreams(new ByteArrayInputStream(input), out);
@@ -267,7 +268,7 @@ public class Pop3HandlerTest {
 
     @Test
     public void unexpectedRuntimeExceptionExitsCleanlyAndReleasesLock() throws Exception {
-        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        UserManager userManager = createUserManager();
         GreenMailUser user = userManager.createUser("user@localhost", "user", "pwd");
 
         Pop3CommandRegistry failingRegistry = new Pop3CommandRegistry() {
@@ -304,7 +305,7 @@ public class Pop3HandlerTest {
     @Test
     @SuppressWarnings("deprecation")
     public void deprecatedConnectionCloseDelegatesToHandlerLifecycle() throws Exception {
-        UserManager userManager = new UserManager(new ImapHostManagerImpl(new InMemoryStore()));
+        UserManager userManager = createUserManager();
         Socket socket = TestSockets.withStreams(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream());
         Pop3Handler handler = new Pop3Handler(new Pop3CommandRegistry(), userManager, socket, ServerSetupTest.POP3);
         Pop3Connection conn = new Pop3Connection(handler, socket);

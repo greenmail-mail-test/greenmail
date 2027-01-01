@@ -1,15 +1,13 @@
 package com.icegreen.greenmail.store;
 
 import jakarta.mail.Flags;
-import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Date;
-import java.util.Properties;
 
+import static com.icegreen.greenmail.store.StoreTestSupport.createUserInbox;
+import static com.icegreen.greenmail.store.StoreTestSupport.rawMimeMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -109,12 +107,9 @@ public class MessageFlagsTest {
     @Test
     public void hierarchicalFolderDoesNotRecordInvalidProgrammaticUserFlags() throws Exception {
         InMemoryStore store = new InMemoryStore();
-        MailFolder root = store.createMailbox(store.getMailbox("#mail"), "user", false);
-        MailFolder inbox = store.createMailbox(root, "INBOX", true);
+        MailFolder inbox = createUserInbox(store, "user");
 
-        MimeMessage mime = new MimeMessage(Session.getInstance(new Properties()),
-                new ByteArrayInputStream("From: a@b.com\r\nSubject: s\r\n\r\nbody\r\n"
-                        .getBytes(StandardCharsets.US_ASCII)));
+        MimeMessage mime = rawMimeMessage("s", "body");
         Flags flags = new Flags(Flags.Flag.SEEN);
         flags.add("$GoodKey");
         flags.add("bad)keyword\r\n* 1 EXPUNGE");

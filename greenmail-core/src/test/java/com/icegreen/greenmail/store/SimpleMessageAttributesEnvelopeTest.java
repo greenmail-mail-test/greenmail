@@ -4,7 +4,7 @@ import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
 
-import static com.icegreen.greenmail.store.SimpleMessageAttributesTestSupport.attributes;
+import static com.icegreen.greenmail.store.StoreTestSupport.attributes;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**

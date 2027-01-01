@@ -4,7 +4,6 @@ import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.ServerSetupTest;
-import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.eclipse.angus.mail.imap.SortTerm;
 import org.junit.Rule;
 import org.junit.Test;
@@ -13,6 +12,7 @@ import jakarta.mail.*;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.*;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.withOpenInbox;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -35,11 +35,7 @@ public class ImapSortTest {
         fooFlags.add("foo");
         ImapSearchTestSupport.storeSortTestMessages(greenMail.getImap().createSession(), folder, fooFlags);
 
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect("to1@localhost", "pwd");
-            IMAPFolder imapFolder = (IMAPFolder) store.getFolder("INBOX");
-            imapFolder.open(Folder.READ_WRITE);
-
+        withOpenInbox(greenMail.getImap(), "to1@localhost", "pwd", Folder.READ_WRITE, imapFolder -> {
             Message[] imapMessages = imapFolder.getMessages();
             assertThat(imapMessages).hasSize(2);
             Message m0 = imapMessages[0];
@@ -59,8 +55,7 @@ public class ImapSortTest {
             imapMessages = imapFolder.getSortedMessages(new SortTerm[]{SortTerm.TO}, new FlagTerm(new Flags(Flags.Flag.ANSWERED), true));
             assertThat(imapMessages).hasSize(1);
             assertThat(imapMessages[0]).isSameAs(m0);
-
-        }
+        });
     }
 
     @Test
@@ -94,11 +89,7 @@ public class ImapSortTest {
         msgE.setText("content");
         folder.store(msgE);
 
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect("to2@localhost", "pwd");
-            IMAPFolder imapFolder = (IMAPFolder) store.getFolder("INBOX");
-            imapFolder.open(Folder.READ_WRITE);
-
+        withOpenInbox(greenMail.getImap(), "to2@localhost", "pwd", Folder.READ_WRITE, imapFolder -> {
             Message[] imapMessages = imapFolder.getSortedMessages(new SortTerm[]{SortTerm.SUBJECT});
             assertThat(imapMessages).hasSize(5);
 
@@ -107,7 +98,7 @@ public class ImapSortTest {
             assertThat(imapMessages[2].getSubject()).isEqualTo("[fwd: Subject C]");
             assertThat(imapMessages[3].getSubject()).isEqualTo("Subject D (fwd)");
             assertThat(imapMessages[4].getSubject()).isEqualTo("[list] Fwd: Subject E");
-        }
+        });
     }
 
     @Test
@@ -127,15 +118,11 @@ public class ImapSortTest {
         largerBody.setText("0123456789");
         folder.store(largerBody);
 
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect("to3@localhost", "pwd");
-            IMAPFolder imapFolder = (IMAPFolder) store.getFolder("INBOX");
-            imapFolder.open(Folder.READ_WRITE);
-
+        withOpenInbox(greenMail.getImap(), "to3@localhost", "pwd", Folder.READ_WRITE, imapFolder -> {
             Message[] sortedMessages = imapFolder.getSortedMessages(new SortTerm[]{SortTerm.SIZE});
             assertThat(sortedMessages).hasSize(2);
             assertThat(sortedMessages[0].getSubject()).isEqualTo("larger body");
             assertThat(sortedMessages[1].getSubject()).isEqualTo("larger headers");
-        }
+        });
     }
 }

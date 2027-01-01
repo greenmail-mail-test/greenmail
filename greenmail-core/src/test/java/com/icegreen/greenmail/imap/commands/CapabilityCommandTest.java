@@ -4,7 +4,7 @@ import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.ImapTestClient;
-import com.icegreen.greenmail.util.GreenMailUtil;
+import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.eclipse.angus.mail.imap.IMAPStore;
@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -30,7 +31,6 @@ public class CapabilityCommandTest {
 
     @Rule
     public final GreenMailRule greenMail = new GreenMailRule(new ServerSetup[]{
-        ServerSetupTest.SMTP.dynamicPort(),
         ServerSetupTest.IMAP.dynamicPort(),
         ServerSetupTest.IMAPS.dynamicPort()
     });
@@ -147,10 +147,8 @@ public class CapabilityCommandTest {
 
     @Test
     public void capabilityDeliversPendingUnsolicitedUpdatesIncludingExpungeInSelectedState() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
-        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
@@ -166,9 +164,7 @@ public class CapabilityCommandTest {
             assertThat(client2.lastLine("b2", "SELECT INBOX")).startsWith("b2 OK");
             assertThat(client2.lastLine("b3", "STORE 1 +FLAGS (\\Deleted)")).startsWith("b3 OK");
             assertThat(client2.lastLine("b4", "EXPUNGE")).startsWith("b4 OK");
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg2", "body2",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+            deliverTextMessage(user, "msg2", "body2", greenMail.getImap().getServerSetup());
 
             // Invalid CAPABILITY syntax must not flush unsolicited updates or emit * CAPABILITY
             List<String> bad = client1.command("a3", "CAPABILITY unexpected");
@@ -187,7 +183,7 @@ public class CapabilityCommandTest {
 
     @Test
     public void capabilityInExaminePreservesRecentFlag() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(client.readGreeting()).startsWith("* OK");
@@ -196,9 +192,7 @@ public class CapabilityCommandTest {
             assertThat(client.lastLine("a2", "EXAMINE INBOX")).startsWith("a2 OK [READ-ONLY]");
 
             // Deliver a message while INBOX is EXAMINEd
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "recent", "body",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+            deliverTextMessage(user, "recent", "body", greenMail.getImap().getServerSetup());
 
             // CAPABILITY reports 1 EXISTS and 1 RECENT without clearing \Recent (RFC 3501 §6.3.2)
             List<String> cap = client.command("a3", "CAPABILITY");

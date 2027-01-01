@@ -27,10 +27,8 @@ public class SmtpReceivedHeaderInjectionTest {
             // A bare LF inside the HELO argument is not a CRLF, so the command reader keeps
             // reading until the real CRLF; the argument carries the embedded line break.
             assertThat(client.command("HELO injected\nX-Injected: bar")).startsWith("250");
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).startsWith("250");
-            assertThat(client.command("RCPT TO:<to@localhost>")).startsWith("250");
-            assertThat(client.command("DATA")).startsWith("354");
-            assertThat(client.sendData("Subject: hi\r\n\r\nbody")).startsWith("250");
+            assertThat(client.sendMessage("sender@localhost", "to@localhost",
+                "Subject: hi\r\n\r\nbody")).startsWith("250");
             client.quit();
         }
 
@@ -49,10 +47,8 @@ public class SmtpReceivedHeaderInjectionTest {
         try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
             assertThat(client.readGreeting()).startsWith("220");
             assertThat(client.command("HELO localhost")).startsWith("250");
-            assertThat(client.command("MAIL FROM:<" + encodedWord + ">")).startsWith("250");
-            assertThat(client.command("RCPT TO:<to@localhost>")).startsWith("250");
-            assertThat(client.command("DATA")).startsWith("354");
-            assertThat(client.sendData("Subject: hi\r\n\r\nbody")).startsWith("250");
+            assertThat(client.sendMessage(encodedWord, "to@localhost",
+                "Subject: hi\r\n\r\nbody")).startsWith("250");
             client.quit();
         }
 

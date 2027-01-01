@@ -9,7 +9,6 @@ import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Folder;
 import org.eclipse.angus.mail.imap.IMAPFolder;
@@ -26,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,7 +37,7 @@ public class SubscribeUnsubscribeCommandTest {
     private static final String CRLF = "\r\n";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void stateEnforcementCaseInsensitivityAndUidRejection() throws Exception {
@@ -347,7 +347,7 @@ public class SubscribeUnsubscribeCommandTest {
 
     @Test
     public void unsolicitedResponsesDeliveredInSelectAndExamineStates() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
@@ -359,16 +359,14 @@ public class SubscribeUnsubscribeCommandTest {
             // 1) In EXAMINE (READ-ONLY): EXISTS/RECENT are delivered WITHOUT clearing \Recent
             assertThat(client1.lastLine("e1", "EXAMINE INBOX")).startsWith("e1 OK [READ-ONLY]");
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "arr1", "body1",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "arr1", "body1", greenMail.getImap().getServerSetup());
             assertThat(client1.command("sub1", "SUBSCRIBE INBOX")).containsExactly(
                 "* 1 EXISTS",
                 "* 1 RECENT",
                 "sub1 OK SUBSCRIBE completed."
             );
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "arr2", "body2",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "arr2", "body2", greenMail.getImap().getServerSetup());
             assertThat(client1.command("unsub1", "UNSUBSCRIBE INBOX")).containsExactly(
                 "* 2 EXISTS",
                 "* 2 RECENT",

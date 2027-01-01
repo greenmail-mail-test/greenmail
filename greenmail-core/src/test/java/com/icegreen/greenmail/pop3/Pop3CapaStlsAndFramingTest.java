@@ -6,13 +6,14 @@ import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.test.Pop3TestClient;
 import com.icegreen.greenmail.test.SaslTestUtil;
 import com.icegreen.greenmail.user.GreenMailUser;
-import com.icegreen.greenmail.util.GreenMailUtil;
+import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.List;
 
+import static com.icegreen.greenmail.pop3.Pop3TestSupport.deliverMessages;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class Pop3CapaStlsAndFramingTest {
@@ -36,8 +37,7 @@ public class Pop3CapaStlsAndFramingTest {
             assertThat(client.command("UNKNOWNCMD")).isEqualTo("-ERR Command 'UNKNOWNCMD' not recognized");
 
             // Connection stays alive and can authenticate and execute commands in TRANSACTION state.
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             assertThat(client.command("")).isEqualTo("-ERR Invalid command");
             assertThat(client.command("   ")).isEqualTo("-ERR Invalid command");
@@ -59,8 +59,7 @@ public class Pop3CapaStlsAndFramingTest {
             assertThat(authCaps).contains("STLS", "UIDL", "TOP", "USER");
 
             // Authenticate over plaintext to enter TRANSACTION state.
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             // RFC 2595 §4: STLS is only valid in AUTHORIZATION state and must not be advertised in TRANSACTION state.
             List<String> txCaps = client.capa();
@@ -83,8 +82,7 @@ public class Pop3CapaStlsAndFramingTest {
     public void noArgCommandsRejectTrailingArgumentsAndSpaces() throws Exception {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n"));
+        MailFolder inbox = deliverMessages(greenMail, user, "Subject: s\r\nFrom: f@localhost\r\n\r\nbody\r\n");
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
@@ -100,8 +98,7 @@ public class Pop3CapaStlsAndFramingTest {
             assertThat(client.command("QUIT extra")).isEqualTo("-ERR Required syntax: QUIT");
 
             // Authenticate to TRANSACTION state.
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             assertThat(client.command("DELE 1")).startsWith("+OK");
 
@@ -146,8 +143,7 @@ public class Pop3CapaStlsAndFramingTest {
             assertThat(client.command("PASS pwd")).isEqualTo("-ERR USER required");
 
             // Normal login succeeds on the same connection.
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             // Oversized line in TRANSACTION state is rejected and drained cleanly.
             assertThat(client.command(oversized)).isEqualTo("-ERR Command line too long");
@@ -182,9 +178,26 @@ public class Pop3CapaStlsAndFramingTest {
             assertThat(client.command("PASS pwd")).isEqualTo("-ERR USER required");
 
             // Re-authenticating over TLS succeeds.
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
             assertThat(client.quit()).startsWith("+OK");
+        }
+    }
+
+    @Test
+    public void pop3sCapabilitiesOmitStlsAndRejectStlsCommand() throws Exception {
+        GreenMail pop3s = new GreenMail(ServerSetupTest.POP3S.dynamicPort());
+        pop3s.start();
+        try (Pop3TestClient client = Pop3TestClient.connectSsl(pop3s.getPop3s())) {
+            assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
+
+            List<String> caps = client.capa();
+            assertThat(caps).doesNotContain("STLS");
+            assertThat(caps).contains("UIDL", "TOP", "USER");
+
+            assertThat(client.command("STLS")).isEqualTo("-ERR TLS already active");
+            assertThat(client.quit()).startsWith("+OK");
+        } finally {
+            pop3s.stop();
         }
     }
 
@@ -200,8 +213,7 @@ public class Pop3CapaStlsAndFramingTest {
             // extended response codes such as [IN-USE] are emitted.
             assertThat(client.capa()).contains("RESP-CODES");
 
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             // RFC 2449 §6.4: RESP-CODES is announced in both AUTHORIZATION and TRANSACTION states.
             assertThat(client.capa()).contains("RESP-CODES");
