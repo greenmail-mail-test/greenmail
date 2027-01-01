@@ -232,29 +232,43 @@ public class MoveCommandTest {
                 .extracting(m -> m.getMimeMessage().getSubject())
                 .containsExactly("subject-1", "subject-3", "subject-5");
 
-            // Deliver 4 more messages (UIDs 6, 7, 8, 9) and sync
-            deliverMessages(user, 4);
+            // Deliver 6 more messages (UIDs 6..11) and sync
+            deliverMessages(user, 6);
             assertThat(client.lastLine("n1", "NOOP")).startsWith("n1 OK ");
 
-            // UID MOVE with reverse/overlapping set and high:* / *:high wildcard ranges
+            // Sequential tail-shifting MOVE *, MOVE <last>:*, UID MOVE *, and high:* / *:high wildcard ranges
+            assertThat(client.command("m2", "MOVE * Archive")).containsExactly(
+                "* OK [COPYUID " + archive.getUidValidity() + " 11 4] Moved",
+                "* 6 EXPUNGE",
+                "m2 OK MOVE completed.");
+            assertThat(client.command("m3", "MOVE 5:* Archive")).containsExactly(
+                "* OK [COPYUID " + archive.getUidValidity() + " 10 5] Moved",
+                "* 5 EXPUNGE",
+                "m3 OK MOVE completed.");
             assertThat(client.command("u1", "UID MOVE 9:8,8 Archive")).containsExactly(
-                "* OK [COPYUID " + archive.getUidValidity() + " 8:9 4:5] Moved",
+                "* OK [COPYUID " + archive.getUidValidity() + " 8:9 6:7] Moved",
                 "* 3 EXPUNGE",
                 "* 3 EXPUNGE",
                 "u1 OK UID MOVE completed.");
-            assertThat(client.command("u2", "UID MOVE 999:* Archive")).containsExactly(
-                "* OK [COPYUID " + archive.getUidValidity() + " 7 6] Moved",
+            assertThat(client.command("u1b", "UID MOVE * Archive")).containsExactly(
+                "* OK [COPYUID " + archive.getUidValidity() + " 7 8] Moved",
                 "* 2 EXPUNGE",
+                "u1b OK UID MOVE completed.");
+            assertThat(client.command("u2", "UID MOVE 999:* Archive")).containsExactly(
+                "* OK [COPYUID " + archive.getUidValidity() + " 6 9] Moved",
+                "* 1 EXPUNGE",
                 "u2 OK UID MOVE completed.");
+            deliverMessages(user, 1);
+            assertThat(client.lastLine("n1b", "NOOP")).startsWith("n1b OK ");
             assertThat(client.command("u3", "UID MOVE *:999 Archive")).containsExactly(
-                "* OK [COPYUID " + archive.getUidValidity() + " 6 7] Moved",
+                "* OK [COPYUID " + archive.getUidValidity() + " 12 10] Moved",
                 "* 1 EXPUNGE",
                 "u3 OK UID MOVE completed.");
 
             // Non-matching valid 32-bit UIDs return OK without COPYUID or EXPUNGE
             assertThat(client.command("u4", "UID MOVE 2,4,999,4294967295 Archive"))
                 .containsExactly("u4 OK UID MOVE completed.");
-            assertThat(archive.getMessageCount()).isEqualTo(7);
+            assertThat(archive.getMessageCount()).isEqualTo(10);
 
             // Re-deliver 2 messages to verify out-of-range MSN rejection is atomic
             deliverMessages(user, 2);
@@ -266,7 +280,7 @@ public class MoveCommandTest {
                 .singleElement().asString().startsWith("b2 BAD ");
             assertThat(client.command("b3", "MOVE 99 MissingBox"))
                 .singleElement().asString().startsWith("b3 BAD ");
-            assertThat(archive.getMessageCount()).isEqualTo(7);
+            assertThat(archive.getMessageCount()).isEqualTo(10);
             assertThat(host.getInbox(user).getMessageCount()).isEqualTo(2);
 
             // Empty mailbox: non-UID MOVE * and 1 return BAD; UID MOVE * and 1:* return OK without COPYUID
@@ -279,7 +293,7 @@ public class MoveCommandTest {
                 .containsExactly("eu1 OK UID MOVE completed.");
             assertThat(client.command("eu2", "UID MOVE 1:* Archive"))
                 .containsExactly("eu2 OK UID MOVE completed.");
-            assertThat(archive.getMessageCount()).isEqualTo(7);
+            assertThat(archive.getMessageCount()).isEqualTo(10);
         }
     }
 

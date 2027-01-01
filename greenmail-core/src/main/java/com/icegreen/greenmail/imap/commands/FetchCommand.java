@@ -1037,7 +1037,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             consumeChar(command, '<');
             // RFC 3501 §9: "<" number "." nz-number ">"
             // GreenMail also intentionally accepts "<" nz-number ">" as shorthand for "<0.nz-number>"
-            // for backward compatibility (see ImapProtocolTest#testFetchSpaceBeforeSize).
+            // for backward compatibility (see FetchBodySectionProtocolTest#testFetchSpaceBeforeSize).
             String firstDigits = consumeAsciiDigits(command);
             if (firstDigits.isEmpty()) {
                 throw new ProtocolException("Missing number in partial fetch specifier.");

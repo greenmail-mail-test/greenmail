@@ -17,6 +17,7 @@ import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
+import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.eclipse.angus.mail.imap.AppendUID;
 import org.eclipse.angus.mail.imap.IMAPFolder;
@@ -719,6 +720,30 @@ public class AppendCommandTest {
                 greenMail.getImap().getServerSetup());
             assertThatThrownBy(() -> missing.appendMessages(new Message[]{msg}))
                 .isInstanceOf(MessagingException.class);
+        }
+    }
+
+    @Test
+    public void jakartaMailAppendRegistersPermanentKeyword() throws Exception {
+        greenMail.setUser("foo@localhost", "pwd");
+
+        try (IMAPStore store = greenMail.getImap().createStore()) {
+            store.connect("foo@localhost", "pwd");
+            try (IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX")) {
+                inbox.open(Folder.READ_WRITE);
+                assertThat(inbox.getPermanentFlags().contains("MyKeyword")).isFalse();
+
+                MimeMessage message = new MimeMessage((Session) null);
+                message.setSubject("append permanent flag");
+                message.setText("content");
+                message.setFlags(new Flags("MyKeyword"), true);
+
+                inbox.appendMessages(new Message[]{message});
+                inbox.close(true);
+                inbox.open(Folder.READ_WRITE);
+
+                assertThat(inbox.getPermanentFlags().contains("MyKeyword")).isTrue();
+            }
         }
     }
 }

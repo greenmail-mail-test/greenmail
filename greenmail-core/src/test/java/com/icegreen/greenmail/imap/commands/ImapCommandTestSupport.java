@@ -3,11 +3,18 @@ package com.icegreen.greenmail.imap.commands;
 import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ImapResponse;
+import com.icegreen.greenmail.imap.ImapServer;
 import com.icegreen.greenmail.imap.ImapSession;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
+import com.icegreen.greenmail.util.GreenMailUtil;
+import com.icegreen.greenmail.util.ServerSetup;
+import jakarta.mail.MessagingException;
+import org.eclipse.angus.mail.iap.Response;
+import org.eclipse.angus.mail.imap.IMAPFolder;
+import org.eclipse.angus.mail.imap.IMAPStore;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -22,11 +29,20 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Shared unit-test helpers for direct IMAP command execution, parser readers,
- * state-matrix assertions, and test doubles.
+ * Shared unit-test and Angus Mail protocol helpers for IMAP command tests.
  */
 public final class ImapCommandTestSupport {
     public static final String CRLF = "\r\n";
+
+    @FunctionalInterface
+    public interface FolderAction {
+        void execute(IMAPFolder folder) throws Exception;
+    }
+
+    @FunctionalInterface
+    public interface StoreFolderAction {
+        void execute(IMAPStore store, IMAPFolder folder) throws Exception;
+    }
 
     private static final List<ImapSessionState> ALL_STATES = Arrays.asList(
         ImapSessionState.NON_AUTHENTICATED,
@@ -89,5 +105,64 @@ public final class ImapCommandTestSupport {
                 return null;
             }
         };
+    }
+
+    /**
+     * Delivers {@code count} synthetic text messages directly to {@code user} (subjects
+     * {@code "Test search 0"} .. {@code "Test search <count-1>"}, bodies
+     * {@code "Test message content0"} .. {@code "Test message content<count-1>"}) without SMTP.
+     */
+    public static void deliverTextMessages(GreenMailUser user, int count, ServerSetup setup) {
+        for (int i = 0; i < count; i++) {
+            user.deliver(GreenMailUtil.createTextEmail(
+                user.getEmail(), "bar@localhost", "Test search " + i,
+                "Test message content" + i, setup));
+        }
+    }
+
+    /**
+     * Connects to {@code imapServer}, opens {@code INBOX} in {@code mode}, runs {@code action},
+     * and closes both folder and store safely.
+     */
+    public static void withOpenInbox(ImapServer imapServer, String user, String password,
+                                     int mode, FolderAction action) throws Exception {
+        withOpenFolder(imapServer, user, password, "INBOX", mode, (store, folder) -> action.execute(folder));
+    }
+
+    /**
+     * Connects to {@code imapServer}, opens {@code folderName} in {@code mode}, runs {@code action},
+     * and closes both folder and store safely.
+     */
+    public static void withOpenFolder(ImapServer imapServer, String user, String password,
+                                      String folderName, int mode, StoreFolderAction action) throws Exception {
+        try (IMAPStore store = imapServer.createStore()) {
+            store.connect(user, password);
+            IMAPFolder folder = (IMAPFolder) store.getFolder(folderName);
+            folder.open(mode);
+            try {
+                action.execute(store, folder);
+            } finally {
+                if (folder.isOpen()) {
+                    folder.close(false);
+                }
+            }
+        }
+    }
+
+    /**
+     * Executes a raw IMAP command string on an open Angus Mail {@link IMAPFolder}.
+     */
+    public static Response[] doCommand(IMAPFolder folder, String command) throws MessagingException {
+        return (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
+    }
+
+    /**
+     * Executes a raw IMAP command string on an open Angus Mail {@link IMAPFolder} and asserts
+     * that the tagged completion response is {@code OK}.
+     */
+    public static Response[] doOkCommand(IMAPFolder folder, String command) throws MessagingException {
+        Response[] ret = doCommand(folder, command);
+        assertThat(ret[ret.length - 1].isOK()).as(command).isTrue();
+        return ret;
     }
 }

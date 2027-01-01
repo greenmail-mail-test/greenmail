@@ -268,6 +268,8 @@ public class StatusCommandTest {
                 "\"#mail\"",
                 "\"" + aliceNs + "\"",
                 "\"" + bobNs + ".INBOX\"",
+                "\"" + bobNs.toUpperCase() + ".inbox\"",
+                "\"#mail.." + bob.getQualifiedMailboxName() + "..INBOX\"",
                 "\"#other.foo\"",
                 "\"INBOX.\"",
                 "\".INBOX\"",

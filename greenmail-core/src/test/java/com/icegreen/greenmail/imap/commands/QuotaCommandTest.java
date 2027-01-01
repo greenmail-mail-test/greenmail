@@ -349,11 +349,15 @@ public class QuotaCommandTest {
             assertThat(client.command("r7", "GETQUOTAROOT \"&A\""))
                 .singleElement().asString().startsWith("r7 NO ");
 
-            // Non-existent mailbox & cross-user/namespace isolation
+            // Non-existent mailbox, namespace/account roots, & cross-user isolation
             assertThat(client.command("r8", "GETQUOTAROOT NoSuchBox"))
                 .singleElement().asString().startsWith("r8 NO ");
             assertThat(client.command("r9", "GETQUOTAROOT #mail." + other.getQualifiedMailboxName() + ".INBOX"))
                 .singleElement().asString().startsWith("r9 NO ");
+            assertThat(client.command("r10", "GETQUOTAROOT \"#mail\""))
+                .singleElement().asString().startsWith("r10 NO ");
+            assertThat(client.command("r11", "GETQUOTAROOT \"#mail." + user.getQualifiedMailboxName() + "\""))
+                .singleElement().asString().startsWith("r11 NO ");
 
             // Unknown GETQUOTA root with CRLF stays single-line NO
             client.sendRaw("g3 GETQUOTA {9+}" + CRLF + "bad\r\nFAKE" + CRLF);
@@ -686,6 +690,45 @@ public class QuotaCommandTest {
             assertThat(cleared).hasSize(1);
             assertThat(cleared[0].quotaRoot).isEqualTo("Work");
             assertThat(cleared[0].resources).isEmpty();
+        }
+    }
+
+    @Test
+    public void getQuotaRejectsUnknownRootWithoutFallingBackToDefaultRoot() throws Exception {
+        greenMail.setUser("u@localhost", "u", "pwd");
+
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            assertThat(client.readGreeting()).startsWith("* OK");
+            assertThat(client.lastLine("l1", "LOGIN u pwd")).startsWith("l1 OK ");
+
+            // Unknown quota root before any quotas exist
+            assertThat(client.command("g0", "GETQUOTA \"unknown\""))
+                .singleElement().asString()
+                .contains("NO GETQUOTA failed. No such quota root: unknown");
+
+            // Non-mailbox quota root with slash/hash round-trip
+            assertThat(client.command("s0", "SETQUOTA \"#user/alice\" (STORAGE 510)"))
+                .containsExactly("* QUOTA \"#user/alice\" (STORAGE 0 510)", "s0 OK SETQUOTA completed.");
+            assertThat(client.command("g1", "GETQUOTA \"#user/alice\""))
+                .containsExactly("* QUOTA \"#user/alice\" (STORAGE 0 510)", "g1 OK GETQUOTA completed.");
+
+            // Set a quota on the default (empty) root
+            assertThat(client.command("s1", "SETQUOTA \"\" (STORAGE 111)"))
+                .containsExactly("* QUOTA \"\" (STORAGE 0 111)", "s1 OK SETQUOTA completed.");
+
+            // GETQUOTA on an unknown root must be rejected, not answered with the default root's quota
+            assertThat(client.command("g2", "GETQUOTA \"whatever\""))
+                .singleElement().asString()
+                .contains("NO GETQUOTA failed. No such quota root: whatever");
+
+            // GETQUOTA on "" and GETQUOTAROOT INBOX still return the default root
+            assertThat(client.command("g3", "GETQUOTA \"\""))
+                .containsExactly("* QUOTA \"\" (STORAGE 0 111)", "g3 OK GETQUOTA completed.");
+            assertThat(client.command("r1", "GETQUOTAROOT INBOX"))
+                .containsExactly(
+                    "* QUOTAROOT \"INBOX\" \"\"",
+                    "* QUOTA \"\" (STORAGE 0 111)",
+                    "r1 OK GETQUOTAROOT completed.");
         }
     }
 

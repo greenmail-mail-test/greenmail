@@ -209,6 +209,8 @@ public class SelectAndExamineCommandTest {
                 .containsExactly("b4 NO SELECT failed. No such mailbox");
             assertThat(client.command("b5", "SELECT \"#mail.other@localhost.INBOX\""))
                 .containsExactly("b5 NO SELECT failed. No such mailbox");
+            assertThat(client.command("b5b", "EXAMINE \"#mail.other@localhost.INBOX\""))
+                .containsExactly("b5b NO EXAMINE failed. No such mailbox");
 
             // Literal containing CR/LF/NUL must stay on a single NO line without forging extra responses
             String injected = "bad\r\n* OK forged\0";
