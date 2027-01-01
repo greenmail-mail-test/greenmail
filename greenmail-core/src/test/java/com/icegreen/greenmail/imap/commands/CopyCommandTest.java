@@ -209,18 +209,26 @@ public class CopyCommandTest {
                 .extracting(m -> m.getMimeMessage().getSubject())
                 .containsExactly("subject-1", "subject-3", "subject-5");
 
-            // UID COPY with reverse/overlapping set and high:* / *:high wildcard ranges
+            // UID COPY with reverse/overlapping set, divergent UID lower bound (uid > max MSN 3), and high:* / *:high
             assertThat(client.command("u1", "UID COPY 5:3,3 Archive"))
                 .containsExactly("u1 OK [COPYUID " + archive.getUidValidity() + " 3,5 4:5] UID COPY completed.");
             assertThat(client.command("u2", "UID COPY 999:* Archive"))
                 .containsExactly("u2 OK [COPYUID " + archive.getUidValidity() + " 5 6] UID COPY completed.");
             assertThat(client.command("u3", "UID COPY *:999 Archive"))
                 .containsExactly("u3 OK [COPYUID " + archive.getUidValidity() + " 5 7] UID COPY completed.");
+            assertThat(client.command("u3b", "UID COPY 4:* Archive"))
+                .containsExactly("u3b OK [COPYUID " + archive.getUidValidity() + " 5 8] UID COPY completed.");
+            assertThat(client.command("u3c", "UID COPY * Archive"))
+                .containsExactly("u3c OK [COPYUID " + archive.getUidValidity() + " 5 9] UID COPY completed.");
+            assertThat(client.command("c2", "COPY * Archive"))
+                .containsExactly("c2 OK [COPYUID " + archive.getUidValidity() + " 5 10] COPY completed.");
+            assertThat(client.command("c3", "COPY 3:* Archive"))
+                .containsExactly("c3 OK [COPYUID " + archive.getUidValidity() + " 5 11] COPY completed.");
 
             // Non-matching valid 32-bit UIDs return OK without COPYUID
             assertThat(client.command("u4", "UID COPY 2,4,999,4294967295 Archive"))
                 .containsExactly("u4 OK UID COPY completed.");
-            assertThat(archive.getMessageCount()).isEqualTo(7);
+            assertThat(archive.getMessageCount()).isEqualTo(11);
 
             // Out-of-range MSN rejected with BAD atomically (even if destination does not exist)
             assertThat(client.command("b1", "COPY 1,99 Archive"))
@@ -229,7 +237,7 @@ public class CopyCommandTest {
                 .singleElement().asString().startsWith("b2 BAD ");
             assertThat(client.command("b3", "COPY 99 MissingBox"))
                 .singleElement().asString().startsWith("b3 BAD ");
-            assertThat(archive.getMessageCount()).isEqualTo(7);
+            assertThat(archive.getMessageCount()).isEqualTo(11);
 
             // Empty mailbox: non-UID COPY * and 1 return BAD; UID COPY * and 1:* return OK without COPYUID
             assertThat(client.lastLine("s2", "SELECT EmptyBox")).startsWith("s2 OK [READ-WRITE]");
@@ -241,7 +249,7 @@ public class CopyCommandTest {
                 .containsExactly("eu1 OK UID COPY completed.");
             assertThat(client.command("eu2", "UID COPY 1:* Archive"))
                 .containsExactly("eu2 OK UID COPY completed.");
-            assertThat(archive.getMessageCount()).isEqualTo(7);
+            assertThat(archive.getMessageCount()).isEqualTo(11);
         }
     }
 

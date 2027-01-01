@@ -21,7 +21,10 @@ import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import org.assertj.core.api.SoftAssertions;
+import org.eclipse.angus.mail.iap.Response;
 import org.eclipse.angus.mail.imap.IMAPFolder;
+import org.eclipse.angus.mail.imap.protocol.IMAPResponse;
 import org.junit.Rule;
 import org.junit.Test;
 
@@ -33,7 +36,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.CRLF;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessages;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doOkCommand;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.withOpenInbox;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -387,6 +394,8 @@ public class SortCommandTest {
                 "SORT (DATE) UTF-8 ALL ",
                 "SORT (DATE) UTF-8 ALL\tSEEN",
                 "SORT (DATE) UTF-8 (ALL",
+                "SORT (DATE) UTF-8 BOGUS",
+                "SORT (DATE) UTF-8 OR",
                 "SORT (" + tooManyCriteria + ") UTF-8 ALL"
             };
             int idx = 1;
@@ -623,6 +632,65 @@ public class SortCommandTest {
             assertThat(byRevArrival[0].getSubject()).isEqualTo("Re: Bravo");
             assertThat(byRevArrival[1].getSubject()).isEqualTo("Alpha");
         }
+    }
+
+    @Test
+    public void sortKeysAreCaseInsensitiveAndSupportWildcardRanges() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverTextMessages(user, 5, greenMail.getImap().getServerSetup());
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folder -> {
+            // Expunge first message so MSNs (1..4) and UIDs (2..5) diverge
+            folder.setFlags(new int[]{1}, new Flags(Flags.Flag.DELETED), true);
+            folder.expunge();
+            folder.setFlags(new int[]{2, 3}, new Flags(Flags.Flag.ANSWERED), true);
+            long uid2 = folder.getUID(folder.getMessage(2));
+            long uid3 = folder.getUID(folder.getMessage(3));
+
+            SoftAssertions softly = new SoftAssertions();
+            for (final String[] cmdAndExpected : new String[][]{
+                {"SORT (DATE) UTF-8 answered", "2 3"},
+                {"SORT (date) UTF-8 ANSWERED", "2 3"},
+                {"SORT (reverse subject) utf-8 answered", "3 2"},
+                {"uid sort (reverse subject) utf-8 answered", uid3 + " " + uid2},
+                {"SORT (DATE) UTF-8 3:*", "3 4"}
+            }) {
+                Response[] ret = doCommand(folder, cmdAndExpected[0]);
+                softly.assertThat(ret).as(cmdAndExpected[0]).hasSize(2);
+                softly.assertThat(ret[ret.length - 1].isOK())
+                    .as("%s returned %s", cmdAndExpected[0], ret[ret.length - 1]).isTrue();
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+            }
+            softly.assertAll();
+        });
+    }
+
+    @Test
+    public void sortRespectsPendingUnnotifiedHeadExpunge() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverTextMessages(user, 3, greenMail.getImap().getServerSetup());
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folderA -> {
+            assertThat(folderA.getMessageCount()).isEqualTo(3);
+
+            // Session B expunges message 1 while Session A still sees MSNs 1, 2, 3
+            withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folderB -> {
+                folderB.setFlags(new int[]{1}, new Flags(Flags.Flag.DELETED), true);
+                folderB.expunge();
+            });
+
+            // Session A has not received * 1 EXPUNGE yet: MSNs 2 and 3 remain 2 and 3 in SORT without EXPUNGE
+            for (String[] cmdAndExpected : new String[][]{
+                {"SORT (DATE) UTF-8 2", "2"},
+                {"SORT (DATE) UTF-8 2:3", "2 3"}
+            }) {
+                Response[] ret = doOkCommand(folderA, cmdAndExpected[0]);
+                assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+                assertThat(ret)
+                    .as("%s must not emit EXPUNGE", cmdAndExpected[0])
+                    .noneMatch(r -> r instanceof IMAPResponse && ((IMAPResponse) r).keyEquals("EXPUNGE"));
+            }
+        });
     }
 
     private static MimeMessage simpleMessage(Session session, String subject, String body) throws Exception {

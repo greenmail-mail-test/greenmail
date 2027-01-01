@@ -236,6 +236,7 @@ public class ListAndLsubCommandTest {
             String[] isolatedPatterns = {
                 "LIST \"\" \"#mail\"",
                 "LIST \"\" \"#mail.*\"",
+                "LIST \"\" \"#mail.%\"",
                 "LIST \"\" \"" + fooNs + "\"",
                 "LIST \"\" \"" + barNs + ".*\"",
                 "LIST \"" + barNs + "\" \"*\"",
@@ -244,6 +245,7 @@ public class ListAndLsubCommandTest {
                 "LIST \"\" \".\"",
                 "LIST \"\" \".*\"",
                 "LIST \"\" \"Foo.\"",
+                "LIST \"\" \"INBOX.\"",
                 "LIST \"\" \"Foo..Bar\"",
                 "LIST \".\" \"INBOX\"",
                 "LIST \".\" \".INBOX\""
@@ -254,6 +256,21 @@ public class ListAndLsubCommandTest {
                 assertThat(client.command(tag, cmd))
                     .as(cmd)
                     .containsExactly(tag + " OK LIST completed.");
+            }
+
+            // LSUB likewise must not leak namespace roots, cross-user subscriptions, or empty-segment matches
+            for (String cmd : new String[]{
+                "LSUB \"\" \"#mail\"",
+                "LSUB \"\" \"" + fooNs + "\"",
+                "LSUB \"\" \"" + barNs + ".*\"",
+                "LSUB \"\" \".\"",
+                "LSUB \"\" \".*\"",
+                "LSUB \"\" \"Foo.\""
+            }) {
+                String tag = "liso" + n++;
+                assertThat(client.command(tag, cmd))
+                    .as(cmd)
+                    .containsExactly(tag + " OK LSUB completed.");
             }
 
             // NUL byte inside literal pattern returns 0 matches cleanly
@@ -427,6 +444,68 @@ public class ListAndLsubCommandTest {
             assertThat(client.command("ls11", "LSUB \"Parent.Child\" \"%\"")).containsExactly(
                 "* LSUB (\\Noselect) \".\" \"Parent.Child.Grand\"",
                 "ls11 OK LSUB completed."
+            );
+        }
+    }
+
+    @Test
+    public void wildcardsInLeadingMiddleAndMultiSegmentPositionsAndLsubAcrossRename() throws Exception {
+        greenMail.setUser("foo@localhost", "pwd");
+
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK ");
+
+            assertThat(client.lastLine("c1", "CREATE \"Foo.Bar\"")).startsWith("c1 OK ");
+            assertThat(client.lastLine("c2", "CREATE \"Foo.Bar.Baz\"")).startsWith("c2 OK ");
+            assertThat(client.lastLine("c3", "CREATE \"FooBar\"")).startsWith("c3 OK ");
+            assertThat(client.lastLine("c4", "CREATE \"Alpha.Bar\"")).startsWith("c4 OK ");
+
+            // Wildcards in leading, middle, and multi-segment positions
+            assertThat(client.command("w1", "LIST \"\" \"*.Bar\"")).containsExactlyInAnyOrder(
+                "* LIST () \".\" \"Foo.Bar\"",
+                "* LIST () \".\" \"Alpha.Bar\"",
+                "w1 OK LIST completed."
+            );
+            assertThat(client.command("w2", "LIST \"\" \"%.Baz\""))
+                .containsExactly("w2 OK LIST completed.");
+            assertThat(client.command("w3", "LIST \"\" \"%.%.Baz\"")).containsExactly(
+                "* LIST () \".\" \"Foo.Bar.Baz\"",
+                "w3 OK LIST completed."
+            );
+            assertThat(client.command("w4", "LIST \"\" \"f*r\"")).containsExactlyInAnyOrder(
+                "* LIST () \".\" \"Foo.Bar\"",
+                "* LIST () \".\" \"FooBar\"",
+                "w4 OK LIST completed."
+            );
+            assertThat(client.command("w5", "LIST \"\" \"f%r\"")).containsExactly(
+                "* LIST () \".\" \"FooBar\"",
+                "w5 OK LIST completed."
+            );
+            assertThat(client.command("w6", "LIST \"\" \"INB*X\"")).containsExactly(
+                "* LIST () \".\" \"INBOX\"",
+                "w6 OK LIST completed."
+            );
+
+            // LSUB with leading wildcards and subscription persistence across RENAME + UNSUBSCRIBE
+            assertThat(client.lastLine("s1", "SUBSCRIBE \"Foo.Bar\"")).startsWith("s1 OK ");
+            assertThat(client.lastLine("s2", "SUBSCRIBE \"FooBar\"")).startsWith("s2 OK ");
+            assertThat(client.lastLine("r1", "RENAME \"FooBar\" \"RenamedBox\"")).startsWith("r1 OK ");
+
+            assertThat(client.command("l1", "LSUB \"\" \"*.Bar\"")).containsExactly(
+                "* LSUB () \".\" \"Foo.Bar\"",
+                "l1 OK LSUB completed."
+            );
+            assertThat(client.command("l2", "LSUB \"\" \"*Bar\"")).containsExactlyInAnyOrder(
+                "* LSUB () \".\" \"Foo.Bar\"",
+                "* LSUB (\\Noselect) \".\" \"FooBar\"",
+                "l2 OK LSUB completed."
+            );
+
+            assertThat(client.lastLine("u1", "UNSUBSCRIBE \"FooBar\"")).startsWith("u1 OK ");
+            assertThat(client.command("l3", "LSUB \"\" \"*Bar\"")).containsExactly(
+                "* LSUB () \".\" \"Foo.Bar\"",
+                "l3 OK LSUB completed."
             );
         }
     }

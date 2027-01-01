@@ -158,7 +158,9 @@ public class CreateDeleteRenameCommandTest {
 
     @Test
     public void deleteInboxKeepsInboxSelectedInSelectAndExamineStates() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        String qualifiedInbox = ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER
+            + user.getQualifiedMailboxName() + ImapConstants.HIERARCHY_DELIMITER + ImapConstants.INBOX_NAME;
         GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "keep me", "body",
             greenMail.getSmtp().getServerSetup());
 
@@ -170,9 +172,15 @@ public class CreateDeleteRenameCommandTest {
             for (String selectCmd : new String[]{"SELECT INBOX", "EXAMINE INBOX"}) {
                 assertThat(client.lastLine("s1", selectCmd)).startsWith("s1 OK ");
 
-                // Attempting DELETE INBOX (and case variant) must return NO AND keep INBOX selected!
-                assertThat(client.lastLine("d1", "DELETE INBOX")).startsWith("d1 NO ");
-                assertThat(client.lastLine("d2", "DELETE inbox")).startsWith("d2 NO ");
+                // Attempting DELETE INBOX (case variants, aliased delimiter forms, and qualified name)
+                // must return NO AND keep INBOX selected!
+                int n = 1;
+                for (String target : new String[]{
+                    "INBOX", "inbox", "\"INBOX.\"", "\".INBOX\"", "\"INBOX..\"", "\"" + qualifiedInbox + "\""
+                }) {
+                    String tag = "d" + n++;
+                    assertThat(client.lastLine(tag, "DELETE " + target)).as(target).startsWith(tag + " NO ");
+                }
 
                 // Selected-state FETCH must still succeed (proving INBOX was NOT deselected)
                 List<String> fetchLines = client.command("f1", "FETCH 1 (UID)");
@@ -267,9 +275,12 @@ public class CreateDeleteRenameCommandTest {
             ).noneMatch(l -> l.contains("blurdybloop") || l.contains("\"foo\""));
 
             // Reject invalid RENAME targets without mutating hierarchy
+            assertThat(client.command("c3", "CREATE ExistingSelectable"))
+                .containsExactly("c3 OK CREATE completed.");
             assertThat(client.lastLine("e1", "RENAME doesnotexist target")).startsWith("e1 NO ");
             assertThat(client.lastLine("e2", "RENAME sarasoop INBOX")).startsWith("e2 NO ");
             assertThat(client.lastLine("e3", "RENAME sarasoop SARASOOP")).startsWith("e3 NO ");
+            assertThat(client.lastLine("e3b", "RENAME sarasoop ExistingSelectable")).startsWith("e3b NO ");
             assertThat(client.lastLine("e4", "RENAME sarasoop zowie")).startsWith("e4 NO "); // existing \Noselect target
             assertThat(client.lastLine("e5", "RENAME zowie zowie.bar.loop")).startsWith("e5 NO "); // self-descendant
             assertThat(client.lastLine("e6", "RENAME sarasoop missingparent.target")).startsWith("e6 NO "); // missing parent
@@ -517,6 +528,116 @@ public class CreateDeleteRenameCommandTest {
                 inbox.open(Folder.READ_ONLY);
                 assertThat(inbox.getMessageCount()).isEqualTo(1);
             }
+        }
+    }
+
+    @Test
+    public void renameToUnusableParentKeepsMailboxAndMessages() throws Exception {
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        user.deliver(GreenMailUtil.createTextEmail(
+            user.getEmail(), "sender@localhost", "keep", "body", greenMail.getImap().getServerSetup()));
+
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK ");
+            assertThat(client.lastLine("s0", "SELECT INBOX")).startsWith("s0 OK ");
+            assertThat(client.lastLine("c1", "CREATE foo")).startsWith("c1 OK ");
+            assertThat(client.lastLine("cp1", "COPY 1 foo")).startsWith("cp1 OK ");
+
+            // The new parent does not exist, and a mailbox cannot become a child of itself.
+            assertThat(client.lastLine("r1", "RENAME foo missing.bar")).startsWith("r1 NO ");
+            assertThat(client.lastLine("r2", "RENAME foo foo.bar")).startsWith("r2 NO ");
+
+            // The rejected renames must not have dropped foo or the message it holds.
+            assertThat(client.command("st1", "STATUS foo (MESSAGES)"))
+                .containsExactly("* STATUS \"foo\" (MESSAGES 1)", "st1 OK STATUS completed.");
+        }
+    }
+
+    @Test
+    public void renameNestedHierarchyQualifiedTargetAndCreateNoSelectUpgrade() throws Exception {
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        String fooNs = ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER
+            + user.getQualifiedMailboxName();
+
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK ");
+
+            // CREATE a.b.c creates \Noselect intermediate folders a and a.b; CREATE a upgrades it
+            assertThat(client.lastLine("c1", "CREATE \"a.b.c\"")).startsWith("c1 OK ");
+            assertThat(client.lastLine("s1", "SELECT \"a\"")).startsWith("s1 NO ");
+            assertThat(client.lastLine("c2", "CREATE \"a\"")).startsWith("c2 OK ");
+            assertThat(client.lastLine("c3", "CREATE \"a\"")).startsWith("c3 NO ");
+            assertThat(client.lastLine("s2", "SELECT \"a\"")).startsWith("s2 OK ");
+
+            // Multi-level rename, cross-branch move, top-level promotion, same-basename collision, qualified target
+            assertThat(client.lastLine("r1", "RENAME \"a.b.c\" \"a.b.d\"")).startsWith("r1 OK ");
+            assertThat(client.lastLine("c4", "CREATE \"other\"")).startsWith("c4 OK ");
+            assertThat(client.lastLine("r2", "RENAME \"a.b\" \"other.moved\"")).startsWith("r2 OK ");
+            assertThat(client.lastLine("s3", "SELECT \"other.moved.d\"")).startsWith("s3 OK ");
+
+            assertThat(client.lastLine("r3", "RENAME \"other.moved\" \"top\"")).startsWith("r3 OK ");
+            assertThat(client.lastLine("s4", "SELECT \"top.d\"")).startsWith("s4 OK ");
+
+            assertThat(client.lastLine("c5", "CREATE \"x.foo.bar\"")).startsWith("c5 OK ");
+            assertThat(client.lastLine("c6", "CREATE \"foo\"")).startsWith("c6 OK ");
+            assertThat(client.lastLine("r4", "RENAME \"x.foo.bar\" \"foo.baz\"")).startsWith("r4 OK ");
+            assertThat(client.lastLine("s5", "SELECT \"foo.baz\"")).startsWith("s5 OK ");
+            assertThat(client.lastLine("s6", "SELECT \"x.foo.baz\"")).startsWith("s6 NO ");
+
+            assertThat(client.lastLine("r5", "RENAME \"top\" \"" + fooNs + ".qualified\"")).startsWith("r5 OK ");
+            assertThat(client.lastLine("s7", "SELECT \"qualified.d\"")).startsWith("s7 OK ");
+        }
+    }
+
+    @Test
+    public void rejectsNamespaceRootsCrossUserTargetsAndInvalidDelimiters() throws Exception {
+        GreenMailUser foo = greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser other = greenMail.setUser("other@localhost", "pwd2");
+        String fooNs = ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER
+            + foo.getQualifiedMailboxName();
+        String otherNs = ImapConstants.USER_NAMESPACE + ImapConstants.HIERARCHY_DELIMITER
+            + other.getQualifiedMailboxName();
+
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("l0", "LOGIN foo@localhost pwd")).startsWith("l0 OK ");
+            assertThat(client.lastLine("c0", "CREATE \"MyBox\"")).startsWith("c0 OK ");
+            assertThat(client.lastLine("c1", "CREATE \"Trail.\"")).startsWith("c1 OK ");
+
+            // Namespace roots, account roots, cross-user targets, and invalid delimiter positions
+            int n = 1;
+            for (String cmd : new String[]{
+                "CREATE \"\"",
+                "CREATE \"#mail\"",
+                "CREATE \"" + fooNs + "\"",
+                "CREATE \"" + otherNs + ".planted\"",
+                "CREATE \".Lead\"",
+                "CREATE \"A..B\"",
+                "CREATE \"Double..\"",
+                "CREATE \".\"",
+                "DELETE \"\"",
+                "DELETE \"#mail\"",
+                "DELETE \"" + fooNs + "\"",
+                "DELETE \"Trail.\"",
+                "RENAME \"\" \"Pwned\"",
+                "RENAME \"#mail\" \"Pwned\"",
+                "RENAME \"" + fooNs + "\" \"Pwned\"",
+                "RENAME \"MyBox\" \"\"",
+                "RENAME \"MyBox\" \"#mail\"",
+                "RENAME \"MyBox\" \"" + fooNs + "\"",
+                "RENAME \"MyBox\" \"" + otherNs + ".Stolen\"",
+                "RENAME \"MyBox\" \"#other\"",
+                "RENAME \"Trail.\" \"Other\"",
+                "RENAME \"Trail\" \"Other.\""
+            }) {
+                String tag = "rej" + n++;
+                assertThat(client.lastLine(tag, cmd)).as(cmd).startsWith(tag + " NO ");
+            }
+
+            assertThat(greenMail.getManagers().getImapHostManager().getFolder(foo, "MyBox")).isNotNull();
+            assertThat(greenMail.getManagers().getImapHostManager().listMailboxes(other, "*")).hasSize(1);
         }
     }
 

@@ -250,15 +250,19 @@ public class CheckCloseExpungeUidCommandTest {
     @Test
     public void expungeAndUidExpungeBehaviorReadOnlyAndSequenceSets() throws Exception {
         GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
-        deliverMessages(user, 6);
+        deliverMessages(user, 8);
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(client.readGreeting()).startsWith("* OK");
             assertThat(client.lastLine("l1", "LOGIN u pwd")).startsWith("l1 OK ");
 
-            // Mark UIDs 1, 2, 4, 5, 6 as \Deleted (leave UID 3 intact)
+            // Mark UIDs 1, 2, 4, 5, 6, 7 as \Deleted (leave UID 3 and tail UID 8 intact first)
             assertThat(client.lastLine("s1", "SELECT INBOX")).startsWith("s1 OK [READ-WRITE]");
-            assertThat(client.lastLine("st1", "STORE 1,2,4,5,6 +FLAGS (\\Deleted)")).startsWith("st1 OK ");
+            assertThat(client.lastLine("st1", "STORE 1,2,4,5,6,7 +FLAGS (\\Deleted)")).startsWith("st1 OK ");
+
+            // When the last message (UID 8) is NOT \Deleted, UID EXPUNGE * must NOT expunge UID 7
+            assertThat(client.command("ue0", "UID EXPUNGE *")).containsExactly("ue0 OK UID EXPUNGE completed.");
+            assertThat(client.lastLine("st1b", "STORE 8 +FLAGS (\\Deleted)")).startsWith("st1b OK ");
 
             // 1) Plain EXPUNGE rejects arguments with accurate syntax (<tag> EXPUNGE, NOT <message-set>)
             String[][] badPlainExpunge = {
@@ -318,24 +322,35 @@ public class CheckCloseExpungeUidCommandTest {
             assertThat(client.command("ro4", "EXPUNGE 1"))
                 .singleElement().asString().startsWith("ro4 BAD ");
 
-            // Re-select READ-WRITE; all 6 messages still intact
+            // Re-select READ-WRITE; all 8 messages still intact
             assertThat(client.lastLine("s2", "SELECT INBOX")).startsWith("s2 OK [READ-WRITE]");
-            List<String> clientView = new ArrayList<>(Arrays.asList("1", "2", "3", "4", "5", "6"));
+            List<String> clientView = new ArrayList<>(Arrays.asList("1", "2", "3", "4", "5", "6", "7", "8"));
 
             // 4) UID EXPUNGE with non-existent UIDs & max 32-bit nz-number: 0 expunges, OK
             assertThat(client.command("ue1", "UID EXPUNGE 999")).containsExactly("ue1 OK UID EXPUNGE completed.");
             assertThat(client.command("ue2", "UID EXPUNGE 4294967295")).containsExactly("ue2 OK UID EXPUNGE completed.");
 
-            // 5) UID EXPUNGE * removes ONLY last message (UID 6), NOT UID 5 even though UID 5 is also \Deleted
+            // 5) UID EXPUNGE * removes ONLY last message (UID 8), NOT UID 7 even though UID 7 is also \Deleted
             List<String> ueWild = client.command("ue3", "uid expunge *");
-            assertThat(ueWild).containsExactly("* 6 EXPUNGE", "ue3 OK UID EXPUNGE completed.");
+            assertThat(ueWild).containsExactly("* 8 EXPUNGE", "ue3 OK UID EXPUNGE completed.");
             clientView = applyExpungeSequence(clientView, ueWild);
+            assertThat(clientView).containsExactly("1", "2", "3", "4", "5", "6", "7");
+
+            // 6) UID EXPUNGE 999:* and *:999 (RFC 3501 §9) each include the last UID
+            List<String> ueHighStar = client.command("ue4", "UID EXPUNGE 999:*");
+            assertThat(ueHighStar).containsExactly("* 7 EXPUNGE", "ue4 OK UID EXPUNGE completed.");
+            clientView = applyExpungeSequence(clientView, ueHighStar);
+            assertThat(clientView).containsExactly("1", "2", "3", "4", "5", "6");
+
+            List<String> ueStarHigh = client.command("ue4b", "UID EXPUNGE *:999");
+            assertThat(ueStarHigh).containsExactly("* 6 EXPUNGE", "ue4b OK UID EXPUNGE completed.");
+            clientView = applyExpungeSequence(clientView, ueStarHigh);
             assertThat(clientView).containsExactly("1", "2", "3", "4", "5");
 
-            // 6) UID EXPUNGE 999:* (RFC 3501 §9) includes last UID (UID 5) even though 5 < 999, NOT UID 4
-            List<String> ueHighStar = client.command("ue4", "UID EXPUNGE 999:*");
-            assertThat(ueHighStar).containsExactly("* 5 EXPUNGE", "ue4 OK UID EXPUNGE completed.");
-            clientView = applyExpungeSequence(clientView, ueHighStar);
+            // Lower-bound wildcard range (5:*) and overlapping literal + wildcard expunge the last message once
+            List<String> ueOverlap = client.command("ue4c", "UID EXPUNGE 5,*");
+            assertThat(ueOverlap).containsExactly("* 5 EXPUNGE", "ue4c OK UID EXPUNGE completed.");
+            clientView = applyExpungeSequence(clientView, ueOverlap);
             assertThat(clientView).containsExactly("1", "2", "3", "4");
 
             // 7) UID EXPUNGE with reverse range & overlap (4:2,3): expunges \Deleted UIDs 2 and 4, keeps non-deleted UID 3 and out-of-set UID 1
@@ -350,7 +365,7 @@ public class CheckCloseExpungeUidCommandTest {
                 "ft1 OK FETCH completed."
             );
 
-            // 8) Plain EXPUNGE removes remaining \Deleted UID 1, keeps non-deleted UID 3, preserves UIDNEXT = 7
+            // 8) Plain EXPUNGE removes remaining \Deleted UID 1, keeps non-deleted UID 3, preserves UIDNEXT = 9
             List<String> exp1 = client.command("e1", "expunge");
             assertThat(exp1).containsExactly("* 1 EXPUNGE", "e1 OK EXPUNGE completed.");
             assertThat(client.command("ft2", "FETCH 1:* (UID)")).containsExactly(
@@ -360,13 +375,13 @@ public class CheckCloseExpungeUidCommandTest {
             // Second EXPUNGE with 0 \Deleted messages emits only OK
             assertThat(client.command("e2", "EXPUNGE")).containsExactly("e2 OK EXPUNGE completed.");
 
-            // Expunge last message (UID 3), then verify UID EXPUNGE * and 1:* succeed on empty mailbox & UIDNEXT stays 7
+            // Expunge last message (UID 3), then verify UID EXPUNGE * and 1:* succeed on empty mailbox & UIDNEXT stays 9
             assertThat(client.lastLine("st2", "STORE 1 +FLAGS (\\Deleted)")).startsWith("st2 OK ");
             assertThat(client.command("e3", "EXPUNGE")).containsExactly("* 1 EXPUNGE", "e3 OK EXPUNGE completed.");
             assertThat(client.command("ue6", "UID EXPUNGE *")).containsExactly("ue6 OK UID EXPUNGE completed.");
             assertThat(client.command("ue7", "UID EXPUNGE 1:*")).containsExactly("ue7 OK UID EXPUNGE completed.");
             assertThat(client.command("st3", "STATUS INBOX (MESSAGES UIDNEXT)"))
-                .contains("* STATUS \"INBOX\" (MESSAGES 0 UIDNEXT 7)");
+                .contains("* STATUS \"INBOX\" (MESSAGES 0 UIDNEXT 9)");
         }
     }
 

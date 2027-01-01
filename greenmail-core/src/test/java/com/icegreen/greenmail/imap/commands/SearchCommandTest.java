@@ -13,14 +13,22 @@ import com.icegreen.greenmail.test.ConcurrencyTestSupport;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
+import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Flags;
+import jakarta.mail.Folder;
 import jakarta.mail.Message;
+import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
+import org.assertj.core.api.SoftAssertions;
+import org.eclipse.angus.mail.iap.Argument;
+import org.eclipse.angus.mail.iap.Response;
+import org.eclipse.angus.mail.imap.IMAPFolder;
+import org.eclipse.angus.mail.imap.protocol.IMAPResponse;
 import org.junit.Rule;
 import org.junit.Test;
 
@@ -28,12 +36,18 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.CRLF;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessages;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doOkCommand;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.withOpenInbox;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -321,6 +335,13 @@ public class SearchCommandTest {
                 "SEARCH CHARSET X-NO-SUCH-CS",
                 "SEARCH KEYWORD \\Seen",
                 "SEARCH KEYWORD {3}",
+                "SEARCH KEYWORD *",
+                "SEARCH KEYWORD foo*",
+                "SEARCH UNKEYWORD foo*",
+                "SEARCH %",
+                "SEARCH 1:",
+                "SEARCH 1:*x",
+                "SEARCH OR ANSWERED",
                 "SEARCH SUBJECT {65537}"
             };
             int idx = 1;
@@ -570,6 +591,277 @@ public class SearchCommandTest {
         closing.setSelected(inbox, false);
         String out3 = executeCommand(new SearchCommand(), "a3", " ALL", closing);
         assertThat(out3).isEmpty();
+    }
+
+    @Test
+    public void searchAndUidSearchSequenceSetsNotFlagsAndText() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverTextMessages(user, 10, greenMail.getImap().getServerSetup());
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folder -> {
+            final Message[] messages = folder.getMessages();
+            Map<Integer, Long> uids = new HashMap<>();
+            for (Message msg : messages) {
+                uids.put(msg.getMessageNumber(), folder.getUID(msg));
+            }
+
+            // MSN sequence sets including implicit AND of two sequence sets
+            assertThat(doOkCommand(folder, "SEARCH 1")[0].getRest()).isEqualTo("1");
+            assertThat(doOkCommand(folder, "SEARCH 2:2")[0].getRest()).isEqualTo("2");
+            assertThat(doOkCommand(folder, "SEARCH 2:4")[0].getRest()).isEqualTo("2 3 4");
+            assertThat(doOkCommand(folder, "SEARCH 1,2:4,8")[0].getRest()).isEqualTo("1 2 3 4 8");
+            assertThat(doOkCommand(folder, "SEARCH 1,2:4 3,8")[0].getRest()).isEqualTo("3");
+
+            // UID SEARCH with UID and MSN sequence sets
+            assertThat(doOkCommand(folder, "UID SEARCH UID 3:*")[0].getRest())
+                .isEqualTo(msnListToUidString(uids, 3, 4, 5, 6, 7, 8, 9, 10));
+            assertThat(doOkCommand(folder, "UID SEARCH 1")[0].getRest()).isEqualTo(uids.get(1).toString());
+            assertThat(doOkCommand(folder, "UID SEARCH 2:2")[0].getRest()).isEqualTo(uids.get(2).toString());
+            assertThat(doOkCommand(folder, "UID SEARCH 2:4")[0].getRest())
+                .isEqualTo(msnListToUidString(uids, 2, 3, 4));
+            assertThat(doOkCommand(folder, "UID SEARCH 1,2:4,8")[0].getRest())
+                .isEqualTo(msnListToUidString(uids, 1, 2, 3, 4, 8));
+
+            // Chained parenthesized NOT flag queries
+            folder.setFlags(new int[]{2, 3}, new Flags(Flags.Flag.ANSWERED), true);
+            assertThat(doOkCommand(folder,
+                "SEARCH NOT (ANSWERED) NOT (DELETED) NOT (SEEN) NOT (FLAGGED) ALL")[0].getRest())
+                .isEqualTo("1 4 5 6 7 8 9 10");
+
+            // Case-insensitive UID SEARCH TEXT against body and To header
+            assertThat(doOkCommand(folder, "UID SEARCH TEXT conTEnt2")[0].getRest())
+                .isEqualTo(uids.get(3).toString());
+            assertThat(doOkCommand(folder, "UID SEARCH TEXT u@localHOST")[0].getRest())
+                .isEqualTo(msnListToUidString(uids, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
+        });
+    }
+
+    @Test
+    public void searchSequenceSetWildcardsWhenMsnsAndUidsDiverge() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverTextMessages(user, 10, greenMail.getImap().getServerSetup());
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folder -> {
+            final long lastUid = folder.getUID(folder.getMessage(10));
+
+            // Expunge the first two messages so MSNs (1..8) and UIDs (3..10) diverge
+            folder.setFlags(new int[]{1, 2}, new Flags(Flags.Flag.DELETED), true);
+            folder.expunge();
+            folder.setFlags(new int[]{3}, new Flags(Flags.Flag.SEEN), true);
+
+            SoftAssertions softly = new SoftAssertions();
+            for (final String[] cmdAndExpected : new String[][]{
+                {"SEARCH 1:*", "1 2 3 4 5 6 7 8"},
+                {"SEARCH 1:* UNSEEN", "1 2 4 5 6 7 8"},
+                {"SEARCH UNSEEN 2:*", "2 4 5 6 7 8"},
+                {"SEARCH (1:* SEEN)", "3"},
+                {"SEARCH (1:*)", "1 2 3 4 5 6 7 8"},
+                {"SEARCH (*)", "8"},
+                {"SEARCH (SEEN 1:*)", "3"},
+                {"SEARCH *:*", "8"},
+                {"SEARCH *:7", "7 8"},
+                {"SEARCH *:20", "8"},
+                {"SEARCH *", "8"},
+                {"SEARCH 2,*", "2 8"},
+                {"SEARCH 20:*", "8"},
+                {"SEARCH NOT *", "1 2 3 4 5 6 7"},
+                {"SEARCH UID *", "8"},
+                {"UID SEARCH *", String.valueOf(lastUid)},
+                {"UID SEARCH UID *", String.valueOf(lastUid)},
+                {"UID SEARCH UID " + (lastUid + 1) + ":*", String.valueOf(lastUid)},
+                {"UID SEARCH UID *:" + (lastUid + 1), String.valueOf(lastUid)}
+            }) {
+                Response[] ret = doCommand(folder, cmdAndExpected[0]);
+                softly.assertThat(ret).as(cmdAndExpected[0]).hasSize(2);
+                softly.assertThat(ret[ret.length - 1].isOK())
+                    .as("%s returned %s", cmdAndExpected[0], ret[ret.length - 1]).isTrue();
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+            }
+
+            // Empty mailbox: SEARCH * and UID SEARCH UID * return empty SEARCH + OK
+            folder.setFlags(new int[]{1, 2, 3, 4, 5, 6, 7, 8}, new Flags(Flags.Flag.DELETED), true);
+            folder.expunge();
+            for (String emptyCmd : new String[]{"SEARCH *", "UID SEARCH UID *"}) {
+                Response[] ret = doCommand(folder, emptyCmd);
+                softly.assertThat(ret).as(emptyCmd).hasSize(2);
+                softly.assertThat(ret[ret.length - 1].isOK()).as(emptyCmd).isTrue();
+                softly.assertThat(ret[0].getRest()).as(emptyCmd).isEmpty();
+            }
+            softly.assertAll();
+        });
+    }
+
+    @Test
+    public void searchKeysAreCaseInsensitive() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverTextMessages(user, 6, greenMail.getImap().getServerSetup());
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folder -> {
+            folder.setFlags(new int[]{2, 3}, new Flags(Flags.Flag.ANSWERED), true);
+            long uid2 = folder.getUID(folder.getMessage(2));
+            long uid3 = folder.getUID(folder.getMessage(3));
+
+            SoftAssertions softly = new SoftAssertions();
+            for (final String[] cmdAndExpected : new String[][]{
+                {"SEARCH ANSWERED", "2 3"},
+                {"SEARCH answered", "2 3"},
+                {"SEARCH Not Answered", "1 4 5 6"},
+                {"SEARCH or answered 5", "2 3 5"},
+                {"SEARCH subject \"search 4\"", "5"},
+                {"SEARCH charset utf-8 answered", "2 3"},
+                {"uid search answered", uid2 + " " + uid3},
+                {"uid search uid " + uid2 + ":" + uid3, uid2 + " " + uid3}
+            }) {
+                Response[] ret = doCommand(folder, cmdAndExpected[0]);
+                softly.assertThat(ret).as(cmdAndExpected[0]).hasSize(2);
+                softly.assertThat(ret[ret.length - 1].isOK())
+                    .as("%s returned %s", cmdAndExpected[0], ret[ret.length - 1]).isTrue();
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+            }
+            softly.assertAll();
+        });
+    }
+
+    @Test
+    public void uidSearchTextWithCharsetLiterals() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_ONLY, folder -> {
+            String[][] cases = {
+                {"US-ASCII", "ABC", "1"},
+                {"ISO-8859-15", "\u00c4\u00e4\u20AC", "2"},
+                {"UTF-8", "\u00c4\u00e4\u03A0", "3"}
+            };
+
+            for (String[] charsetAndQuery : cases) {
+                final String charset = charsetAndQuery[0];
+                final String search = charsetAndQuery[1];
+
+                MimeMessage email = GreenMailUtil.createTextEmail("u@localhost", "foo@localhost",
+                    "some subject", "some content", greenMail.getImap().getServerSetup());
+                email.setSubject("subject " + search, charset);
+                user.deliver(email);
+
+                final Argument arg = new Argument();
+                arg.writeBytes(search.getBytes(charset));
+                // Try with and without quotes around charset name
+                searchAndValidateWithCharset(folder, charsetAndQuery[2], charset, arg);
+                searchAndValidateWithCharset(folder, charsetAndQuery[2], '"' + charset + '"', arg);
+            }
+        });
+    }
+
+    @Test
+    public void parenthesizedSearchKeysAndUidSequenceValidation() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverTextMessages(user, 3, greenMail.getImap().getServerSetup());
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_ONLY, folder -> {
+            long uid1 = folder.getUID(folder.getMessage(1));
+            long uid2 = folder.getUID(folder.getMessage(2));
+            long uid3 = folder.getUID(folder.getMessage(3));
+
+            SoftAssertions softly = new SoftAssertions();
+            for (String[] cmdAndExpected : new String[][]{
+                {"SEARCH (UID " + uid1 + ")", "1"},
+                {"SEARCH (UID *)", "3"},
+                {"SEARCH (UID " + uid1 + ":" + uid2 + ")", "1 2"},
+                {"UID SEARCH (UID " + uid3 + ")", String.valueOf(uid3)},
+                {"SEARCH (LARGER 1)", "1 2 3"},
+                {"SEARCH (SUBJECT 0)", "1"},
+                {"SEARCH (FROM bar@localhost)", "1 2 3"},
+                {"SEARCH (SINCE 01-Jan-2000)", "1 2 3"}
+            }) {
+                Response[] ret = doCommand(folder, cmdAndExpected[0]);
+                softly.assertThat(ret[ret.length - 1].isOK()).as(cmdAndExpected[0]).isTrue();
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+            }
+
+            for (String invalid : new String[]{
+                "SEARCH UID \"1:*\"",
+                "SEARCH UID ,*",
+                "SEARCH UID 1,,*",
+                "SEARCH UID 1:*,",
+                "SEARCH KEYWORD foo(SEEN)",
+                "SEARCH 1(SEEN)",
+                "SEARCH 1:*(SEEN)",
+                "SEARCH SEEN(UNSEEN)",
+                "SEARCH SEQUENCE_SET 1:*",
+                "SEARCH sequence_set 1:*",
+                "SEARCH SEEN CHARSET UTF-8 ALL",
+                "SEARCH (CHARSET UTF-8 ALL)",
+                "SEARCH CHARSET UTF-8 CHARSET US-ASCII ALL"
+            }) {
+                Response[] ret = doCommand(folder, invalid);
+                softly.assertThat(ret[ret.length - 1].isBAD()).as(invalid).isTrue();
+            }
+            softly.assertAll();
+        });
+    }
+
+    @Test
+    public void searchRespectsPendingUnnotifiedHeadExpunge() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverTextMessages(user, 3, greenMail.getImap().getServerSetup());
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folderA -> {
+            assertThat(folderA.getMessageCount()).isEqualTo(3);
+            long uid2 = folderA.getUID(folderA.getMessage(2));
+            long uid3 = folderA.getUID(folderA.getMessage(3));
+
+            // Session B expunges message 1 while Session A still sees MSNs 1, 2, 3
+            withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folderB -> {
+                folderB.setFlags(new int[]{1}, new Flags(Flags.Flag.DELETED), true);
+                folderB.expunge();
+            });
+
+            // Session A has not received * 1 EXPUNGE yet: MSNs 2 and 3 remain 2 and 3 in SEARCH
+            SoftAssertions softly = new SoftAssertions();
+            for (String[] cmdAndExpected : new String[][]{
+                {"SEARCH 1", ""},
+                {"SEARCH 2", "2"},
+                {"SEARCH 3", "3"},
+                {"SEARCH 2:3", "2 3"},
+                {"SEARCH *", "3"}
+            }) {
+                Response[] ret = doOkCommand(folderA, cmdAndExpected[0]);
+                softly.assertThat(ret[0].getRest()).as(cmdAndExpected[0]).isEqualTo(cmdAndExpected[1]);
+                softly.assertThat(ret)
+                    .as("%s must not emit EXPUNGE", cmdAndExpected[0])
+                    .noneMatch(r -> r instanceof IMAPResponse && ((IMAPResponse) r).keyEquals("EXPUNGE"));
+            }
+            softly.assertAll();
+
+            // UID SEARCH evaluates against pre-EXPUNGE MSNs (finding uid2 & uid3) and then emits * 1 EXPUNGE
+            Response[] uidSearch = doOkCommand(folderA, "UID SEARCH 2:3");
+            assertThat(uidSearch[0].getRest()).isEqualTo(uid2 + " " + uid3);
+            assertThat(uidSearch).anyMatch(r -> r instanceof IMAPResponse && ((IMAPResponse) r).keyEquals("EXPUNGE"));
+
+            // After * 1 EXPUNGE has been delivered, MSNs shift to 1 and 2
+            assertThat(doOkCommand(folderA, "SEARCH 1")[0].getRest()).isEqualTo("1");
+            assertThat(doOkCommand(folderA, "SEARCH 2")[0].getRest()).isEqualTo("2");
+            assertThat(doOkCommand(folderA, "SEARCH 3")[0].getRest()).isEmpty();
+        });
+    }
+
+    private static void searchAndValidateWithCharset(IMAPFolder folder, String expected, String charset,
+                                                     Argument arg) throws MessagingException {
+        Response[] ret = (Response[]) folder.doCommand(
+            protocol -> protocol.command("UID SEARCH CHARSET " + charset + " TEXT", arg));
+        IMAPResponse response = (IMAPResponse) ret[0];
+        assertThat(response.isBAD()).isFalse();
+        assertThat(response.getRest()).as("Failed for charset " + charset).isEqualTo(expected);
+    }
+
+    private static String msnListToUidString(Map<Integer, Long> uids, int... msnList) {
+        StringBuilder buf = new StringBuilder();
+        for (int msn : msnList) {
+            if (buf.length() > 0) {
+                buf.append(' ');
+            }
+            buf.append(uids.get(msn));
+        }
+        return buf.toString();
     }
 
     private static MimeMessage simpleMessage(Session session, String subject, String body) throws Exception {

@@ -26,7 +26,10 @@ import jakarta.mail.Message;
 import jakarta.mail.Store;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.SearchTerm;
+import org.eclipse.angus.mail.iap.Response;
 import org.eclipse.angus.mail.imap.IMAPFolder;
+import org.eclipse.angus.mail.imap.protocol.FetchResponse;
+import org.eclipse.angus.mail.imap.protocol.UID;
 import org.junit.Rule;
 import org.junit.Test;
 
@@ -35,7 +38,9 @@ import java.util.List;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.CRLF;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doOkCommand;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.withOpenInbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -584,6 +589,98 @@ public class StoreCommandTest {
                     .isInstanceOf(IllegalStateException.class);
             }
         }
+    }
+
+    @Test
+    public void jakartaMailUserKeywordsPersistInPermanentFlagsAndReplaceClearsKeyword() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverMessages(user, 1);
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folder -> {
+            assertThat(folder.getPermanentFlags().contains("MyKeyword")).isFalse();
+
+            // 1) STORE +FLAGS registers keyword in folder permanent flags across reopen
+            doOkCommand(folder, "STORE 1 +FLAGS (MyKeyword)");
+            folder.close(false);
+            folder.open(Folder.READ_WRITE);
+            assertThat(folder.getPermanentFlags().contains("MyKeyword")).isTrue();
+            assertThat(folder.getMessage(1).getFlags().contains("MyKeyword")).isTrue();
+
+            // 2) Removing the keyword from all messages still retains it in folder permanent flags
+            folder.setFlags(new int[]{1}, new Flags("MyKeyword"), false);
+            assertThat(folder.getMessage(1).getFlags().contains("MyKeyword")).isFalse();
+            folder.close(false);
+            folder.open(Folder.READ_WRITE);
+            assertThat(folder.getPermanentFlags().contains("MyKeyword")).isTrue();
+
+            // 3) Re-add keyword, then replace form STORE FLAGS (\Seen) clears user keyword
+            folder.setFlags(new int[]{1}, new Flags("MyKeyword"), true);
+            assertThat(folder.getMessage(1).getFlags().contains("MyKeyword")).isTrue();
+            doOkCommand(folder, "STORE 1 FLAGS (\\Seen)");
+            folder.close(false);
+            folder.open(Folder.READ_ONLY);
+
+            Flags flags = folder.getMessage(1).getFlags();
+            assertThat(flags.contains(Flags.Flag.SEEN)).isTrue();
+            assertThat(flags.contains("MyKeyword")).isFalse();
+        });
+    }
+
+    @Test
+    public void storeReplaceFlagsPreservesRecentFlag() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folder -> {
+            // Deliver a message while INBOX is selected so \Recent is set and not yet reset
+            deliverMessages(user, 1);
+
+            MailFolder mailFolder = greenMail.getManagers().getImapHostManager().getInbox(user);
+            assertThat(mailFolder.getMessages()).hasSize(1);
+            assertThat(mailFolder.getMessages().get(0).isSet(Flags.Flag.RECENT)).isTrue();
+
+            // Replace flags via STORE FLAGS (\Seen); \Recent must not be cleared before unsolicited RECENT reporting
+            Response[] ret = doOkCommand(folder, "STORE 1 FLAGS (\\Seen)");
+            assertThat(ret)
+                .extracting(r -> r.toString().trim())
+                .contains("* 1 RECENT");
+        });
+    }
+
+    @Test
+    public void storeAndUidStoreWildcardWhenMsnsAndUidsDiverge() throws Exception {
+        GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
+        deliverMessages(user, 5);
+        MailFolder inbox = greenMail.getManagers().getImapHostManager().getInbox(user);
+
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folder -> {
+            // Expunge first two messages so MSNs (1..3) and UIDs (3..5) diverge
+            folder.setFlags(new int[]{1, 2}, new Flags(Flags.Flag.DELETED), true);
+            folder.expunge();
+            assertThat(folder.getMessageCount()).isEqualTo(3);
+            long uid5 = folder.getUID(folder.getMessage(3));
+            assertThat(uid5).isGreaterThan(3L);
+
+            for (String command : new String[]{
+                "STORE *",
+                "STORE 3:*",
+                "UID STORE *",
+                "UID STORE 9999:*",
+                "UID STORE *:9999"
+            }) {
+                doOkCommand(folder, "STORE 1:3 -FLAGS (\\Flagged)");
+                Response[] ret = doOkCommand(folder, command + " +FLAGS (\\Flagged)");
+                assertThat(ret).as(command).hasSize(2); // 1 untagged FETCH + tagged OK
+                assertThat(ret[0]).as(command).isInstanceOf(FetchResponse.class);
+                assertThat(((FetchResponse) ret[0]).getNumber()).as(command).isEqualTo(3);
+                if (command.startsWith("UID ")) {
+                    assertThat(((FetchResponse) ret[0]).getItem(UID.class).uid).as(command).isEqualTo(uid5);
+                }
+                assertThat(inbox.getMessages()).as(command)
+                    .filteredOn(m -> m.isSet(Flags.Flag.FLAGGED))
+                    .extracting(m -> m.getMimeMessage().getSubject())
+                    .containsExactly("subject-5");
+            }
+        });
     }
 
     /**
