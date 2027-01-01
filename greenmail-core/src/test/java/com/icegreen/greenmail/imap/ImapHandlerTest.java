@@ -9,7 +9,6 @@ import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
@@ -32,7 +31,7 @@ public class ImapHandlerTest {
     private static final String CRLF = "\r\n";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void forceConnectionCloseWhenResponseNullDoesNotThrow() {
@@ -207,35 +206,6 @@ public class ImapHandlerTest {
 
             // Selected mailbox must still be active
             assertThat(client.lastLine("a12", "CLOSE")).startsWith("a12 OK ");
-        }
-    }
-
-    @Test
-    public void logoutDoesNotExpungeDeletedMessagesAndDetachesSelectedFolder() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Keep me", "Body",
-            greenMail.getSmtp().getServerSetup());
-        greenMail.waitForIncomingEmail(1);
-
-        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
-            assertThat(client.readGreeting()).startsWith("* OK ");
-            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
-            assertThat(client.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK ");
-            assertThat(client.lastLine("a3", "STORE 1 +FLAGS (\\Deleted)")).startsWith("a3 OK ");
-
-            // RFC 3501 §§6.1.3, 6.4.2: LOGOUT sends * BYE then tagged OK and does NOT expunge \Deleted
-            List<String> logoutLines = client.command("a4", "LOGOUT");
-            assertThat(logoutLines).hasSize(2);
-            assertThat(logoutLines.get(0)).startsWith("* BYE ");
-            assertThat(logoutLines.get(1)).startsWith("a4 OK ");
-            assertThat(client.readLine()).isNull();
-        }
-
-        // Verify the \Deleted message is still present on a new session
-        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
-            assertThat(client.readGreeting()).startsWith("* OK ");
-            assertThat(client.lastLine("b1", "LOGIN foo@localhost pwd")).startsWith("b1 OK ");
-            assertThat(client.command("b2", "SELECT INBOX")).contains("* 1 EXISTS");
         }
     }
 

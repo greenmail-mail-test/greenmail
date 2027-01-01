@@ -39,8 +39,12 @@ public class ImapSearchTest {
     @Rule
     public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
-    @Test
-    public void testSearch() throws Exception {
+    @FunctionalInterface
+    private interface SearchFixtureAction {
+        void run(Folder imapFolder, Message[] messages, Flags fooFlags) throws Exception;
+    }
+
+    private void withSearchFixture(SearchFixtureAction action) throws Exception {
         GreenMailUser user = greenMail.setUser("to1@localhost", "pwd");
         assertThat(greenMail.getImap()).isNotNull();
 
@@ -52,40 +56,40 @@ public class ImapSearchTest {
 
         try (final Store store = greenMail.getImap().createStore()) {
             store.connect("to1@localhost", "pwd");
-            Folder imapFolder = store.getFolder("INBOX");
-            imapFolder.open(Folder.READ_WRITE);
+            try (Folder imapFolder = store.getFolder("INBOX")) {
+                imapFolder.open(Folder.READ_WRITE);
 
-            Message[] allImapMessages = imapFolder.getMessages();
-            assertThat(allImapMessages).hasSize(6);
-            Message m0 = allImapMessages[0];
-            assertThat(m0.getFlags().contains(Flags.Flag.ANSWERED)).isTrue();
-            assertThat(m0.getSubject()).startsWith("#0");
-            Message m1 = allImapMessages[1];
-            assertThat(m1.getSubject()).startsWith("#1");
-            Message m2 = allImapMessages[2];
-            assertThat(m2.getSubject()).startsWith("#2");
-            Message m3 = allImapMessages[3];
-            assertThat(m3.getSubject()).startsWith("#3");
-            Message m4 = allImapMessages[4];
-            assertThat(m4.getSubject()).startsWith("#4");
-            Message m5 = allImapMessages[5];
-            assertThat(m5.getSubject()).startsWith("#5");
+                Message[] allImapMessages = imapFolder.getMessages();
+                assertThat(allImapMessages).hasSize(6);
+                assertThat(allImapMessages[0].getFlags().contains(Flags.Flag.ANSWERED)).isTrue();
+                for (int i = 0; i < allImapMessages.length; i++) {
+                    assertThat(allImapMessages[i].getSubject()).startsWith("#" + i);
+                }
 
-            // Search BODY
+                action.run(imapFolder, allImapMessages, fooFlags);
+            }
+        }
+    }
+
+    @Test
+    public void testSearchBody() throws Exception {
+        withSearchFixture((imapFolder, m, fooFlags) -> {
             Message[] imapMessages = imapFolder.search(new BodyTerm("tent"));
-            assertThat(imapMessages).hasSize(allImapMessages.length);
+            assertThat(imapMessages).hasSize(m.length);
 
             imapMessages = imapFolder.search(new BodyTerm("tent#2"));
-            assertThat(imapMessages).hasSize(1);
-            assertThat(imapMessages[0]).isEqualTo(m2);
+            assertThat(imapMessages).containsExactly(m[2]);
 
             imapMessages = imapFolder.search(new BodyTerm("from"));
             assertThat(imapMessages).isEmpty();
+        });
+    }
 
-            // Search flags
-            imapMessages = imapFolder.search(new FlagTerm(new Flags(Flags.Flag.ANSWERED), true));
-            assertThat(imapMessages).hasSize(1);
-            assertThat(imapMessages[0]).isEqualTo(m0);
+    @Test
+    public void testSearchFlags() throws Exception {
+        withSearchFixture((imapFolder, m, fooFlags) -> {
+            Message[] imapMessages = imapFolder.search(new FlagTerm(new Flags(Flags.Flag.ANSWERED), true));
+            assertThat(imapMessages).containsExactly(m[0]);
 
             imapMessages = imapFolder.search(new FlagTerm(fooFlags, true));
             assertThat(imapMessages).hasSize(1);
@@ -102,81 +106,90 @@ public class ImapSearchTest {
             assertThat(imapMessages[0].getFlags().contains(fooFlags)).isFalse();
             assertThat(imapMessages[1].getFlags().contains(fooFlags)).isFalse();
             assertThat(imapMessages[2].getFlags().contains(fooFlags)).isFalse();
+        });
+    }
 
-            // Search header ids
-            String id = m0.getHeader("Message-ID")[0];
-            imapMessages = imapFolder.search(new HeaderTerm("Message-ID", id));
-            assertThat(imapMessages).hasSize(1);
-            assertThat(imapMessages[0]).isEqualTo(m0);
+    @Test
+    public void testSearchHeaderMessageId() throws Exception {
+        withSearchFixture((imapFolder, m, fooFlags) -> {
+            String id = m[0].getHeader("Message-ID")[0];
+            assertThat(imapFolder.search(new HeaderTerm("Message-ID", id))).containsExactly(m[0]);
 
-            id = m1.getHeader("Message-ID")[0];
-            imapMessages = imapFolder.search(new HeaderTerm("Message-ID", id));
-            assertThat(imapMessages).hasSize(1);
-            assertThat(imapMessages[0]).isEqualTo(m1);
+            id = m[1].getHeader("Message-ID")[0];
+            assertThat(imapFolder.search(new HeaderTerm("Message-ID", id))).containsExactly(m[1]);
+        });
+    }
 
-            // Search FROM
-            imapMessages = imapFolder.search(new FromTerm(new InternetAddress("from2@localhost")));
-            assertThat(imapMessages).hasSize(1);
-            assertThat(imapMessages[0]).isEqualTo(m0);
+    @Test
+    public void testSearchFromAndTo() throws Exception {
+        withSearchFixture((imapFolder, m, fooFlags) -> {
+            assertThat(imapFolder.search(new FromTerm(new InternetAddress("from2@localhost")))).containsExactly(m[0]);
+            assertThat(imapFolder.search(new FromTerm(new InternetAddress("from3@localhost")))).containsExactly(m[1]);
 
-            imapMessages = imapFolder.search(new FromTerm(new InternetAddress("from3@localhost")));
-            assertThat(imapMessages).hasSize(1);
-            assertThat(imapMessages[0]).isEqualTo(m1);
+            assertThat(imapFolder.search(new RecipientTerm(Message.RecipientType.TO, new InternetAddress("to2@localhost"))))
+                .containsExactly(m[0]);
 
-            // Search TO
-            imapMessages = imapFolder.search(new RecipientTerm(Message.RecipientType.TO, new InternetAddress("to2@localhost")));
-            assertThat(imapMessages).hasSize(1);
-            assertThat(imapMessages[0]).isEqualTo(m0);
+            Message[] to3 = imapFolder.search(new RecipientTerm(Message.RecipientType.TO, new InternetAddress("to3@localhost")));
+            assertThat(to3).hasSize(3);
+            assertThat(to3[0]).isEqualTo(m[1]);
+        });
+    }
 
-            imapMessages = imapFolder.search(new RecipientTerm(Message.RecipientType.TO, new InternetAddress("to3@localhost")));
-            assertThat(imapMessages).hasSize(3);
-            assertThat(imapMessages[0]).isEqualTo(m1);
-
-            // Search Subject
-            imapMessages = imapFolder.search(new SubjectTerm("test0Search"));
+    @Test
+    public void testSearchSubjectAndUnicode() throws Exception {
+        withSearchFixture((imapFolder, m, fooFlags) -> {
+            Message[] imapMessages = imapFolder.search(new SubjectTerm("test0Search"));
             assertThat(imapMessages).hasSize(2);
-            assertThat(imapMessages[0]).isSameAs(m0);
+            assertThat(imapMessages[0]).isSameAs(m[0]);
+
             imapMessages = imapFolder.search(new SubjectTerm("TeSt0Search")); // Case insensitive
             assertThat(imapMessages).hasSize(2);
-            assertThat(imapMessages[0]).isSameAs(m0);
+            assertThat(imapMessages[0]).isSameAs(m[0]);
+
             imapMessages = imapFolder.search(new SubjectTerm("0S"));
             assertThat(imapMessages).hasSize(2);
-            assertThat(imapMessages[0]).isSameAs(m0);
-            imapMessages = imapFolder.search(new SubjectTerm("not found"));
-            assertThat(imapMessages).isEmpty();
-            imapMessages = imapFolder.search(new SubjectTerm("test"));
-            assertThat(imapMessages).hasSize(2);
+            assertThat(imapMessages[0]).isSameAs(m[0]);
 
-            //Search OrTerm - Search Subject which contains test0Search OR nonexistent
-            imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("test0Search"), new SubjectTerm("nonexistent")));
-            assertThat(imapMessages).hasSize(2);
-            assertThat(imapMessages[0]).isSameAs(m0);
+            assertThat(imapFolder.search(new SubjectTerm("not found"))).isEmpty();
+            assertThat(imapFolder.search(new SubjectTerm("test"))).hasSize(2);
 
-            // OrTerm : two matching sub terms
-            imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("foo"), new SubjectTerm("bar")));
-            assertThat(imapMessages).hasSize(2);
-            assertThat(imapMessages[0]).isSameAs(m2);
-            assertThat(imapMessages[1]).isSameAs(m3);
-
-            // OrTerm : no matching
-            imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("nothing"), new SubjectTerm("nil")));
-            assertThat(imapMessages).isEmpty();
-
-            //Search AndTerm - Search Subject which contains test0Search AND test1Search
-            imapMessages = imapFolder.search(new AndTerm(new SubjectTerm("test0Search"), new SubjectTerm("test1Search")));
-            assertThat(imapMessages).hasSize(1);
-            assertThat(imapMessages[0]).isSameAs(m1);
-
-            testReceivedDateTerms(imapFolder, m0, m1, m2, m3, m4, m5);
-
-            testSentDateTerms(imapFolder, m0, m1, m2, m3, m4, m5);
-
-            // Content
             final String pattern = "\u00e4\u03A0";
             imapMessages = imapFolder.search(new SubjectTerm(pattern));
             assertThat(imapMessages).hasSize(1);
             assertThat(imapMessages[0].getSubject()).contains(pattern);
-        }
+        });
+    }
+
+    @Test
+    public void testSearchOrAndAndTerms() throws Exception {
+        withSearchFixture((imapFolder, m, fooFlags) -> {
+            // OrTerm - Search Subject which contains test0Search OR nonexistent
+            Message[] imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("test0Search"), new SubjectTerm("nonexistent")));
+            assertThat(imapMessages).hasSize(2);
+            assertThat(imapMessages[0]).isSameAs(m[0]);
+
+            // OrTerm : two matching sub terms
+            imapMessages = imapFolder.search(new OrTerm(new SubjectTerm("foo"), new SubjectTerm("bar")));
+            assertThat(imapMessages).hasSize(2);
+            assertThat(imapMessages[0]).isSameAs(m[2]);
+            assertThat(imapMessages[1]).isSameAs(m[3]);
+
+            // OrTerm : no matching
+            assertThat(imapFolder.search(new OrTerm(new SubjectTerm("nothing"), new SubjectTerm("nil")))).isEmpty();
+
+            // AndTerm - Search Subject which contains test0Search AND test1Search
+            imapMessages = imapFolder.search(new AndTerm(new SubjectTerm("test0Search"), new SubjectTerm("test1Search")));
+            assertThat(imapMessages).hasSize(1);
+            assertThat(imapMessages[0]).isSameAs(m[1]);
+        });
+    }
+
+    @Test
+    public void testSearchReceivedAndSentDateTerms() throws Exception {
+        withSearchFixture((imapFolder, m, fooFlags) -> {
+            testReceivedDateTerms(imapFolder, m);
+            testSentDateTerms(imapFolder, m);
+        });
     }
 
     @Test

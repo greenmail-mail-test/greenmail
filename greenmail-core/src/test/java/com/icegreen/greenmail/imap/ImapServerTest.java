@@ -467,20 +467,13 @@ public class ImapServerTest {
             GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject #" + i,
                 "Test message", greenMail.getSmtp().getServerSetup());
         }
-        greenMail.waitForIncomingEmail(n);
-
+        assertThat(greenMail.waitForIncomingEmail(n)).isTrue();
     }
 
     @Test
     public void testFolderMoveUIDMessages() throws MessagingException {
-        greenMail.setUser("foo@localhost", "pwd");
-
         int msgCount = 3;
-        for (int i = 0; i < 3; i++) {
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject #" + i,
-                "Test message", greenMail.getSmtp().getServerSetup());
-        }
-        greenMail.waitForIncomingEmail(msgCount);
+        sendMessages(msgCount);
 
         try (final IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");
