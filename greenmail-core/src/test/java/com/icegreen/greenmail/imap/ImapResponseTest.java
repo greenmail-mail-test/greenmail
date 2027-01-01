@@ -123,4 +123,19 @@ public class ImapResponseTest {
         assertThat(out.toString(StandardCharsets.ISO_8859_1))
             .isEqualTo("* 1 FETCH (BODY[] {5}" + CRLF + "hello)" + CRLF);
     }
+
+    @Test
+    public void byeResponseStripsLineBreaksAndHandlesEmptyMessage() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImapResponse response = new ImapResponse(out);
+
+        response.byeResponse("Mailbox foo\r\n* OK forged has been deleted");
+        response.byeResponse("");
+        response.byeResponse(null);
+
+        assertThat(out.toString(StandardCharsets.US_ASCII)).isEqualTo(
+            "* BYE Mailbox foo* OK forged has been deleted" + CRLF +
+            "* BYE Connection closing" + CRLF +
+            "* BYE Connection closing" + CRLF);
+    }
 }

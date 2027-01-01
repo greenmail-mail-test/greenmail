@@ -2,6 +2,8 @@ package com.icegreen.greenmail.imap.commands;
 
 import com.icegreen.greenmail.imap.ImapRequestLineReader;
 import com.icegreen.greenmail.imap.ProtocolException;
+import com.icegreen.greenmail.store.MessageFlags;
+import jakarta.mail.Flags;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -436,6 +438,108 @@ public class CommandParserTest {
         String tooManyDigits = "1".repeat(CommandParser.MAX_TOKEN_LENGTH + 1);
         assertThatThrownBy(() -> consumeLong(tooManyDigits + "\r\n"))
             .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void isAtomSpecialIdentifiesRfc3501AtomSpecialsAndCtlChars() {
+        CommandParser parser = new CommandParser();
+
+        // Standard specials
+        assertThat(parser.isAtomSpecial('(')).isTrue();
+        assertThat(parser.isAtomSpecial(')')).isTrue();
+        assertThat(parser.isAtomSpecial('{')).isTrue();
+        assertThat(parser.isAtomSpecial(' ')).isTrue();
+        assertThat(parser.isAtomSpecial('%')).isTrue();
+        assertThat(parser.isAtomSpecial('*')).isTrue();
+        assertThat(parser.isAtomSpecial('"')).isTrue();
+        assertThat(parser.isAtomSpecial(']')).isTrue();
+        assertThat(parser.isAtomSpecial('\\')).as("Backslash should be an atom special").isTrue();
+
+        // CTL characters (0x00-0x1F and 0x7F)
+        for (int i = 0; i <= 0x1F; i++) {
+            assertThat(parser.isAtomSpecial((char) i))
+                .as("CTL character 0x%02X should be an atom special", i)
+                .isTrue();
+        }
+        assertThat(parser.isAtomSpecial((char) 0x7F))
+            .as("CTL character 0x7F (DEL) should be an atom special")
+            .isTrue();
+
+        // Valid atom chars
+        assertThat(parser.isAtomSpecial('A')).isFalse();
+        assertThat(parser.isAtomSpecial('z')).isFalse();
+        assertThat(parser.isAtomSpecial('0')).isFalse();
+        assertThat(parser.isAtomSpecial('!')).isFalse();
+    }
+
+    @Test
+    public void flagListAcceptsValidKeyword() throws ProtocolException {
+        Flags flags = flagList("(\\Seen foobar)\r\n");
+        assertThat(flags.contains(Flags.Flag.SEEN)).isTrue();
+        assertThat(flags.getUserFlags()).containsExactly("foobar");
+        // Echoed value stays inside the parenthesized flag list.
+        assertThat(MessageFlags.format(flags)).doesNotContain("\"");
+    }
+
+    @Test
+    public void flagListRejectsKeywordWithQuotedSpecial() {
+        assertThatThrownBy(() -> flagList("(\\Seen ab\"cd)\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void flagListRejectsKeywordWithBackslash() {
+        assertThatThrownBy(() -> flagList("(a\\b)\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void flagListRejectsKeywordWithListClose() {
+        assertThatThrownBy(() -> flagList("(foo]bar)\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void flagListRejectsReadOnlyRecentFlag() {
+        assertThatThrownBy(() -> flagList("(\\Recent)\r\n"))
+            .isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> flagList("(\\Seen \\recent)\r\n"))
+            .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    public void flagListAcceptsEmptyAndMultiFlagLists() throws ProtocolException {
+        Flags empty = flagList("()\r\n");
+        assertThat(empty.getSystemFlags()).isEmpty();
+        assertThat(empty.getUserFlags()).isEmpty();
+
+        Flags multi = flagList("(\\Seen \\Flagged $Forwarded) {5+}\r\n");
+        assertThat(multi.contains(Flags.Flag.SEEN)).isTrue();
+        assertThat(multi.contains(Flags.Flag.FLAGGED)).isTrue();
+        assertThat(multi.getUserFlags()).containsExactly("$Forwarded");
+    }
+
+    @Test
+    public void flagListRejectsMalformedSyntaxAndUnknownSystemFlags() {
+        for (String invalid : new String[]{
+            "( \\Seen)\r\n",
+            "(\\Seen )\r\n",
+            "(\\Seen  \\Deleted)\r\n",
+            "( )\r\n",
+            "(\\Seen\r\n",
+            "(\\Seen))\r\n",
+            "(\\Seen)\"18-Jul-2017 12:33:30 +0000\"\r\n",
+            "(\\*)\r\n",
+            "(\\UnknownSystem)\r\n"
+        }) {
+            assertThatThrownBy(() -> flagList(invalid))
+                .as("expected ProtocolException for flagList %s", invalid.trim())
+                .isInstanceOf(ProtocolException.class);
+        }
+    }
+
+    private static Flags flagList(String input) throws ProtocolException {
+        return new CommandParser().flagList(readerOf(input));
     }
 
     private static Date dateTime(String line) throws ProtocolException {

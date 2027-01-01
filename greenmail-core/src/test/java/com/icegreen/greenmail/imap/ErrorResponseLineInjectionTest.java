@@ -6,9 +6,7 @@ import com.icegreen.greenmail.util.ServerSetupTest;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,21 +37,5 @@ public class ErrorResponseLineInjectionTest {
             assertThat(lines).hasSize(1);
             assertThat(lines.get(0)).startsWith("a2 NO").contains("No such folder : INBOXX");
         }
-    }
-
-    @Test
-    public void byeResponseStripsLineBreaksAndHandlesEmptyMessage() {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImapResponse response = new ImapResponse(out);
-
-        response.byeResponse("Mailbox foo\r\n* OK forged has been deleted");
-        response.byeResponse("");
-        response.byeResponse(null);
-
-        String wire = out.toString(StandardCharsets.US_ASCII);
-        assertThat(wire).isEqualTo(
-            "* BYE Mailbox foo* OK forged has been deleted" + CRLF +
-            "* BYE Connection closing" + CRLF +
-            "* BYE Connection closing" + CRLF);
     }
 }
