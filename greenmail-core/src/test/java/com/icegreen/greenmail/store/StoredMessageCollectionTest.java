@@ -4,39 +4,35 @@ import com.icegreen.greenmail.foedus.util.MsgRangeFilter;
 import com.icegreen.greenmail.imap.commands.IdRange;
 import com.icegreen.greenmail.test.ConcurrencyTestSupport;
 import jakarta.mail.Flags;
-import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.Test;
+import org.junit.experimental.runners.Enclosed;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
 
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Properties;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-public class ListBasedStoredMessageCollectionTest {
+/**
+ * Contract and implementation-specific tests for {@link StoredMessageCollection}
+ * implementations ({@link ListBasedStoredMessageCollection} and {@link MapBasedStoredMessageCollection}).
+ */
+@RunWith(Enclosed.class)
+public class StoredMessageCollectionTest {
 
     private static StoredMessage message(long uid) throws Exception {
-        Session session = Session.getInstance(new Properties());
         String raw = "From: a@b.com\r\nSubject: m" + uid + "\r\n\r\nbody\r\n";
-        MimeMessage msg = new MimeMessage(session,
-                new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
+        MimeMessage msg = SimpleMessageAttributesTestSupport.mimeMessage(raw, StandardCharsets.US_ASCII);
         return new StoredMessage(msg, new Date(), uid);
-    }
-
-    private static List<Supplier<StoredMessageCollection>> bothCollections() {
-        return Arrays.asList(
-                ListBasedStoredMessageCollection::new,
-                () -> new MapBasedStoredMessageCollection(100)
-        );
     }
 
     private static final class RecordingListener implements FolderListener {
@@ -60,16 +56,44 @@ public class ListBasedStoredMessageCollectionTest {
         }
     }
 
-    /**
-     * {@link ListBasedStoredMessageCollection#getMessages()} must return a snapshot, matching
-     * {@link MapBasedStoredMessageCollection#getMessages()}. A live view over the shared backing
-     * list lets a message added by another session (a folder is shared across sessions in the
-     * #user namespace) surface mid-iteration and raise a ConcurrentModificationException in the
-     * unsynchronized callers that iterate the result (for example InMemoryStore.updateQuota).
-     */
-    @Test
-    public void getMessagesReturnsSnapshotSafeForConcurrentAdd() throws Exception {
-        for (Supplier<StoredMessageCollection> factory : bothCollections()) {
+    @RunWith(Parameterized.class)
+    public static class Contract {
+
+        private final Supplier<StoredMessageCollection> factory;
+        private final Class<? extends RuntimeException> expectedOutOfBoundsException;
+
+        public Contract(String ignoredName,
+                        Supplier<StoredMessageCollection> factory,
+                        Class<? extends RuntimeException> expectedOutOfBoundsException) {
+            this.factory = factory;
+            this.expectedOutOfBoundsException = expectedOutOfBoundsException;
+        }
+
+        @Parameterized.Parameters(name = "{0}")
+        public static Collection<Object[]> implementations() {
+            return List.of(
+                    new Object[]{
+                            "ListBased",
+                            (Supplier<StoredMessageCollection>) ListBasedStoredMessageCollection::new,
+                            IndexOutOfBoundsException.class
+                    },
+                    new Object[]{
+                            "MapBased",
+                            (Supplier<StoredMessageCollection>) () -> new MapBasedStoredMessageCollection(100),
+                            IllegalArgumentException.class
+                    }
+            );
+        }
+
+        /**
+         * {@link StoredMessageCollection#getMessages()} must return a snapshot across all
+         * implementations. A live view over the shared backing structure lets a message added by
+         * another session (a folder is shared across sessions in the #user namespace) surface
+         * mid-iteration and raise a ConcurrentModificationException in unsynchronized callers
+         * (for example InMemoryStore.updateQuota).
+         */
+        @Test
+        public void getMessagesReturnsSnapshotSafeForConcurrentAdd() throws Exception {
             StoredMessageCollection collection = factory.get();
             collection.add(message(1));
             collection.add(message(2));
@@ -90,11 +114,9 @@ public class ListBasedStoredMessageCollectionTest {
             assertThat(messages).hasSize(2);
             assertThat(collection.size()).isEqualTo(3);
         }
-    }
 
-    @Test
-    public void iteratorReturnsUnmodifiableSnapshotSafeForConcurrentMutation() throws Exception {
-        for (Supplier<StoredMessageCollection> factory : bothCollections()) {
+        @Test
+        public void iteratorReturnsUnmodifiableSnapshotSafeForConcurrentMutation() throws Exception {
             StoredMessageCollection collection = factory.get();
             collection.add(message(10));
             collection.add(message(20));
@@ -112,11 +134,24 @@ public class ListBasedStoredMessageCollectionTest {
             assertThat(it.next().getUid()).isEqualTo(20L);
             assertThat(it.hasNext()).isFalse();
         }
-    }
 
-    @Test
-    public void expungeWithWildcardRangeMatchesOnlyLastDeletedMessage() throws Exception {
-        for (Supplier<StoredMessageCollection> factory : bothCollections()) {
+        @Test
+        public void expungeReportsSingleDeletionUnchanged() throws Exception {
+            StoredMessageCollection collection = factory.get();
+            for (long uid = 1; uid <= 3; uid++) {
+                collection.add(message(uid));
+            }
+            collection.get(1).setFlag(Flags.Flag.DELETED, true);
+
+            RecordingListener listener = new RecordingListener();
+            collection.expunge(Collections.singletonList(listener));
+
+            assertThat(listener.expunged).containsExactly(2);
+            assertThat(collection.size()).isEqualTo(2);
+        }
+
+        @Test
+        public void expungeWithWildcardRangeMatchesOnlyLastDeletedMessage() throws Exception {
             StoredMessageCollection collection = factory.get();
             for (long uid = 1; uid <= 3; uid++) {
                 StoredMessage msg = message(uid);
@@ -130,11 +165,9 @@ public class ListBasedStoredMessageCollectionTest {
             assertThat(listener.expunged).containsExactly(3);
             assertThat(collection.getMessageUids()).containsExactly(1L, 2L);
         }
-    }
 
-    @Test
-    public void expungeParityEmitsAscendingDecrementedMsnsAndHandlesNullListenersAndRanges() throws Exception {
-        for (Supplier<StoredMessageCollection> factory : bothCollections()) {
+        @Test
+        public void expungeEmitsAscendingDecrementedMsnsAndHandlesNullListenersAndRanges() throws Exception {
             StoredMessageCollection collection = factory.get();
             for (long uid = 1; uid <= 5; uid++) {
                 collection.add(message(uid));
@@ -149,7 +182,7 @@ public class ListBasedStoredMessageCollectionTest {
             assertThat(emptyRangeListener.expunged).isEmpty();
             assertThat(collection.size()).isEqualTo(5);
 
-            // Full expunge emits [2, 3] in both collections
+            // Full expunge emits [2, 3]: after MSN 2 is expunged remaining messages shift down
             RecordingListener listener = new RecordingListener();
             collection.expunge(Collections.singletonList(listener));
             assertThat(listener.expunged).containsExactly(2, 3);
@@ -171,11 +204,9 @@ public class ListBasedStoredMessageCollectionTest {
             collection.expunge(Collections.singletonList(emptyListener));
             assertThat(emptyListener.expunged).isEmpty();
         }
-    }
 
-    @Test
-    public void expungeAllMessagesReportsRepeatedMsnOne() throws Exception {
-        for (Supplier<StoredMessageCollection> factory : bothCollections()) {
+        @Test
+        public void expungeAllMessagesReportsRepeatedMsnOne() throws Exception {
             StoredMessageCollection collection = factory.get();
             for (long uid = 10; uid <= 12; uid++) {
                 StoredMessage msg = message(uid);
@@ -189,11 +220,27 @@ public class ListBasedStoredMessageCollectionTest {
             assertThat(listener.expunged).containsExactly(1, 1, 1);
             assertThat(collection.size()).isZero();
         }
-    }
 
-    @Test
-    public void lookupRangeRemoveAndNullGuardsMatchAcrossBothCollections() throws Exception {
-        for (Supplier<StoredMessageCollection> factory : bothCollections()) {
+        @Test
+        public void getMessagesResolvesMessageNumbersOneBased() throws Exception {
+            // Message numbers are 1-based (e.g., POP3 "RETR 1" resolves to the first message).
+            StoredMessageCollection collection = factory.get();
+            collection.add(message(10)); // position 1
+            collection.add(message(11)); // position 2
+            collection.add(message(12)); // position 3
+
+            List<StoredMessage> first = collection.getMessages(new MsgRangeFilter("1", false));
+            assertThat(first).extracting(StoredMessage::getUid).containsExactly(10L);
+
+            List<StoredMessage> last = collection.getMessages(new MsgRangeFilter("3", false));
+            assertThat(last).extracting(StoredMessage::getUid).containsExactly(12L);
+
+            List<StoredMessage> outOfRange = collection.getMessages(new MsgRangeFilter("4", false));
+            assertThat(outOfRange).isEmpty();
+        }
+
+        @Test
+        public void lookupRangeRemoveAndNullGuards() throws Exception {
             StoredMessageCollection collection = factory.get();
             assertThatThrownBy(() -> collection.add(null))
                     .isInstanceOf(NullPointerException.class);
@@ -248,38 +295,18 @@ public class ListBasedStoredMessageCollectionTest {
             assertThat(collection.size()).isZero();
             assertThat(collection.getMessages()).isEmpty();
         }
-    }
 
-    @Test
-    public void boundsAndCapacityEdgeCasesForListAndMapCollections() throws Exception {
-        ListBasedStoredMessageCollection listCollection = new ListBasedStoredMessageCollection();
-        listCollection.add(message(1));
-        assertThatThrownBy(() -> listCollection.get(-1)).isInstanceOf(IndexOutOfBoundsException.class);
-        assertThatThrownBy(() -> listCollection.get(1)).isInstanceOf(IndexOutOfBoundsException.class);
+        @Test
+        public void getOutOfBoundsThrowsExpectedException() throws Exception {
+            StoredMessageCollection collection = factory.get();
+            collection.add(message(1));
 
-        assertThatThrownBy(() -> new MapBasedStoredMessageCollection(0))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new MapBasedStoredMessageCollection(-5))
-                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> collection.get(-1)).isInstanceOf(expectedOutOfBoundsException);
+            assertThatThrownBy(() -> collection.get(1)).isInstanceOf(expectedOutOfBoundsException);
+        }
 
-        MapBasedStoredMessageCollection bounded = new MapBasedStoredMessageCollection(2);
-        bounded.add(message(1));
-        bounded.add(message(2));
-        bounded.add(message(3)); // evicts eldest UID 1
-
-        assertThat(bounded.size()).isEqualTo(2);
-        assertThat(bounded.getMessageUids()).containsExactly(2L, 3L);
-        assertThat(bounded.getMessage(1L)).isNull();
-        assertThat(bounded.getMsn(2L)).isEqualTo(1);
-        assertThat(bounded.getMsn(3L)).isEqualTo(2);
-        assertThatThrownBy(() -> bounded.getMsn(1L)).isInstanceOf(FolderException.class);
-        assertThatThrownBy(() -> bounded.get(-1)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> bounded.get(2)).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    public void concurrentAddExpungeAndIterationNeverThrowCme() throws Exception {
-        for (Supplier<StoredMessageCollection> factory : bothCollections()) {
+        @Test
+        public void concurrentAddExpungeAndIterationNeverThrowCme() throws Exception {
             StoredMessageCollection collection = factory.get();
             for (long uid = 1; uid <= 20; uid++) {
                 StoredMessage msg = message(uid);
@@ -320,6 +347,34 @@ public class ListBasedStoredMessageCollectionTest {
             // All odd UIDs 1..59 must survive
             long[] remaining = collection.getMessageUids();
             assertThat(remaining).contains(1L, 3L, 19L, 21L, 59L);
+        }
+    }
+
+    public static class BoundedMapCapacity {
+
+        @Test
+        public void rejectsNonPositiveMaxSize() {
+            assertThatThrownBy(() -> new MapBasedStoredMessageCollection(0))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new MapBasedStoredMessageCollection(-5))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        public void evictsEldestMessageWhenMaxSizeExceeded() throws Exception {
+            MapBasedStoredMessageCollection bounded = new MapBasedStoredMessageCollection(2);
+            bounded.add(message(1));
+            bounded.add(message(2));
+            bounded.add(message(3)); // evicts eldest UID 1
+
+            assertThat(bounded.size()).isEqualTo(2);
+            assertThat(bounded.getMessageUids()).containsExactly(2L, 3L);
+            assertThat(bounded.getMessage(1L)).isNull();
+            assertThat(bounded.getMsn(2L)).isEqualTo(1);
+            assertThat(bounded.getMsn(3L)).isEqualTo(2);
+            assertThatThrownBy(() -> bounded.getMsn(1L)).isInstanceOf(FolderException.class);
+            assertThatThrownBy(() -> bounded.get(-1)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> bounded.get(2)).isInstanceOf(IllegalArgumentException.class);
         }
     }
 }
