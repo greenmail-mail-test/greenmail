@@ -14,7 +14,6 @@ import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
-import jakarta.mail.Store;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.*;
@@ -28,6 +27,8 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.withOpenInbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -54,21 +55,16 @@ public class ImapSearchTest {
         ImapSearchTestSupport.storeSearchTestMessages(
             greenMail.getImap().createSession(), folder, fooFlags, getSampleDate());
 
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect("to1@localhost", "pwd");
-            try (Folder imapFolder = store.getFolder("INBOX")) {
-                imapFolder.open(Folder.READ_WRITE);
-
-                Message[] allImapMessages = imapFolder.getMessages();
-                assertThat(allImapMessages).hasSize(6);
-                assertThat(allImapMessages[0].getFlags().contains(Flags.Flag.ANSWERED)).isTrue();
-                for (int i = 0; i < allImapMessages.length; i++) {
-                    assertThat(allImapMessages[i].getSubject()).startsWith("#" + i);
-                }
-
-                action.run(imapFolder, allImapMessages, fooFlags);
+        withOpenInbox(greenMail.getImap(), "to1@localhost", "pwd", Folder.READ_WRITE, imapFolder -> {
+            Message[] allImapMessages = imapFolder.getMessages();
+            assertThat(allImapMessages).hasSize(6);
+            assertThat(allImapMessages[0].getFlags().contains(Flags.Flag.ANSWERED)).isTrue();
+            for (int i = 0; i < allImapMessages.length; i++) {
+                assertThat(allImapMessages[i].getSubject()).startsWith("#" + i);
             }
-        }
+
+            action.run(imapFolder, allImapMessages, fooFlags);
+        });
     }
 
     @Test
@@ -204,11 +200,7 @@ public class ImapSearchTest {
         message.setText("Hello");
         folder.store(message);
 
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect("to@localhost", "pwd");
-            IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
-            inbox.open(Folder.READ_ONLY);
-
+        withOpenInbox(greenMail.getImap(), "to@localhost", "pwd", Folder.READ_ONLY, inbox -> {
             SoftAssertions softly = new SoftAssertions();
             for (String criteria : new String[]{
                 "FROM \"john.smith@example.com\"", "FROM \"smith\"", "FROM \"example.com\"",
@@ -226,7 +218,7 @@ public class ImapSearchTest {
                 assertSearchResponse(softly, inbox, criteria, "* SEARCH");
             }
             softly.assertAll();
-        }
+        });
     }
 
     @Test
@@ -267,10 +259,7 @@ public class ImapSearchTest {
         senderOnly.setText("Hello");
         folder.store(senderOnly);
 
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect("to@localhost", "pwd");
-            IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
-            inbox.open(Folder.READ_ONLY);
+        withOpenInbox(greenMail.getImap(), "to@localhost", "pwd", Folder.READ_ONLY, inbox -> {
             Message[] m = inbox.getMessages();
 
             SoftAssertions softly = new SoftAssertions();
@@ -293,13 +282,13 @@ public class ImapSearchTest {
             softly.assertThat(inbox.search(new FromStringTerm("sender-only@example.com")))
                 .as("FromStringTerm must not match Sender header").isEmpty();
             softly.assertAll();
-        }
+        });
     }
 
     private void assertSearchResponse(SoftAssertions softly, IMAPFolder folder, String criteria, String expected)
             throws MessagingException {
         String command = "SEARCH " + criteria;
-        Response[] responses = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
+        Response[] responses = doCommand(folder, command);
         Response completion = responses[responses.length - 1];
         softly.assertThat(completion.isOK()).as("%s returned %s", command, completion).isTrue();
         softly.assertThat(responses).as(command).extracting(response -> response.toString().trim()).contains(expected);
@@ -313,10 +302,7 @@ public class ImapSearchTest {
         ImapSearchTestSupport.storeMessage(session, folder, "to1@localhost", "from@localhost", "small", "content");
         ImapSearchTestSupport.storeMessage(session, folder, "to1@localhost", "from@localhost", "large", "content".repeat(100));
 
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect("to1@localhost", "pwd");
-            Folder inbox = store.getFolder("INBOX");
-            inbox.open(Folder.READ_ONLY);
+        withOpenInbox(greenMail.getImap(), "to1@localhost", "pwd", Folder.READ_ONLY, inbox -> {
             Message[] m = inbox.getMessages();
             int small = m[0].getSize(); // FETCH RFC822.SIZE
             int large = m[1].getSize();
@@ -327,7 +313,7 @@ public class ImapSearchTest {
             assertThat(inbox.search(new SizeTerm(ComparisonTerm.LT, small))).isEmpty();
             assertThat(inbox.search(new SizeTerm(ComparisonTerm.LT, large))).containsExactly(m[0]);
             assertThat(inbox.search(new SizeTerm(ComparisonTerm.LT, large + 1))).containsExactly(m[0], m[1]);
-        }
+        });
     }
 
     @Test
@@ -348,11 +334,7 @@ public class ImapSearchTest {
         assertThat(folder.getMessageCount()).isEqualTo(4);
 
         // Run search test
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect(to, "pwd");
-            Folder inbox = store.getFolder("INBOX");
-            inbox.open(Folder.READ_ONLY);
-
+        withOpenInbox(greenMail.getImap(), to, "pwd", Folder.READ_ONLY, inbox -> {
             SearchTerm fromTerm = new FromStringTerm(from);
             SearchTerm toTerm = new RecipientStringTerm(Message.RecipientType.TO, from);
 
@@ -361,7 +343,7 @@ public class ImapSearchTest {
 
             Message[] messages = inbox.search(and);
             assertThat(messages).hasSize(2);
-        }
+        });
     }
 
     @Test
@@ -381,10 +363,7 @@ public class ImapSearchTest {
             folder.store(message);
         }
 
-        try (Store store = greenMail.getImap().createStore()) {
-            store.connect("to1@localhost", "pwd");
-            IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
-            inbox.open(Folder.READ_ONLY);
+        withOpenInbox(greenMail.getImap(), "to1@localhost", "pwd", Folder.READ_ONLY, inbox -> {
             Message[] m = inbox.getMessages();
             Date day = getSampleDate(5);
             SoftAssertions softly = new SoftAssertions();
@@ -399,7 +378,7 @@ public class ImapSearchTest {
             assertSearchResponse(softly, inbox, "SENTBEFORE 5-Jan-2010", "* SEARCH 2");
             assertSearchResponse(softly, inbox, "NOT SENTON 5-Jan-2010", "* SEARCH 2");
             softly.assertAll();
-        }
+        });
     }
 
     @Test
@@ -426,10 +405,7 @@ public class ImapSearchTest {
             folder.appendMessage(message, new Flags(), format.parse(pair[0]));
         }
 
-        try (final Store store = greenMail.getImap().createStore()) {
-            store.connect("to1@localhost", "pwd");
-            IMAPFolder inbox = (IMAPFolder) store.getFolder("INBOX");
-            inbox.open(Folder.READ_ONLY);
+        withOpenInbox(greenMail.getImap(), "to1@localhost", "pwd", Folder.READ_ONLY, inbox -> {
             Message[] m = inbox.getMessages();
 
             // SEARCH ON and SEARCH SENTON (including cross-checks against the other key's day)
@@ -457,7 +433,7 @@ public class ImapSearchTest {
             assertSearchResponse(softly, inbox, "SENTON 2-Jan-2010", "* SEARCH");
             assertSearchResponse(softly, inbox, "NOT SENTON 5-Jan-2010", "* SEARCH 1 5");
             softly.assertAll();
-        }
+        });
     }
 
     private void testSentDateTerms(Folder imapFolder, Message... m) throws Exception {

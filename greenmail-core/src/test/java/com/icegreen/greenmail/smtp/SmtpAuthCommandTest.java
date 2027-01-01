@@ -5,9 +5,7 @@ import com.icegreen.greenmail.smtp.auth.AuthenticationState;
 import com.icegreen.greenmail.smtp.auth.OAuthBearerAuthenticationState;
 import com.icegreen.greenmail.smtp.auth.UsernameAuthentication;
 import com.icegreen.greenmail.smtp.commands.AuthCommand;
-import com.icegreen.greenmail.smtp.commands.SmtpCommandRegistry;
 import com.icegreen.greenmail.test.SaslTestUtil;
-import com.icegreen.greenmail.test.SingleConnectionServerHarness;
 import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.user.UserException;
 import com.icegreen.greenmail.util.ServerSetupTest;
@@ -18,11 +16,11 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 
+import static com.icegreen.greenmail.smtp.SmtpTestSupport.captureAuthStates;
+import static com.icegreen.greenmail.smtp.SmtpTestSupport.runHandler;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class SmtpAuthCommandTest {
@@ -147,11 +145,7 @@ public class SmtpAuthCommandTest {
     @Test
     public void authenticationStatePersistsAcrossRsetAndMultipleTransactions() throws Exception {
         greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
-        List<AuthenticationState> capturedAuthStates = new ArrayList<>();
-        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
-            capturedAuthStates.add(msg.getAuthenticationState());
-            return greenMail.getUserManager().getUser("authlogin");
-        });
+        List<AuthenticationState> capturedAuthStates = captureAuthStates(greenMail, "authlogin");
 
         String authPlainPayload = SaslTestUtil.plain("", "authlogin", "authpass");
 
@@ -166,16 +160,12 @@ public class SmtpAuthCommandTest {
             assertThat(client.command("RSET")).isEqualTo("250 OK");
 
             // First message after RSET.
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<authuser@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: first\r\n\r\nbody 1")).isEqualTo("250 OK");
+            assertThat(client.sendMessage("sender@localhost", "authuser@localhost",
+                "Subject: first\r\n\r\nbody 1")).isEqualTo("250 OK");
 
             // Second message on the same connection after DATA completes.
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<authuser@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: second\r\n\r\nbody 2")).isEqualTo("250 OK");
+            assertThat(client.sendMessage("sender@localhost", "authuser@localhost",
+                "Subject: second\r\n\r\nbody 2")).isEqualTo("250 OK");
 
             assertThat(client.command("AUTH PLAIN " + authPlainPayload)).isEqualTo(AuthCommand.AUTH_ALREADY_AUTHENTICATED);
 
@@ -193,11 +183,7 @@ public class SmtpAuthCommandTest {
     @Test
     public void failedAuthDoesNotLeakAuthenticationState() throws Exception {
         greenMail.getUserManager().createUser("authuser@localhost", "authlogin", "authpass");
-        List<AuthenticationState> capturedAuthStates = new ArrayList<>();
-        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
-            capturedAuthStates.add(msg.getAuthenticationState());
-            return greenMail.getUserManager().getUser("authlogin");
-        });
+        List<AuthenticationState> capturedAuthStates = captureAuthStates(greenMail, "authlogin");
 
         String badPlain = SaslTestUtil.plain("", "authlogin", "wrongpass");
         String badXoauth2 = SaslTestUtil.xoauth2("authlogin", "wrongtoken");
@@ -221,18 +207,14 @@ public class SmtpAuthCommandTest {
             assertThat(client.command("")).isEqualTo(AuthCommand.AUTH_CREDENTIALS_INVALID);
 
             // Sending without succeeding AUTH must deliver with null AuthenticationState.
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<authuser@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: unauthenticated\r\n\r\nbody")).isEqualTo("250 OK");
+            assertThat(client.sendMessage("sender@localhost", "authuser@localhost",
+                "Subject: unauthenticated\r\n\r\nbody")).isEqualTo("250 OK");
 
             // Subsequent valid AUTH succeeds and attaches AuthenticationState.
             assertThat(client.command("AUTH PLAIN " + goodPlain)).isEqualTo(AuthCommand.AUTH_SUCCEDED);
 
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<authuser@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: authenticated\r\n\r\nbody")).isEqualTo("250 OK");
+            assertThat(client.sendMessage("sender@localhost", "authuser@localhost",
+                "Subject: authenticated\r\n\r\nbody")).isEqualTo("250 OK");
 
             client.quit();
         }
@@ -248,11 +230,7 @@ public class SmtpAuthCommandTest {
     public void startTlsClearsAuthenticationState() throws Exception {
         greenMail.getUserManager().createUser("user1@localhost", "user1", "pass1");
         greenMail.getUserManager().createUser("user2@localhost", "user2", "pass2");
-        List<AuthenticationState> capturedAuthStates = new ArrayList<>();
-        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
-            capturedAuthStates.add(msg.getAuthenticationState());
-            return greenMail.getUserManager().getUser("user1");
-        });
+        List<AuthenticationState> capturedAuthStates = captureAuthStates(greenMail, "user1");
 
         String user1Plain = SaslTestUtil.plain("", "user1", "pass1");
         String user2Plain = SaslTestUtil.plain("", "user2", "pass2");
@@ -270,18 +248,14 @@ public class SmtpAuthCommandTest {
             client.ehlo("tls.example");
 
             // Message sent over TLS before re-authenticating must have null AuthenticationState.
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<user1@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: post-starttls unauth\r\n\r\nbody")).isEqualTo("250 OK");
+            assertThat(client.sendMessage("sender@localhost", "user1@localhost",
+                "Subject: post-starttls unauth\r\n\r\nbody")).isEqualTo("250 OK");
 
             // Re-authenticating over TLS must succeed and replace the authentication state.
             assertThat(client.command("AUTH PLAIN " + user2Plain)).isEqualTo(AuthCommand.AUTH_SUCCEDED);
 
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<user1@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: post-starttls auth\r\n\r\nbody")).isEqualTo("250 OK");
+            assertThat(client.sendMessage("sender@localhost", "user1@localhost",
+                "Subject: post-starttls auth\r\n\r\nbody")).isEqualTo("250 OK");
 
             client.quit();
         }
@@ -378,28 +352,20 @@ public class SmtpAuthCommandTest {
     private void assertAuthContinuationEofClosesCleanly(String authCommand,
                                                         String expectedFirstChallenge,
                                                         String optionalFirstResponse) throws Exception {
-        SingleConnectionServerHarness.run(
-            accepted -> new SmtpHandler(
-                new SmtpCommandRegistry(),
-                greenMail.getManagers().getSmtpManager(),
-                accepted,
-                greenMail.getSmtp().getServerSetup()
-            ),
-            (host, p) -> {
-                try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
-                    assertThat(client.readGreeting()).startsWith("220 ");
+        runHandler(greenMail, (host, p) -> {
+            try (SmtpTestClient client = SmtpTestClient.connect(host, p)) {
+                assertThat(client.readGreeting()).startsWith("220 ");
 
-                    client.ehlo("client.example");
+                client.ehlo("client.example");
 
-                    assertThat(client.command(authCommand)).isEqualTo(expectedFirstChallenge);
+                assertThat(client.command(authCommand)).isEqualTo(expectedFirstChallenge);
 
-                    if (optionalFirstResponse != null) {
-                        assertThat(client.command(optionalFirstResponse)).isEqualTo("334 UGFzc3dvcmQ6");
-                    }
-                    // Close client socket without sending continuation response (EOF).
+                if (optionalFirstResponse != null) {
+                    assertThat(client.command(optionalFirstResponse)).isEqualTo("334 UGFzc3dvcmQ6");
                 }
+                // Close client socket without sending continuation response (EOF).
             }
-        );
+        });
     }
 
     @Test
@@ -619,11 +585,7 @@ public class SmtpAuthCommandTest {
     @Test
     public void authOAuthBearerSuccessAndRfc7628ErrorChallengeFlow() throws Exception {
         greenMail.getUserManager().createUser("oauth@localhost", "oauth@localhost", "valid-token");
-        AtomicReference<AuthenticationState> capturedAuthState = new AtomicReference<>();
-        greenMail.getUserManager().setMessageDeliveryHandler((msg, mailAddress) -> {
-            capturedAuthState.set(msg.getAuthenticationState());
-            return greenMail.getUserManager().getUser("oauth@localhost");
-        });
+        List<AuthenticationState> capturedAuthStates = captureAuthStates(greenMail, "oauth@localhost");
 
         String validPayload = SaslTestUtil.oauthBearer("oauth@localhost", "localhost", 3025, "valid-token");
         String wrongTokenPayload = SaslTestUtil.oauthBearer("oauth@localhost", "wrong-token");
@@ -675,10 +637,8 @@ public class SmtpAuthCommandTest {
             assertThat(client.command("AUTH OAUTHBEARER")).isEqualTo(AuthCommand.SMTP_SERVER_CONTINUATION);
             assertThat(client.command(validPayload)).isEqualTo(AuthCommand.AUTH_SUCCEDED);
 
-            assertThat(client.command("MAIL FROM:<sender@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("RCPT TO:<oauth@localhost>")).isEqualTo("250 OK");
-            assertThat(client.command("DATA")).startsWith("354 ");
-            assertThat(client.sendData("Subject: oauthbearer\r\n\r\nbody")).isEqualTo("250 OK");
+            assertThat(client.sendMessage("sender@localhost", "oauth@localhost",
+                "Subject: oauthbearer\r\n\r\nbody")).isEqualTo("250 OK");
 
             assertThat(client.quit()).startsWith("221 ");
         }
@@ -694,12 +654,45 @@ public class SmtpAuthCommandTest {
         }
 
         assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
-        assertThat(capturedAuthState.get()).isInstanceOf(OAuthBearerAuthenticationState.class);
-        OAuthBearerAuthenticationState oauthState = (OAuthBearerAuthenticationState) capturedAuthState.get();
+        assertThat(capturedAuthStates).hasSize(1);
+        assertThat(capturedAuthStates.get(0)).isInstanceOf(OAuthBearerAuthenticationState.class);
+        OAuthBearerAuthenticationState oauthState = (OAuthBearerAuthenticationState) capturedAuthStates.get(0);
         assertThat(oauthState.getType()).isEqualTo("OAUTHBEARER");
         assertThat(oauthState.getUsername()).isEqualTo("oauth@localhost");
         assertThat(oauthState.getAccessToken()).isEqualTo("valid-token");
         assertThat(oauthState.getHost()).isEqualTo("localhost");
         assertThat(oauthState.getPort()).isEqualTo(3025);
+    }
+
+    @Test
+    public void authXoauth2ViaSmtpTransportIssueCommand() throws Exception {
+        // Example based on https://developers.google.com/gmail/imap/xoauth2-protocol#initial_client_response_4
+        Session session = greenMail.getSmtp().createSession();
+        try (final SMTPTransport smtpTransport = (SMTPTransport) session.getTransport()) {
+            smtpTransport.connect();
+            assertThat(smtpTransport.getExtensionParameter("AUTH")).contains("XOAUTH2");
+
+            // Unauthenticated response: XOAUTH2 sends 334 JSON error challenge, then 535 after client empty line
+            smtpTransport.issueCommand(
+                "AUTH XOAUTH2 dXNlcj1zb21ldXNlckBleGFtcGxlLmNvbQFhdXRoPUJlY" +
+                    "XJlciB5YTI5LnZGOWRmdDRxbVRjMk52YjNSbGNrQmhkSFJoZG1semRHRXVZMjl0Q2cBAQ==",
+                334);
+            assertThat(smtpTransport.getLastServerResponse()).startsWith("334 ");
+            smtpTransport.issueCommand(
+                "",
+                // https://datatracker.ietf.org/doc/html/rfc4954#section-6: 535
+                535);
+            assertThat(smtpTransport.getLastServerResponse()).startsWith("535 5.7.8  Authentication credentials invalid");
+
+            // Authenticated response
+            greenMail.setUser("someuser@example.com",
+                "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg");
+            smtpTransport.issueCommand(
+                "AUTH XOAUTH2 dXNlcj1zb21ldXNlckBleGFtcGxlLmNvbQFhdXRoPUJlY" +
+                    "XJlciB5YTI5LnZGOWRmdDRxbVRjMk52YjNSbGNrQmhkSFJoZG1semRHRXVZMjl0Q2cBAQ==",
+                // https://datatracker.ietf.org/doc/html/rfc4954#section-6: 235
+                235);
+            assertThat(smtpTransport.getLastServerResponse()).startsWith("235 2.7.0  Authentication Succeeded");
+        }
     }
 }

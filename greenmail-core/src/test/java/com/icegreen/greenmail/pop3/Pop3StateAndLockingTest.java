@@ -15,6 +15,7 @@ import org.junit.Test;
 
 import java.util.List;
 
+import static com.icegreen.greenmail.pop3.Pop3TestSupport.deliverMessages;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class Pop3StateAndLockingTest {
@@ -41,8 +42,7 @@ public class Pop3StateAndLockingTest {
             assertThat(client.command("RSET")).isEqualTo("-ERR Command 'RSET' not valid for this state");
 
             // After authentication (TRANSACTION state), both commands succeed.
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             assertThat(client.command("NOOP")).startsWith("+OK");
             assertThat(client.command("RSET")).isEqualTo("+OK maildrop has 0 messages undeleted.");
@@ -55,13 +55,11 @@ public class Pop3StateAndLockingTest {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String raw = "Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw));
+        deliverMessages(greenMail, user, raw);
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             assertThat(client.command("NOOP")).startsWith("+OK");
             assertThat(client.command("DELE 1")).startsWith("+OK");
@@ -83,14 +81,11 @@ public class Pop3StateAndLockingTest {
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String raw1 = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody1\r\n";
         String raw2 = "Subject: second\r\nFrom: from@localhost\r\n\r\nbody2\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw1));
-        inbox.store(GreenMailUtil.newMimeMessage(raw2));
+        MailFolder inbox = deliverMessages(greenMail, user, raw1, raw2);
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             assertThat(client.command("DELE 1")).startsWith("+OK");
 
@@ -126,15 +121,12 @@ public class Pop3StateAndLockingTest {
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String raw1 = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody1\r\n";
         String raw2 = "Subject: second\r\nFrom: from@localhost\r\n\r\nbody2\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw1));
-        inbox.store(GreenMailUtil.newMimeMessage(raw2));
+        MailFolder inbox = deliverMessages(greenMail, user, raw1, raw2);
 
         // Session 1 marks message 1 deleted, then disconnects abnormally without QUIT.
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
             assertThat(client.command("DELE 1")).startsWith("+OK");
             assertThat(client.command("STAT")).isEqualTo("+OK 1 " + raw2.length());
             // Disconnect without sending QUIT (RFC 1939 §6: must not enter UPDATE state).
@@ -151,8 +143,7 @@ public class Pop3StateAndLockingTest {
         // Session 2 sees both messages and QUITing without DELE leaves both intact.
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             assertThat(client.command("STAT")).isEqualTo("+OK 2 " + (raw1.length() + raw2.length()));
 
@@ -171,15 +162,13 @@ public class Pop3StateAndLockingTest {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String raw = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw));
+        MailFolder inbox = deliverMessages(greenMail, user, raw);
 
         // 1) Truncated "QUIT" (no line terminator) and "QUIT\r" (missing LF) must not enter UPDATE state.
         for (String truncatedQuit : new String[]{"QUIT", "QUIT\r"}) {
             try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
                 assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-                assertThat(client.command("USER " + to)).isEqualTo("+OK");
-                assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+                client.login(to, "pwd");
                 assertThat(client.command("DELE 1")).startsWith("+OK");
 
                 // Send unterminated QUIT then close client output (RFC 1939 §3).
@@ -205,8 +194,7 @@ public class Pop3StateAndLockingTest {
         // 3) Next session can acquire the lock and still sees the message intact.
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
             assertThat(client.command("STAT")).isEqualTo("+OK 1 " + raw.length());
             assertThat(client.quit()).startsWith("+OK");
         }
@@ -218,9 +206,7 @@ public class Pop3StateAndLockingTest {
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String raw1 = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody1\r\n";
         String raw2 = "Subject: second\r\nFrom: from@localhost\r\n\r\nbody2\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw1));
-        inbox.store(GreenMailUtil.newMimeMessage(raw2));
+        MailFolder inbox = deliverMessages(greenMail, user, raw1, raw2);
 
         // Simulate an IMAP session marking message 2 as \Deleted (not yet expunged).
         StoredMessage secondMessage = inbox.getMessages().get(1);
@@ -229,8 +215,7 @@ public class Pop3StateAndLockingTest {
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             // Both messages are visible in this POP3 session.
             assertThat(client.command("STAT")).isEqualTo("+OK 2 " + (raw1.length() + raw2.length()));
@@ -272,8 +257,7 @@ public class Pop3StateAndLockingTest {
             assertThat(client2.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
 
             // Session 1 acquires exclusive lock on user1's maildrop.
-            assertThat(client1.command("USER user1")).isEqualTo("+OK");
-            assertThat(client1.command("PASS pwd1")).isEqualTo("+OK");
+            client1.login("user1", "pwd1");
 
             // Session 2 is rejected with -ERR [IN-USE] via PASS and AUTH PLAIN and stays in AUTHORIZATION state.
             assertThat(client2.command("USER user1")).isEqualTo("+OK");
@@ -285,8 +269,7 @@ public class Pop3StateAndLockingTest {
             // Another user's maildrop is unaffected by user1's lock.
             try (Pop3TestClient client3 = Pop3TestClient.connect(greenMail.getPop3())) {
                 assertThat(client3.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-                assertThat(client3.command("USER user2")).isEqualTo("+OK");
-                assertThat(client3.command("PASS pwd2")).isEqualTo("+OK");
+                client3.login("user2", "pwd2");
                 assertThat(client3.quit()).startsWith("+OK");
             }
 
@@ -306,8 +289,7 @@ public class Pop3StateAndLockingTest {
         // Session 1 acquires lock then disconnects without QUIT.
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER user")).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login("user", "pwd");
             client.shutdownOutput();
             assertThat(client.readLine()).isNull();
         }
@@ -315,8 +297,7 @@ public class Pop3StateAndLockingTest {
         // Session 2 can immediately acquire the lock once the server observed EOF and closed session 1.
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER user")).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login("user", "pwd");
             assertThat(client.quit()).startsWith("+OK");
         }
     }
@@ -328,16 +309,13 @@ public class Pop3StateAndLockingTest {
         String raw1 = "Subject: first\r\nFrom: from@localhost\r\n\r\nbody1\r\n";
         String raw2 = "Subject: second\r\nFrom: from@localhost\r\n\r\nbody2\r\n";
         String raw3 = "Subject: third\r\nFrom: from@localhost\r\n\r\nbody3\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw1));
-        inbox.store(GreenMailUtil.newMimeMessage(raw2));
+        MailFolder inbox = deliverMessages(greenMail, user, raw1, raw2);
         long uid1 = inbox.getMessages().get(0).getUid();
         long uid2 = inbox.getMessages().get(1).getUid();
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             // While session 1 is in TRANSACTION state:
             // 1) A new message arrives (e.g. via SMTP).
@@ -364,8 +342,7 @@ public class Pop3StateAndLockingTest {
         // Next session sees only message 3 (message 2 was expunged, message 3 was preserved).
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             assertThat(client.command("STAT")).isEqualTo("+OK 1 " + raw3.length());
             assertThat(client.quit()).startsWith("+OK");
@@ -378,13 +355,11 @@ public class Pop3StateAndLockingTest {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String raw = "Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw));
+        deliverMessages(greenMail, user, raw);
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
             assertThat(client.command("DELE 1")).startsWith("+OK");
 
             // Remain idle until SO_TIMEOUT triggers; RFC 1939 §3 requires -ERR (not SMTP 421).
@@ -397,8 +372,7 @@ public class Pop3StateAndLockingTest {
         greenMail.getPop3().setClientSocketTimeout(5000);
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
             assertThat(client.command("STAT")).isEqualTo("+OK 1 " + raw.length());
             assertThat(client.quit()).startsWith("+OK");
         }
@@ -442,8 +416,7 @@ public class Pop3StateAndLockingTest {
         // 2) TRANSACTION state: AUTHORIZATION-only commands rejected.
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             String[][] txRejected = {
                 {"USER " + to, "USER"},

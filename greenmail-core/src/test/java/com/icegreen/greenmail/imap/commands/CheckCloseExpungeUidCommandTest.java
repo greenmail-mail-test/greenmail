@@ -13,7 +13,6 @@ import com.icegreen.greenmail.test.ConcurrencyTestSupport;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
@@ -31,6 +30,7 @@ import java.util.regex.Pattern;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.CRLF;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessages;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -43,14 +43,10 @@ public class CheckCloseExpungeUidCommandTest {
     private static final Pattern EXPUNGE_MSN_PATTERN = Pattern.compile("^\\* (\\d+) EXPUNGE$");
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
-    private void deliverMessages(GreenMailUser user, int count) throws Exception {
-        for (int i = 1; i <= count; i++) {
-            user.deliver(GreenMailUtil.createTextEmail(
-                user.getEmail(), "sender@localhost", "subject-" + i, "body-" + i,
-                greenMail.getSmtp().getServerSetup()));
-        }
+    private void deliverMessages(GreenMailUser user, int count) {
+        deliverTextMessages(user, count, "subject-", "body-", 1, greenMail.getImap().getServerSetup());
     }
 
     private List<String> applyExpungeSequence(List<String> initial, List<String> responseLines) {

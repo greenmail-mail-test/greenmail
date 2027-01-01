@@ -7,7 +7,6 @@ import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.mail.MovingMessage;
 import com.icegreen.greenmail.test.ConcurrencyTestSupport;
 import com.icegreen.greenmail.test.ConcurrencyTestSupport.ThrowingRunnable;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import jakarta.mail.Flags;
 import jakarta.mail.Message;
 import jakarta.mail.UIDFolder;
@@ -22,14 +21,18 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.icegreen.greenmail.store.StoreTestSupport.rawMimeMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class HierarchicalFolderTest {
 
     private static MimeMessage sampleMessage(String subject) {
-        return GreenMailUtil.newMimeMessage(
-                "From: from@test.com\r\nTo: to@test.com\r\nSubject: " + subject + "\r\n\r\nbody-" + subject);
+        try {
+            return rawMimeMessage(subject, "body-" + subject);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static ImapSession dummySession() {
@@ -126,8 +129,6 @@ public class HierarchicalFolderTest {
         assertThat(folder.getNonDeletedMessages()).isEmpty();
 
         // Listener isolation: mutating Flags in listener 1 must not corrupt listener 2
-        List<Flags> listener2Flags = new ArrayList<>();
-        AtomicInteger silentCalls = new AtomicInteger();
         FolderListener mutatingListener = new FolderListener() {
             @Override public void expunged(int msn) {}
             @Override public void added(int msn) {}
@@ -136,17 +137,7 @@ public class HierarchicalFolderTest {
             }
             @Override public void mailboxDeleted() {}
         };
-        FolderListener observingListener = new FolderListener() {
-            @Override public void expunged(int msn) {}
-            @Override public void added(int msn) {}
-            @Override public void flagsUpdated(int msn, Flags flags, Long u) {
-                listener2Flags.add(flags);
-            }
-            @Override public void flagsUpdatedSilently(int msn, Flags flags, Long u) {
-                silentCalls.incrementAndGet();
-            }
-            @Override public void mailboxDeleted() {}
-        };
+        RecordingFolderListener observingListener = new RecordingFolderListener();
 
         folder.addListener(null);
         folder.addListener(mutatingListener);
@@ -154,14 +145,14 @@ public class HierarchicalFolderTest {
         folder.addListener(observingListener);
 
         folder.setFlags(new Flags(Flags.Flag.FLAGGED), true, uid, null, true);
-        assertThat(listener2Flags).hasSize(1);
-        assertThat(listener2Flags.get(0).contains(Flags.Flag.FLAGGED)).isTrue();
-        assertThat(listener2Flags.get(0).contains(Flags.Flag.DRAFT)).isFalse();
+        assertThat(observingListener.flagsUpdated).hasSize(1);
+        assertThat(observingListener.flagsUpdated.get(0).flags.contains(Flags.Flag.FLAGGED)).isTrue();
+        assertThat(observingListener.flagsUpdated.get(0).flags.contains(Flags.Flag.DRAFT)).isFalse();
 
         // Silent listener receives flagsUpdatedSilently rather than flagsUpdated
         folder.setFlags(new Flags(Flags.Flag.ANSWERED), true, uid, observingListener, true);
-        assertThat(listener2Flags).hasSize(1);
-        assertThat(silentCalls.get()).isEqualTo(1);
+        assertThat(observingListener.flagsUpdated).hasSize(1);
+        assertThat(observingListener.flagsUpdatedSilently).hasSize(1);
     }
 
     @Test

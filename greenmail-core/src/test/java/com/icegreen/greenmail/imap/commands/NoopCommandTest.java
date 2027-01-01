@@ -4,7 +4,7 @@ import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.ImapTestClient;
-import com.icegreen.greenmail.util.GreenMailUtil;
+import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
@@ -16,6 +16,7 @@ import org.junit.Test;
 import java.util.List;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,11 +27,11 @@ public class NoopCommandTest {
     private static final String CRLF = "\r\n";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void noopSucceedsAcrossAllValidStatesWithoutChangingStateOrLeakingUpdates() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(client.readGreeting()).startsWith("* OK");
@@ -46,9 +47,7 @@ public class NoopCommandTest {
 
             // Deliver a message while in AUTHENTICATED state (no mailbox selected):
             // NOOP must NOT emit EXISTS/RECENT/FETCH/EXPUNGE when no mailbox is selected.
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg1", "body1",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
+            deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
 
             assertThat(client.command("a5", "NoOp")).containsExactly("a5 OK NOOP completed.");
             // Confirm still in AUTHENTICATED (CLOSE is only valid in SELECTED state)
@@ -107,12 +106,9 @@ public class NoopCommandTest {
 
     @Test
     public void noopDeliversCombinedExistsRecentFlagAndExpungeUpdatesInSelectedState() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg2", "body2",
-            greenMail.getSmtp().getServerSetup());
-        assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
+        deliverTextMessage(user, "msg2", "body2", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
@@ -129,10 +125,7 @@ public class NoopCommandTest {
             assertThat(client2.lastLine("b3", "STORE 2 +FLAGS (\\Flagged)")).startsWith("b3 OK ");
             assertThat(client2.lastLine("b4", "STORE 1 +FLAGS (\\Deleted)")).startsWith("b4 OK ");
             assertThat(client2.lastLine("b5", "EXPUNGE")).startsWith("b5 OK ");
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg3", "body3",
-                greenMail.getSmtp().getServerSetup());
-            // msg1 was expunged, leaving msg2 + msg3 = 2 stored messages
-            assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
+            deliverTextMessage(user, "msg3", "body3", greenMail.getImap().getServerSetup());
 
             // Malformed NOOP must NOT flush pending unsolicited updates
             List<String> bad = client1.command("a3", "NOOP unexpected");
@@ -161,12 +154,9 @@ public class NoopCommandTest {
 
     @Test
     public void noopDeliversAllUpdateTypesInSingleCommandWithConsistentMsns() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg2", "body2",
-            greenMail.getSmtp().getServerSetup());
-        assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
+        deliverTextMessage(user, "msg2", "body2", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
@@ -182,10 +172,7 @@ public class NoopCommandTest {
             assertThat(client2.lastLine("b3", "STORE 1 +FLAGS (\\Deleted)")).startsWith("b3 OK ");
             assertThat(client2.lastLine("b4", "EXPUNGE")).startsWith("b4 OK ");
             assertThat(client2.lastLine("b5", "STORE 1 +FLAGS (\\Answered)")).startsWith("b5 OK ");
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg3", "body3",
-                greenMail.getSmtp().getServerSetup());
-            // msg1 was expunged, leaving msg2 + msg3 = 2 stored messages
-            assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
+            deliverTextMessage(user, "msg3", "body3", greenMail.getImap().getServerSetup());
 
             // Single NOOP delivers pre-expunge EXISTS (3), RECENT (1), pre-expunge FETCH on MSN 2,
             // and EXPUNGE on MSN 1, leaving client with 2 messages (UID 2 at MSN 1, UID 3 at MSN 2).
@@ -201,7 +188,7 @@ public class NoopCommandTest {
 
     @Test
     public void noopInExamineDeliversUpdatesWhilePreservingRecentFlag() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(client.readGreeting()).startsWith("* OK");
@@ -209,9 +196,7 @@ public class NoopCommandTest {
             assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK ");
             assertThat(client.lastLine("a2", "EXAMINE INBOX")).startsWith("a2 OK [READ-ONLY]");
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "recent1", "body1",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
+            deliverTextMessage(user, "recent1", "body1", greenMail.getImap().getServerSetup());
 
             // NOOP in EXAMINE reports 1 EXISTS and 1 RECENT without clearing \Recent (RFC 3501 §6.3.2)
             assertThat(client.command("a3", "NOOP")).containsExactly(
@@ -220,9 +205,7 @@ public class NoopCommandTest {
                 "a3 OK NOOP completed.");
 
             // Deliver second message -> both messages are still \Recent
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "recent2", "body2",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
+            deliverTextMessage(user, "recent2", "body2", greenMail.getImap().getServerSetup());
 
             assertThat(client.command("a4", "NOOP")).containsExactly(
                 "* 2 EXISTS",
@@ -260,10 +243,8 @@ public class NoopCommandTest {
 
     @Test
     public void jakartaMailClientNoopPollsAndSeesMailboxUpdates() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
-        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
 
         try (IMAPStore store1 = greenMail.getImap().createStore();
              IMAPStore store2 = greenMail.getImap().createStore()) {
@@ -279,9 +260,7 @@ public class NoopCommandTest {
             IMAPFolder inbox2 = (IMAPFolder) store2.getFolder("INBOX");
             inbox2.open(Folder.READ_WRITE);
             inbox2.getMessage(1).setFlag(Flags.Flag.FLAGGED, true);
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg2", "body2",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
+            deliverTextMessage(user, "msg2", "body2", greenMail.getImap().getServerSetup());
 
             // Explicit protocol NOOP via Angus Mail picks up EXISTS, RECENT, and flag updates
             inbox1.doCommand(protocol -> {

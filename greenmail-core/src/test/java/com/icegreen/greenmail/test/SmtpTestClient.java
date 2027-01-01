@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 /**
  * Raw wire-protocol client for SMTP/SMTPS tests.
  */
@@ -79,6 +81,18 @@ public class SmtpTestClient extends RawProtocolClient {
         }
         sendLine(".");
         return readLine();
+    }
+
+    /**
+     * Executes a standard {@code MAIL FROM} / {@code RCPT TO} / {@code DATA} transaction,
+     * asserting {@code 250 OK} for envelope commands and {@code 354} for {@code DATA}, and
+     * returns the server response line to the message terminator.
+     */
+    public String sendMessage(String from, String to, String rawData) throws IOException {
+        assertThat(command("MAIL FROM:<" + from + ">")).isEqualTo("250 OK");
+        assertThat(command("RCPT TO:<" + to + ">")).isEqualTo("250 OK");
+        assertThat(command("DATA")).startsWith("354 ");
+        return sendData(rawData);
     }
 
     public String quit() throws IOException {

@@ -10,8 +10,6 @@ import org.junit.experimental.runners.Enclosed;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -19,6 +17,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.function.Supplier;
 
+import static com.icegreen.greenmail.store.StoreTestSupport.rawMimeMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -30,30 +29,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class StoredMessageCollectionTest {
 
     private static StoredMessage message(long uid) throws Exception {
-        String raw = "From: a@b.com\r\nSubject: m" + uid + "\r\n\r\nbody\r\n";
-        MimeMessage msg = SimpleMessageAttributesTestSupport.mimeMessage(raw, StandardCharsets.US_ASCII);
+        MimeMessage msg = rawMimeMessage("m" + uid, "body");
         return new StoredMessage(msg, new Date(), uid);
-    }
-
-    private static final class RecordingListener implements FolderListener {
-        final List<Integer> expunged = new ArrayList<>();
-
-        @Override
-        public void expunged(int msn) {
-            expunged.add(msn);
-        }
-
-        @Override
-        public void added(int msn) {
-        }
-
-        @Override
-        public void flagsUpdated(int msn, Flags flags, Long uid) {
-        }
-
-        @Override
-        public void mailboxDeleted() {
-        }
     }
 
     @RunWith(Parameterized.class)
@@ -143,7 +120,7 @@ public class StoredMessageCollectionTest {
             }
             collection.get(1).setFlag(Flags.Flag.DELETED, true);
 
-            RecordingListener listener = new RecordingListener();
+            RecordingFolderListener listener = new RecordingFolderListener();
             collection.expunge(Collections.singletonList(listener));
 
             assertThat(listener.expunged).containsExactly(2);
@@ -159,7 +136,7 @@ public class StoredMessageCollectionTest {
                 collection.add(msg);
             }
 
-            RecordingListener listener = new RecordingListener();
+            RecordingFolderListener listener = new RecordingFolderListener();
             collection.expunge(Collections.singletonList(listener), new IdRange[]{IdRange.parseRange("999:*")});
 
             assertThat(listener.expunged).containsExactly(3);
@@ -177,13 +154,13 @@ public class StoredMessageCollectionTest {
             collection.get(3).setFlag(Flags.Flag.DELETED, true);
 
             // Empty IdRange array matches nothing
-            RecordingListener emptyRangeListener = new RecordingListener();
+            RecordingFolderListener emptyRangeListener = new RecordingFolderListener();
             collection.expunge(Collections.singletonList(emptyRangeListener), new IdRange[0]);
             assertThat(emptyRangeListener.expunged).isEmpty();
             assertThat(collection.size()).isEqualTo(5);
 
             // Full expunge emits [2, 3]: after MSN 2 is expunged remaining messages shift down
-            RecordingListener listener = new RecordingListener();
+            RecordingFolderListener listener = new RecordingFolderListener();
             collection.expunge(Collections.singletonList(listener));
             assertThat(listener.expunged).containsExactly(2, 3);
             assertThat(collection.getMessageUids()).containsExactly(1L, 3L, 5L);
@@ -200,7 +177,7 @@ public class StoredMessageCollectionTest {
             assertThat(collection.size()).isZero();
 
             // Expunge on empty collection is a clean no-op
-            RecordingListener emptyListener = new RecordingListener();
+            RecordingFolderListener emptyListener = new RecordingFolderListener();
             collection.expunge(Collections.singletonList(emptyListener));
             assertThat(emptyListener.expunged).isEmpty();
         }
@@ -214,7 +191,7 @@ public class StoredMessageCollectionTest {
                 collection.add(msg);
             }
 
-            RecordingListener listener = new RecordingListener();
+            RecordingFolderListener listener = new RecordingFolderListener();
             collection.expunge(Collections.singletonList(listener));
 
             assertThat(listener.expunged).containsExactly(1, 1, 1);

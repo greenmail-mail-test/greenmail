@@ -108,15 +108,39 @@ public final class ImapCommandTestSupport {
     }
 
     /**
+     * Delivers a single synthetic text message directly to {@code user} without SMTP.
+     */
+    public static void deliverTextMessage(GreenMailUser user, String subject, String body, ServerSetup setup) {
+        user.deliver(GreenMailUtil.createTextEmail(user.getEmail(), "sender@localhost", subject, body, setup));
+    }
+
+    /**
      * Delivers {@code count} synthetic text messages directly to {@code user} (subjects
      * {@code "Test search 0"} .. {@code "Test search <count-1>"}, bodies
      * {@code "Test message content0"} .. {@code "Test message content<count-1>"}) without SMTP.
      */
     public static void deliverTextMessages(GreenMailUser user, int count, ServerSetup setup) {
+        deliverTextMessages(user, "bar@localhost", count, "Test search ", "Test message content", 0, setup);
+    }
+
+    /**
+     * Delivers {@code count} synthetic text messages directly to {@code user} with custom subject/body
+     * prefixes starting at {@code startIndex} without SMTP.
+     */
+    public static void deliverTextMessages(GreenMailUser user, int count,
+                                           String subjectPrefix, String bodyPrefix,
+                                           int startIndex, ServerSetup setup) {
+        deliverTextMessages(user, "sender@localhost", count, subjectPrefix, bodyPrefix, startIndex, setup);
+    }
+
+    private static void deliverTextMessages(GreenMailUser user, String from, int count,
+                                            String subjectPrefix, String bodyPrefix,
+                                            int startIndex, ServerSetup setup) {
         for (int i = 0; i < count; i++) {
+            int index = startIndex + i;
             user.deliver(GreenMailUtil.createTextEmail(
-                user.getEmail(), "bar@localhost", "Test search " + i,
-                "Test message content" + i, setup));
+                user.getEmail(), from,
+                subjectPrefix + index, bodyPrefix + index, setup));
         }
     }
 

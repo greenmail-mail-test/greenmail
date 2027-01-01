@@ -6,7 +6,6 @@ package com.icegreen.greenmail.smtp;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.smtp.commands.AuthCommand;
-import com.icegreen.greenmail.test.SmtpTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
@@ -222,33 +221,20 @@ public class SmtpServerTest {
 
     @Test
     public void testXauth2() throws Exception {
-        // Example based on https://developers.google.com/gmail/imap/xoauth2-protocol#initial_client_response_4
-        Session session = greenMail.getSmtp().createSession();
+        Properties props = new Properties();
+        props.put("mail.smtp.auth.mechanisms", "XOAUTH2");
+        Session session = greenMail.getSmtp().createSession(props);
+        final GreenMailUser user = greenMail.setUser("someuser@example.com",
+            "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg");
+
         try (final SMTPTransport smtpTransport = (SMTPTransport) session.getTransport()) {
-            smtpTransport.connect();
-            assertThat(smtpTransport.getExtensionParameter("AUTH")).contains("XOAUTH2");
+            // Invalid token fails authentication
+            assertThatThrownBy(() -> smtpTransport.connect(user.getLogin(), user.getPassword() + "invalid"))
+                .isInstanceOf(AuthenticationFailedException.class);
 
-            // Unauthenticated response: XOAUTH2 sends 334 JSON error challenge, then 535 after client empty line
-            smtpTransport.issueCommand(
-                "AUTH XOAUTH2 dXNlcj1zb21ldXNlckBleGFtcGxlLmNvbQFhdXRoPUJlY" +
-                    "XJlciB5YTI5LnZGOWRmdDRxbVRjMk52YjNSbGNrQmhkSFJoZG1semRHRXVZMjl0Q2cBAQ==",
-                334);
-            assertThat(smtpTransport.getLastServerResponse()).startsWith("334 ");
-            smtpTransport.issueCommand(
-                "",
-                // https://datatracker.ietf.org/doc/html/rfc4954#section-6: 535
-                535);
-            assertThat(smtpTransport.getLastServerResponse()).startsWith("535 5.7.8  Authentication credentials invalid");
-
-            // Authenticated response
-            greenMail.setUser("someuser@example.com",
-                "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg");
-            smtpTransport.issueCommand(
-                "AUTH XOAUTH2 dXNlcj1zb21ldXNlckBleGFtcGxlLmNvbQFhdXRoPUJlY" +
-                    "XJlciB5YTI5LnZGOWRmdDRxbVRjMk52YjNSbGNrQmhkSFJoZG1semRHRXVZMjl0Q2cBAQ==",
-                // https://datatracker.ietf.org/doc/html/rfc4954#section-6: 235
-                235);
-            assertThat(smtpTransport.getLastServerResponse()).startsWith("235 2.7.0  Authentication Succeeded");
+            // Valid token succeeds
+            smtpTransport.connect(user.getLogin(), user.getPassword());
+            assertThat(smtpTransport.isConnected()).isTrue();
         }
     }
 
@@ -290,46 +276,6 @@ public class SmtpServerTest {
             "Test message", greenMail.getSmtp().getServerSetup());
         assertThat(greenMail.getReceivedMessages()).hasSize(1);
         assertThat(greenMail.getReceivedMessages()[0].getSubject()).isEqualTo("Test subject: 2nd msg");
-    }
-
-    @Test
-    public void testFirstLineDotUnstuffing() throws IOException {
-        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
-            assertThat(client.readGreeting()).startsWith("220");
-            assertThat(client.command("HELO localhost")).startsWith("250");
-            assertThat(client.command("MAIL FROM:<from@localhost>")).startsWith("250");
-            assertThat(client.command("RCPT TO:<to@localhost>")).startsWith("250");
-            assertThat(client.command("DATA")).startsWith("354");
-
-            // Sending dot-stuffed line at the very beginning of DATA body
-            assertThat(client.sendData("\r\n..first line with two dots")).startsWith("250");
-
-            assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
-            MimeMessage[] emails = greenMail.getReceivedMessages();
-            assertThat(emails).hasSize(1);
-            String content = GreenMailUtil.getBody(emails[0]);
-            // The body should be unstuffed
-            assertThat(content).isEqualTo(".first line with two dots");
-        }
-    }
-
-    @Test
-    public void testBodyDotUnstuffing() throws IOException {
-        try (SmtpTestClient client = SmtpTestClient.connect(greenMail.getSmtp())) {
-            assertThat(client.readGreeting()).startsWith("220");
-            assertThat(client.command("HELO localhost")).startsWith("250");
-            assertThat(client.command("MAIL FROM:<from@localhost>")).startsWith("250");
-            assertThat(client.command("RCPT TO:<to@localhost>")).startsWith("250");
-            assertThat(client.command("DATA")).startsWith("354");
-
-            assertThat(client.sendData("Subject: test\r\n\r\n..stuffed dot in body")).startsWith("250");
-
-            assertThat(greenMail.waitForIncomingEmail(1500, 1)).isTrue();
-            MimeMessage[] emails = greenMail.getReceivedMessages();
-            assertThat(emails).hasSize(1);
-            String content = GreenMailUtil.getBody(emails[0]);
-            assertThat(content).isEqualTo(".stuffed dot in body");
-        }
     }
 
     @Test

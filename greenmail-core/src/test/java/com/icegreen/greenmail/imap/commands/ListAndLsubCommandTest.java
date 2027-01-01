@@ -12,7 +12,6 @@ import com.icegreen.greenmail.test.ConcurrencyTestSupport;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Folder;
 import org.eclipse.angus.mail.imap.IMAPFolder;
@@ -26,6 +25,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,7 +37,7 @@ public class ListAndLsubCommandTest {
     private static final String CRLF = "\r\n";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void stateEnforcementCaseInsensitivityAndUidRejection() throws Exception {
@@ -579,7 +579,7 @@ public class ListAndLsubCommandTest {
 
     @Test
     public void unsolicitedResponsesDeliveredInSelectAndExamineStates() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
@@ -592,8 +592,7 @@ public class ListAndLsubCommandTest {
             assertThat(client1.lastLine("e1", "EXAMINE INBOX")).startsWith("e1 OK [READ-ONLY]");
 
             // Arrival delivered on empty-pattern LIST without clearing \Recent under EXAMINE
-            GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "arr1", "body1",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "arr1", "body1", greenMail.getImap().getServerSetup());
             assertThat(client1.command("lst1", "LIST \"\" \"\"")).containsExactly(
                 "* LIST (\\Noselect) \".\" \"\"",
                 "* 1 EXISTS",
@@ -602,8 +601,7 @@ public class ListAndLsubCommandTest {
             );
 
             // Second arrival delivered on LSUB without clearing \Recent under EXAMINE
-            GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "arr2", "body2",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "arr2", "body2", greenMail.getImap().getServerSetup());
             assertThat(client1.command("lsub1", "LSUB \"\" \"INBOX\"")).containsExactly(
                 "* LSUB () \".\" \"INBOX\"",
                 "* 2 EXISTS",
@@ -757,6 +755,24 @@ public class ListAndLsubCommandTest {
             assertThat(subAll)
                 .extracting(Folder::getFullName)
                 .containsExactlyInAnyOrder("Projects.2026", "Entwürfe");
+        }
+    }
+
+    @Test
+    public void listAndStatusEscapeQuoteInMailboxName() throws Exception {
+        greenMail.setUser("foo@localhost", "pwd");
+        try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
+            client.readGreeting();
+            assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
+            // Mailbox name containing a double quote: ab"cd
+            assertThat(client.lastLine("a2", "CREATE \"ab\\\"cd\"")).startsWith("a2 OK");
+            List<String> listLines = client.command("a3", "LIST \"\" \"*\"");
+            List<String> statusLines = client.command("a4", "STATUS \"ab\\\"cd\" (MESSAGES)");
+
+            String listLine = listLines.stream().filter(l -> l.contains("cd")).findFirst().orElseThrow();
+            String statusLine = statusLines.stream().filter(l -> l.contains("cd")).findFirst().orElseThrow();
+            assertThat(listLine).contains("\"ab\\\"cd\"");
+            assertThat(statusLine).contains("\"ab\\\"cd\"");
         }
     }
 

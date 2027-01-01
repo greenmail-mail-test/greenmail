@@ -1,6 +1,5 @@
 package com.icegreen.greenmail.imap.commands;
 
-import com.icegreen.greenmail.foedus.util.MsgRangeFilter;
 import com.icegreen.greenmail.imap.ImapHostManager;
 import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 import com.icegreen.greenmail.imap.ImapSessionFolder;
@@ -8,7 +7,6 @@ import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.imap.RecordingImapHandler;
 import com.icegreen.greenmail.junit.GreenMailRule;
-import com.icegreen.greenmail.mail.MovingMessage;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.FolderListener;
 import com.icegreen.greenmail.store.InMemoryStore;
@@ -24,8 +22,6 @@ import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.Store;
-import jakarta.mail.internet.MimeMessage;
-import jakarta.mail.search.SearchTerm;
 import org.eclipse.angus.mail.iap.Response;
 import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.eclipse.angus.mail.imap.protocol.FetchResponse;
@@ -33,11 +29,11 @@ import org.eclipse.angus.mail.imap.protocol.UID;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.util.Date;
 import java.util.List;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.CRLF;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessages;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doOkCommand;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.withOpenInbox;
@@ -51,14 +47,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class StoreCommandTest {
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
-    private void deliverMessages(GreenMailUser user, int count) throws Exception {
-        for (int i = 1; i <= count; i++) {
-            user.deliver(GreenMailUtil.createTextEmail(
-                user.getEmail(), "sender@localhost", "subject-" + i, "body-" + i,
-                greenMail.getSmtp().getServerSetup()));
-        }
+    private void deliverMessages(GreenMailUser user, int count) {
+        deliverTextMessages(user, count, "subject-", "body-", 1, greenMail.getImap().getServerSetup());
     }
 
     @Test
@@ -687,11 +679,9 @@ public class StoreCommandTest {
      * Delegating {@link MailFolder} that simulates a storage failure in {@link #setFlags}
      * while the target message still exists.
      */
-    private static final class FailingSetFlagsFolder implements MailFolder {
-        private final MailFolder delegate;
-
+    private static final class FailingSetFlagsFolder extends DelegatingMailFolder {
         private FailingSetFlagsFolder(MailFolder delegate) {
-            this.delegate = delegate;
+            super(delegate);
         }
 
         @Override
@@ -704,151 +694,6 @@ public class StoreCommandTest {
         public void replaceFlags(Flags flags, long uid, FolderListener silentListener, boolean addUid)
                 throws FolderException {
             throw new FolderException("Storage backend unavailable");
-        }
-
-        @Override
-        public String getName() {
-            return delegate.getName();
-        }
-
-        @Override
-        public String getFullName() {
-            return delegate.getFullName();
-        }
-
-        @Override
-        public Flags getAvailableFlags() {
-            return delegate.getAvailableFlags();
-        }
-
-        @Override
-        public Flags getPermanentFlags() {
-            return delegate.getPermanentFlags();
-        }
-
-        @Override
-        public int getMessageCount() {
-            return delegate.getMessageCount();
-        }
-
-        @Override
-        public int getRecentCount(boolean reset) {
-            return delegate.getRecentCount(reset);
-        }
-
-        @Override
-        public long getUidValidity() {
-            return delegate.getUidValidity();
-        }
-
-        @Override
-        public int getFirstUnseen() {
-            return delegate.getFirstUnseen();
-        }
-
-        @Override
-        public int getUnseenCount() {
-            return delegate.getUnseenCount();
-        }
-
-        @Override
-        public boolean isSelectable() {
-            return delegate.isSelectable();
-        }
-
-        @Override
-        public long getUIDNext() {
-            return delegate.getUIDNext();
-        }
-
-        @Override
-        public long appendMessage(MimeMessage message, Flags flags, Date internalDate) {
-            return delegate.appendMessage(message, flags, internalDate);
-        }
-
-        @Override
-        public void deleteAllMessages() {
-            delegate.deleteAllMessages();
-        }
-
-        @Override
-        public void expunge() throws FolderException {
-            delegate.expunge();
-        }
-
-        @Override
-        public void expunge(IdRange[] idRanges) {
-            delegate.expunge(idRanges);
-        }
-
-        @Override
-        public void addListener(FolderListener listener) {
-            delegate.addListener(listener);
-        }
-
-        @Override
-        public void removeListener(FolderListener listener) {
-            delegate.removeListener(listener);
-        }
-
-        @Override
-        public void store(MovingMessage mail) throws Exception {
-            delegate.store(mail);
-        }
-
-        @Override
-        public void store(MimeMessage mail) throws Exception {
-            delegate.store(mail);
-        }
-
-        @Override
-        public StoredMessage getMessage(long uid) {
-            return delegate.getMessage(uid);
-        }
-
-        @Override
-        public long[] getMessageUids() {
-            return delegate.getMessageUids();
-        }
-
-        @Override
-        public long[] search(SearchTerm searchTerm) {
-            return delegate.search(searchTerm);
-        }
-
-        @Override
-        public long copyMessage(long uid, MailFolder toFolder) throws FolderException {
-            return delegate.copyMessage(uid, toFolder);
-        }
-
-        @Override
-        public long moveMessage(long uid, MailFolder toFolder) throws FolderException {
-            return delegate.moveMessage(uid, toFolder);
-        }
-
-        @Override
-        public int getMsn(long uid) throws FolderException {
-            return delegate.getMsn(uid);
-        }
-
-        @Override
-        public void signalDeletion() {
-            delegate.signalDeletion();
-        }
-
-        @Override
-        public List<StoredMessage> getMessages(MsgRangeFilter msgRangeFilter) {
-            return delegate.getMessages(msgRangeFilter);
-        }
-
-        @Override
-        public List<StoredMessage> getMessages() {
-            return delegate.getMessages();
-        }
-
-        @Override
-        public List<StoredMessage> getNonDeletedMessages() {
-            return delegate.getNonDeletedMessages();
         }
     }
 }

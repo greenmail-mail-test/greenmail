@@ -1,6 +1,9 @@
 package com.icegreen.greenmail.store;
 
+import com.icegreen.greenmail.imap.ImapHostManager;
+import com.icegreen.greenmail.imap.ImapHostManagerImpl;
 import com.icegreen.greenmail.test.ConcurrencyTestSupport;
+import com.icegreen.greenmail.user.UserManager;
 import jakarta.mail.Flags;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
@@ -9,11 +12,12 @@ import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.search.SearchTerm;
 import org.junit.Test;
 
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.Properties;
 
+import static com.icegreen.greenmail.store.StoreTestSupport.mimeMessage;
+import static com.icegreen.greenmail.store.StoreTestSupport.rawMimeMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -22,15 +26,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Unit tests for {@link StoredMessage} and {@link StoredMessage.UidAwareMimeMessage}.
  */
 public class StoredMessageTest {
+    private static final String CUSTOM_MESSAGE_ID = "<custom@example.com>";
 
-    private static MimeMessage rawMimeMessage(String subject, String body) throws Exception {
-        Session session = Session.getInstance(new Properties());
-        String raw = "From: sender@example.com\r\n"
-                + "To: recipient@example.com\r\n"
-                + "Subject: " + subject + "\r\n"
-                + "\r\n"
-                + body + "\r\n";
-        return new MimeMessage(session, new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
+    private static MimeMessage unsavedMessage() throws Exception {
+        MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
+        message.setFrom("sender@example.com");
+        message.setText("hello");
+        return message;
     }
 
     @Test
@@ -211,5 +213,81 @@ public class StoredMessageTest {
                     }
                 }
         );
+    }
+
+    @Test
+    public void preservesCustomIdDuringDelivery() throws Exception {
+        ImapHostManager hostManager = new ImapHostManagerImpl(new InMemoryStore());
+        UserManager userManager = new UserManager(hostManager);
+        MimeMessage message = unsavedMessage();
+        message.setHeader("Message-ID", CUSTOM_MESSAGE_ID);
+
+        userManager.createUser("recipient@example.com", "recipient@example.com", "password").deliver(message);
+
+        assertThat(hostManager.getAllMessages()).hasSize(1);
+        assertThat(hostManager.getAllMessages().get(0).getMimeMessage().getMessageID()).isEqualTo(CUSTOM_MESSAGE_ID);
+    }
+
+    @Test
+    public void preservesCustomIdAcrossDeliveries() throws Exception {
+        ImapHostManager hostManager = new ImapHostManagerImpl(new InMemoryStore());
+        UserManager userManager = new UserManager(hostManager);
+        MimeMessage message = unsavedMessage();
+        message.setHeader("Message-ID", CUSTOM_MESSAGE_ID);
+
+        userManager.createUser("first@example.com", "first@example.com", "password").deliver(message);
+        userManager.createUser("second@example.com", "second@example.com", "password").deliver(message);
+
+        assertThat(message.getMessageID()).isEqualTo(CUSTOM_MESSAGE_ID);
+        assertThat(hostManager.getAllMessages()).hasSize(2);
+        for (StoredMessage stored : hostManager.getAllMessages()) {
+            assertThat(stored.getMimeMessage().getMessageID()).isEqualTo(CUSTOM_MESSAGE_ID);
+        }
+    }
+
+    @Test
+    public void preservesCustomIdInEnvelope() throws Exception {
+        MimeMessage message = unsavedMessage();
+        message.setHeader("Message-ID", CUSTOM_MESSAGE_ID);
+        StoredMessage stored = new StoredMessage(message, new Date(), 1);
+        assertThat(stored.getAttributes().getEnvelope()).endsWith("\"" + CUSTOM_MESSAGE_ID + "\")");
+    }
+
+    @Test
+    public void generatesIdWhenAbsent() throws Exception {
+        StoredMessage stored = new StoredMessage(unsavedMessage(), new Date(), 1);
+        String id = stored.getMimeMessage().getMessageID();
+        assertThat(id).isNotNull();
+        assertThat(stored.getAttributes().getEnvelope()).endsWith("\"" + id + "\")");
+    }
+
+    @Test
+    public void preservesSavedId() throws Exception {
+        MimeMessage message = unsavedMessage();
+        message.saveChanges();
+        String id = message.getMessageID();
+        StoredMessage stored = new StoredMessage(message, new Date(), 1);
+        assertThat(stored.getMimeMessage().getMessageID()).isEqualTo(id);
+    }
+
+    @Test
+    public void preservesReceivedId() throws Exception {
+        MimeMessage message = mimeMessage(
+                "Message-ID: " + CUSTOM_MESSAGE_ID + "\r\nFrom: sender@example.com\r\n\r\nhello",
+                StandardCharsets.US_ASCII);
+        StoredMessage stored = new StoredMessage(message, new Date(), 1);
+        assertThat(stored.getMimeMessage().getMessageID()).isEqualTo(CUSTOM_MESSAGE_ID);
+    }
+
+    @Test
+    public void retainsContentAndMetadata() throws Exception {
+        MimeMessage message = unsavedMessage();
+        message.setHeader("Message-ID", CUSTOM_MESSAGE_ID);
+        Date received = new Date(123456789L);
+        StoredMessage stored = new StoredMessage(message, received, 42);
+        assertThat(stored.getMimeMessage().getContent().toString().trim()).isEqualTo("hello");
+        assertThat(stored.getMimeMessage().getReceivedDate()).isEqualTo(received);
+        assertThat(stored.getUid()).isEqualTo(42);
+        assertThat(stored.getMimeMessage().getFrom()[0].toString()).isEqualTo("sender@example.com");
     }
 }

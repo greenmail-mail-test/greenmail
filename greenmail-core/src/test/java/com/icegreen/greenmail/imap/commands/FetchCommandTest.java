@@ -32,7 +32,6 @@ import jakarta.mail.internet.MimeMultipart;
 import jakarta.mail.util.ByteArrayDataSource;
 import org.eclipse.angus.mail.iap.Response;
 import org.eclipse.angus.mail.imap.IMAPFolder;
-import org.eclipse.angus.mail.imap.IMAPStore;
 import org.eclipse.angus.mail.imap.protocol.BODY;
 import org.eclipse.angus.mail.imap.protocol.FLAGS;
 import org.eclipse.angus.mail.imap.protocol.FetchResponse;
@@ -65,7 +64,11 @@ import java.util.stream.Collectors;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.CRLF;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessages;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.doOkCommand;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.withOpenInbox;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -80,10 +83,10 @@ public class FetchCommandTest {
         DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss Z", Locale.US);
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     private void deliverTwentyPartMessage() throws MessagingException {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         MimeMultipart alternative = new MimeMultipart("alternative");
         MimeBodyPart alt1 = new MimeBodyPart();
@@ -96,30 +99,26 @@ public class FetchCommandTest {
             textPart.setContent("Part " + i, "text/plain");
             mixed.addBodyPart(textPart);
         }
-        GreenMailUtil.sendMessageBody("foo@localhost", "from@localhost",
-            "Muxed multiparts", alternative, null, greenMail.getSmtp().getServerSetup());
-
-        assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+        MimeMessage msg = new MimeMessage(greenMail.getImap().createSession());
+        msg.setFrom("from@localhost");
+        msg.setRecipients(Message.RecipientType.TO, "foo@localhost");
+        msg.setSubject("Muxed multiparts");
+        msg.setContent(alternative);
+        msg.saveChanges();
+        user.deliver(msg);
     }
 
-    private void deliverTextMessages(GreenMailUser user, int count) throws Exception {
-        for (int i = 1; i <= count; i++) {
-            user.deliver(GreenMailUtil.createTextEmail(
-                user.getEmail(), "sender@localhost", "subject-" + i, "body-" + i,
-                greenMail.getSmtp().getServerSetup()));
-        }
+    private void deliverTextMessages(GreenMailUser user, int count) {
+        ImapCommandTestSupport.deliverTextMessages(user, count, "subject-", "body-", 1,
+            greenMail.getImap().getServerSetup());
     }
 
     @Test
     public void testFetchBodyPeekSection() throws Exception {
         deliverTwentyPartMessage();
-        try (IMAPStore store = greenMail.getImap().createStore()) {
-            store.connect("foo@localhost", "pwd");
-            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-            folder.open(Folder.READ_ONLY);
-
+        withOpenInbox(greenMail.getImap(), "foo@localhost", "pwd", Folder.READ_ONLY, folder -> {
             String cmd = "UID FETCH 1 (BODY.PEEK[1.1] BODY.PEEK[1.9] BODY.PEEK[1.15] BODY.PEEK[1.20])";
-            Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+            Response[] ret = doCommand(folder, cmd);
 
             IMAPResponse okResponse = (IMAPResponse) ret[1];
             assertThat(okResponse.isOK()).isTrue();
@@ -135,17 +134,13 @@ public class FetchCommandTest {
             expected.add("Part 15");
             expected.add("Part 20");
             assertThat(received).containsExactlyElementsOf(expected);
-        }
+        });
     }
 
     @Test
     public void testFetchBodyElementsPreserveOrderAndDeduplicate() throws Exception {
         deliverTwentyPartMessage();
-        try (IMAPStore store = greenMail.getImap().createStore()) {
-            store.connect("foo@localhost", "pwd");
-            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-            folder.open(Folder.READ_ONLY);
-
+        withOpenInbox(greenMail.getImap(), "foo@localhost", "pwd", Folder.READ_ONLY, folder -> {
             String cmd = "UID FETCH 1 ("
                 + "BODY.PEEK[1.3] "
                 + "BODY.PEEK[1.1] "
@@ -153,7 +148,7 @@ public class FetchCommandTest {
                 + "BODY.PEEK[1.2]<0.4> "
                 + "BODY.PEEK[1.2]<0.4> "
                 + "BODY.PEEK[1.2]<5.1>)";
-            Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(cmd, null));
+            Response[] ret = doCommand(folder, cmd);
 
             IMAPResponse okResponse = (IMAPResponse) ret[1];
             assertThat(okResponse.isOK()).isTrue();
@@ -164,7 +159,7 @@ public class FetchCommandTest {
                 .collect(Collectors.toList());
 
             assertThat(received).containsExactly("Part 3", "Part 1", "Part", "2");
-        }
+        });
     }
 
     @Test
@@ -222,7 +217,7 @@ public class FetchCommandTest {
         GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
         MimeMessage msg = GreenMailUtil.createTextEmail(
             user.getEmail(), "sender@localhost", "Metadata Check", "Hello metadata body",
-            greenMail.getSmtp().getServerSetup());
+            greenMail.getImap().getServerSetup());
         msg.setHeader("Content-Disposition", "inline; filename=\"note.txt\"");
         msg.saveChanges();
         user.deliver(msg);
@@ -594,13 +589,13 @@ public class FetchCommandTest {
             MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
             MimeMessage msg1 = GreenMailUtil.createTextEmail(
                 user.getEmail(), "sender@localhost", "TZ Check", "body",
-                greenMail.getSmtp().getServerSetup());
+                greenMail.getImap().getServerSetup());
             Instant expectedInstant = Instant.parse("2026-12-07T01:02:03Z");
             inbox.appendMessage(msg1, new Flags(), Date.from(expectedInstant));
 
             MimeMessage msg2 = GreenMailUtil.createTextEmail(
                 user.getEmail(), "sender@localhost", "Null Date Check", "body2",
-                greenMail.getSmtp().getServerSetup());
+                greenMail.getImap().getServerSetup());
             inbox.appendMessage(msg2, new Flags(), null);
 
             try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
@@ -628,7 +623,7 @@ public class FetchCommandTest {
         GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
         MimeMessage msg = GreenMailUtil.createTextEmail(
             user.getEmail(), "sender@localhost", "Quoted MsgId", "body",
-            greenMail.getSmtp().getServerSetup());
+            greenMail.getImap().getServerSetup());
         msg.setHeader("Message-ID", "<\"quoted\\\\id\"@example.com>");
         user.deliver(msg);
 
@@ -744,14 +739,10 @@ public class FetchCommandTest {
         GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
         MimeMessage msg = GreenMailUtil.createTextEmail(
             user.getEmail(), "sender@localhost", "Jakarta FetchProfile", "Body text",
-            greenMail.getSmtp().getServerSetup());
+            greenMail.getImap().getServerSetup());
         user.deliver(msg);
 
-        try (IMAPStore store = greenMail.getImap().createStore()) {
-            store.connect("u", "pwd");
-            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-            folder.open(Folder.READ_ONLY);
-
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_ONLY, folder -> {
             Message[] messages = folder.getMessages();
             FetchProfile fp = new FetchProfile();
             fp.add(FetchProfile.Item.ENVELOPE);
@@ -769,7 +760,7 @@ public class FetchCommandTest {
             assertThat(folder.getUID(messages[0])).isEqualTo(1L);
             assertThat(messages[0].getFlags().contains(Flags.Flag.RECENT)).isTrue();
             assertThat(messages[0].getFlags().contains(Flags.Flag.SEEN)).isFalse();
-        }
+        });
     }
 
     @Test
@@ -790,12 +781,8 @@ public class FetchCommandTest {
         MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
         int expectedSize1 = inbox.getMessages().get(0).getAttributes().getSize();
 
-        try (IMAPStore store = greenMail.getImap().createStore()) {
-            store.connect("u", "pwd");
-            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_ONLY, folder -> {
             // In EXAMINE (READ_ONLY), non-peek BODY[] / BODY[TEXT] / RFC822 / RFC822.TEXT MUST NOT set \Seen
-            folder.open(Folder.READ_ONLY);
             for (String item : Arrays.asList(
                 "BODY[]", "BODY[HEADER]", "BODY[TEXT]", "BODY.PEEK[]",
                 "RFC822", "RFC822.HEADER", "RFC822.TEXT")) {
@@ -821,8 +808,7 @@ public class FetchCommandTest {
             combined.write(bodyHeader);
             combined.write(bodyText);
             assertThat(combined.toByteArray()).isEqualTo(bodyAll);
-            folder.close(false);
-        }
+        });
 
         // In SELECT (READ_WRITE), verify exact implicit \Seen & wire labels across two sessions
         try (ImapTestClient clientA = ImapTestClient.connect(greenMail.getImap());
@@ -893,7 +879,7 @@ public class FetchCommandTest {
     @Test
     public void sectionSpecifiersTopLevelRfc822NestedMultipartUnknownCharsetAnd32BitParts() throws Exception {
         GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
-        Session smtpSession = greenMail.getSmtp().createSession();
+        Session smtpSession = greenMail.getImap().createSession();
 
         // Message 1: Top-level Content-Type: message/rfc822 encapsulating a 2-part multipart/mixed message
         MimeMultipart innerMp = new MimeMultipart("mixed");
@@ -967,11 +953,7 @@ public class FetchCommandTest {
             + "Raw single payload";
         user.deliver(GreenMailUtil.newMimeMessage(new ByteArrayInputStream(rawMsg3.getBytes(StandardCharsets.US_ASCII))));
 
-        try (IMAPStore store = greenMail.getImap().createStore()) {
-            store.connect("u", "pwd");
-            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-            folder.open(Folder.READ_ONLY);
-
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_ONLY, folder -> {
             // Message 1: Top-level message/rfc822
             assertThat(fetchBodyText(folder, "FETCH 1 (BODY.PEEK[HEADER])"))
                 .contains("Subject: Outer Wrapper")
@@ -1051,7 +1033,7 @@ public class FetchCommandTest {
                     assertThat(ret[0].toString()).contains("BODY[4294967295]<0> NIL");
                 }
             }
-        }
+        });
     }
 
     @Test
@@ -1312,7 +1294,7 @@ public class FetchCommandTest {
     @Test
     public void jakartaMailMultipartAndAttachmentRetrievalInteroperability() throws Exception {
         GreenMailUser user = greenMail.setUser("u@localhost", "u", "pwd");
-        Session smtpSession = greenMail.getSmtp().createSession();
+        Session smtpSession = greenMail.getImap().createSession();
 
         byte[] attachmentBytes = new byte[]{0x00, 0x01, 0x7F, (byte) 0x80, (byte) 0xFF, 0x42};
         MimeMultipart mp = new MimeMultipart("mixed");
@@ -1334,12 +1316,8 @@ public class FetchCommandTest {
         msg.saveChanges();
         user.deliver(msg);
 
-        try (IMAPStore store = greenMail.getImap().createStore()) {
-            store.connect("u", "pwd");
-            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-
-            // READ_ONLY: reading body + attachment must not set \Seen
-            folder.open(Folder.READ_ONLY);
+        // READ_ONLY: reading body + attachment must not set \Seen
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_ONLY, folder -> {
             Message roMsg = folder.getMessage(1);
             Multipart roMp = (Multipart) roMsg.getContent();
             assertThat(roMp.getCount()).isEqualTo(2);
@@ -1348,17 +1326,16 @@ public class FetchCommandTest {
             assertThat(roAttachment.getFileName()).isEqualTo("sample.bin");
             assertThat(roAttachment.getInputStream().readAllBytes()).isEqualTo(attachmentBytes);
             assertThat(roMsg.isSet(Flags.Flag.SEEN)).isFalse();
-            folder.close(false);
+        });
 
-            // READ_WRITE: reading body sets \Seen
-            folder.open(Folder.READ_WRITE);
+        // READ_WRITE: reading body sets \Seen
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_WRITE, folder -> {
             Message rwMsg = folder.getMessage(1);
             Multipart rwMp = (Multipart) rwMsg.getContent();
             assertThat(rwMp.getBodyPart(0).getContent()).isEqualTo("Hello multipart body");
             assertThat(rwMp.getBodyPart(1).getInputStream().readAllBytes()).isEqualTo(attachmentBytes);
             assertThat(rwMsg.isSet(Flags.Flag.SEEN)).isTrue();
-            folder.close(false);
-        }
+        });
     }
 
     @Test
@@ -1385,7 +1362,7 @@ public class FetchCommandTest {
                 "Content-Location: https://example.com/fwd\r\n" +
                 "\r\n" +
                 inner;
-        MimeMessage msg = new MimeMessage(greenMail.getSmtp().createSession(),
+        MimeMessage msg = new MimeMessage(greenMail.getImap().createSession(),
                 new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
         user.deliver(msg);
 
@@ -1416,10 +1393,7 @@ public class FetchCommandTest {
         }
 
         // Jakarta Mail / Angus Mail ENVELOPE + BODYSTRUCTURE parser interoperability
-        try (IMAPStore store = greenMail.getImap().createStore()) {
-            store.connect("u", "pwd");
-            IMAPFolder folder = (IMAPFolder) store.getFolder("INBOX");
-            folder.open(Folder.READ_ONLY);
+        withOpenInbox(greenMail.getImap(), "u", "pwd", Folder.READ_ONLY, folder -> {
             Message[] msgs = folder.getMessages();
             FetchProfile fp = new FetchProfile();
             fp.add(FetchProfile.Item.ENVELOPE);
@@ -1439,14 +1413,7 @@ public class FetchCommandTest {
             assertThat(fetched.getRecipients(Message.RecipientType.CC)[0].toString())
                     .contains("undisclosed-recipients");
             assertThat(fetched.getFileName()).isEqualTo("fwd.eml");
-            folder.close(false);
-        }
-    }
-
-    private static Response[] doOkCommand(IMAPFolder folder, String command) throws MessagingException {
-        Response[] ret = (Response[]) folder.doCommand(protocol -> protocol.command(command, null));
-        assertThat(ret[ret.length - 1].isOK()).as(command).isTrue();
-        return ret;
+        });
     }
 
     private static byte[] fetchBodyBytes(IMAPFolder folder, String command) throws MessagingException {

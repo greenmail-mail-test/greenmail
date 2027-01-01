@@ -3,7 +3,6 @@ package com.icegreen.greenmail.imap;
 import com.icegreen.greenmail.junit.GreenMailRule;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.FetchProfile;
 import jakarta.mail.Flags;
@@ -17,6 +16,7 @@ import org.junit.Test;
 
 import java.util.List;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessages;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class ImapSequenceNumberExpungeTest {
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     /**
      * Session A has INBOX selected with 10 messages. Session B expunges message 1.
@@ -46,11 +46,7 @@ public class ImapSequenceNumberExpungeTest {
     public void fetchByUidRange_preservesUidMapping_afterOtherSessionExpunges() throws Exception {
         // Setup: deliver 10 messages
         GreenMailUser user = greenMail.setUser("a@localhost", "a", "secret");
-        for (int n = 1; n <= 10; n++) {
-            user.deliver(GreenMailUtil.createTextEmail("a@localhost", "b@localhost",
-                "message " + n, "body " + n, greenMail.getSmtp().getServerSetup()));
-        }
-        assertThat(greenMail.waitForIncomingEmail(1000, 10)).isTrue();
+        deliverTextMessages(user, 10, "message ", "body ", 1, greenMail.getImap().getServerSetup());
 
         // Session A: open folder and fetch messages by UID range 6-10
         try (Store storeA = greenMail.getImap().createStore()) {
@@ -103,11 +99,7 @@ public class ImapSequenceNumberExpungeTest {
     public void uidFetch_preservesUidMapping_afterOtherSessionExpunges() throws Exception {
         // Setup: deliver 10 messages
         GreenMailUser user = greenMail.setUser("a@localhost", "a", "secret");
-        for (int n = 1; n <= 10; n++) {
-            user.deliver(GreenMailUtil.createTextEmail("a@localhost", "b@localhost",
-                "message " + n, "body " + n, greenMail.getSmtp().getServerSetup()));
-        }
-        assertThat(greenMail.waitForIncomingEmail(1000, 10)).isTrue();
+        deliverTextMessages(user, 10, "message ", "body ", 1, greenMail.getImap().getServerSetup());
 
         // Session A: open folder
         try (Store storeA = greenMail.getImap().createStore()) {
@@ -160,11 +152,7 @@ public class ImapSequenceNumberExpungeTest {
     @Test
     public void multiMessageExpunge_preservesClientVisibleMsnsInStoreAndFetch() throws Exception {
         GreenMailUser user = greenMail.setUser("a@localhost", "a", "secret");
-        for (int n = 1; n <= 4; n++) {
-            user.deliver(GreenMailUtil.createTextEmail("a@localhost", "b@localhost",
-                "message " + n, "body " + n, greenMail.getSmtp().getServerSetup()));
-        }
-        assertThat(greenMail.waitForIncomingEmail(1000, 4)).isTrue();
+        deliverTextMessages(user, 4, "message ", "body ", 1, greenMail.getImap().getServerSetup());
 
         try (ImapTestClient clientA = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient clientB = ImapTestClient.connect(greenMail.getImap())) {

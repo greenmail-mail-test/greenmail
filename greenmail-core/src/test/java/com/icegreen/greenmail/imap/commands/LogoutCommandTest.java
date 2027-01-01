@@ -13,7 +13,6 @@ import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
@@ -34,6 +33,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,7 +45,7 @@ public class LogoutCommandTest {
     private static final String EXPECTED_BYE = "* BYE IMAP4rev1 Server logging out";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void logoutSucceedsAcrossAllValidStatesAndClosesConnection() throws Exception {
@@ -139,10 +139,8 @@ public class LogoutCommandTest {
 
     @Test
     public void logoutPreservesDeletedAndRecentFlagsWithoutEmittingUnsolicitedUpdates() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
-        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
 
         // Session 1 selects INBOX, marks msg1 \Deleted, and logs out after msg2 arrives
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
@@ -152,9 +150,7 @@ public class LogoutCommandTest {
             assertThat(client.lastLine("a3", "STORE 1 +FLAGS (\\Deleted)")).startsWith("a3 OK ");
 
             // Deliver msg2 while selected; session 1 has NOT been notified of msg2 yet
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg2", "body2",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
+            deliverTextMessage(user, "msg2", "body2", greenMail.getImap().getServerSetup());
 
             // LOGOUT must NOT expunge msg1, must NOT clear msg2's \Recent, and emits only * BYE + tagged OK
             client.sendLine("a4 LOGOUT");
@@ -169,9 +165,7 @@ public class LogoutCommandTest {
             assertThat(examine).contains("* 2 EXISTS", "* 1 RECENT");
             assertThat(examine.get(examine.size() - 1)).startsWith("b2 OK [READ-ONLY]");
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "msg3", "body3",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(5000, 3)).isTrue();
+            deliverTextMessage(user, "msg3", "body3", greenMail.getImap().getServerSetup());
 
             client.sendLine("b3 LOGOUT");
             assertThat(client.readAllLines()).containsExactly(EXPECTED_BYE, "b3 OK LOGOUT completed.");
@@ -332,10 +326,8 @@ public class LogoutCommandTest {
 
     @Test
     public void jakartaMailStoreCloseLogsOutWithoutExpungingDeletedMessages() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "keep", "body",
-            greenMail.getSmtp().getServerSetup());
-        assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "keep", "body", greenMail.getImap().getServerSetup());
 
         try (IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");

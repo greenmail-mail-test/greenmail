@@ -11,7 +11,6 @@ import com.icegreen.greenmail.test.ConcurrencyTestSupport;
 import com.icegreen.greenmail.test.ImapTestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Folder;
 import org.eclipse.angus.mail.imap.IMAPFolder;
@@ -25,6 +24,8 @@ import java.util.regex.Pattern;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.CRLF;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessages;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,7 +39,7 @@ public class StatusCommandTest {
     );
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void stateEnforcementCaseInsensitivityAndUidRejection() throws Exception {
@@ -93,11 +94,7 @@ public class StatusCommandTest {
                 );
 
             // Deliver 3 messages
-            for (int i = 1; i <= 3; i++) {
-                GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-                    "msg " + i, "body " + i, greenMail.getSmtp().getServerSetup());
-            }
-            assertThat(greenMail.waitForIncomingEmail(3)).isTrue();
+            deliverTextMessages(user, 3, "msg ", "body ", 1, greenMail.getImap().getServerSetup());
 
             // Repeated STATUS must report RECENT 3 and MUST NOT clear \Recent (RFC 3501 §6.3.10)
             String expectedAll = "* STATUS \"INBOX\" (MESSAGES 3 RECENT 3 UIDNEXT 4 UIDVALIDITY "
@@ -127,11 +124,8 @@ public class StatusCommandTest {
                 );
 
             // Re-add two unseen messages (UIDs 4 and 5) after msg 3 was expunged (total now 4 messages in INBOX)
-            GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-                "msg 4", "body 4", greenMail.getSmtp().getServerSetup());
-            GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-                "msg 5", "body 5", greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(4)).isTrue();
+            deliverTextMessage(user, "msg 4", "body 4", greenMail.getImap().getServerSetup());
+            deliverTextMessage(user, "msg 5", "body 5", greenMail.getImap().getServerSetup());
 
             assertThat(client.lastLine("sel2", "SELECT INBOX")).startsWith("sel2 OK ");
             assertThat(client.lastLine("f3", "STORE 1 +FLAGS (\\Seen)")).startsWith("f3 OK ");
@@ -399,7 +393,7 @@ public class StatusCommandTest {
 
     @Test
     public void deliversUnsolicitedResponsesInSelectedAndExamineModes() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
@@ -410,9 +404,7 @@ public class StatusCommandTest {
             assertThat(client1.lastLine("c1", "CREATE Other")).startsWith("c1 OK ");
 
             // Deliver 1 message to INBOX and append 1 message to Other (remains \Recent in Other)
-            GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-                "m1", "body1", greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+            deliverTextMessage(user, "m1", "body1", greenMail.getImap().getServerSetup());
             client2.sendRaw("ap1 APPEND Other {13+}" + CRLF + "Subject: x\r\n\r\n" + CRLF);
             assertThat(client2.lastLine("ap1")).startsWith("ap1 OK ");
 
@@ -422,9 +414,7 @@ public class StatusCommandTest {
             assertThat(client2.lastLine("sel2", "SELECT INBOX")).startsWith("sel2 OK ");
             assertThat(client2.lastLine("fl2", "STORE 1 +FLAGS (\\Flagged \\Deleted)")).startsWith("fl2 OK ");
             assertThat(client2.lastLine("ex2", "EXPUNGE")).startsWith("ex2 OK ");
-            GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-                "m2", "body2", greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
+            deliverTextMessage(user, "m2", "body2", greenMail.getImap().getServerSetup());
 
             // Client1 runs STATUS Other (MESSAGES RECENT): receives * STATUS "Other", plus
             // unsolicited EXISTS/RECENT/FETCH/EXPUNGE for selected INBOX, while Other keeps \Recent
@@ -446,9 +436,7 @@ public class StatusCommandTest {
 
             // In EXAMINE (read-only) mode on INBOX, unsolicited RECENT on INBOX must preserve \Recent
             assertThat(client1.lastLine("ex1", "EXAMINE INBOX")).startsWith("ex1 OK ");
-            GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-                "m3", "body3", greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(3)).isTrue();
+            deliverTextMessage(user, "m3", "body3", greenMail.getImap().getServerSetup());
 
             List<String> examineStatus = client1.command("st3", "STATUS Other (MESSAGES)");
             assertThat(examineStatus).contains(
@@ -467,20 +455,15 @@ public class StatusCommandTest {
 
     @Test
     public void concurrentStatusDuringDeliveriesRemainsConsistent() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         final int deliveries = 15;
         ConcurrencyTestSupport.runConcurrently(
-            () -> {
-                for (int i = 0; i < deliveries; i++) {
-                    GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-                        "concurrent " + i, "body", greenMail.getSmtp().getServerSetup());
-                }
-            },
+            () -> deliverTextMessages(user, deliveries, "concurrent ", "body", 0, greenMail.getImap().getServerSetup()),
             () -> runStatusPollingLoop("r1", 25),
             () -> runStatusPollingLoop("r2", 25)
         );
-        assertThat(greenMail.waitForIncomingEmail(deliveries)).isTrue();
+        assertThat(greenMail.getReceivedMessages()).hasSize(deliveries);
     }
 
     private void runStatusPollingLoop(String prefix, int iterations) throws Exception {
@@ -539,12 +522,9 @@ public class StatusCommandTest {
 
     @Test
     public void jakartaMailClosedFolderStatusQueriesWorkAndPreserveRecent() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-            "one", "body1", greenMail.getSmtp().getServerSetup());
-        GreenMailUtil.sendTextEmail("foo@localhost", "sender@localhost",
-            "two", "body2", greenMail.getSmtp().getServerSetup());
-        assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "one", "body1", greenMail.getImap().getServerSetup());
+        deliverTextMessage(user, "two", "body2", greenMail.getImap().getServerSetup());
 
         try (IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");

@@ -16,7 +16,6 @@ import com.icegreen.greenmail.test.TestStreams;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserManager;
 import com.icegreen.greenmail.util.GreenMail;
-import com.icegreen.greenmail.util.GreenMailUtil;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import jakarta.mail.Folder;
@@ -40,7 +39,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -51,7 +52,7 @@ public class IdleCommandTest {
     private static final String CRLF = "\r\n";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void capabilityAdvertisesIdle() throws Exception {
@@ -197,7 +198,7 @@ public class IdleCommandTest {
 
     @Test
     public void idlePushesNewMessageOnceWithoutDuplicateExistsOnDone() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(client.readGreeting()).startsWith("* OK");
@@ -207,8 +208,7 @@ public class IdleCommandTest {
             client.sendLine("a3 IDLE");
             assertThat(client.readLine()).isEqualTo("+ idling");
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Idle Subject", "Idle Body",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "Idle Subject", "Idle Body", greenMail.getImap().getServerSetup());
 
             // Must receive EXISTS and RECENT in real time while still idling
             assertThat(client.readLine()).isEqualTo("* 1 EXISTS");
@@ -224,7 +224,7 @@ public class IdleCommandTest {
 
     @Test
     public void idleUnderExaminePreservesRecentFlag() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient examineClient = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(examineClient.readGreeting()).startsWith("* OK");
@@ -234,8 +234,7 @@ public class IdleCommandTest {
             examineClient.sendLine("a3 IDLE");
             assertThat(examineClient.readLine()).isEqualTo("+ idling");
 
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Examine Subject", "Examine Body",
-                greenMail.getSmtp().getServerSetup());
+            deliverTextMessage(user, "Examine Subject", "Examine Body", greenMail.getImap().getServerSetup());
 
             assertThat(examineClient.readLine()).isEqualTo("* 1 EXISTS");
             assertThat(examineClient.readLine()).isEqualTo("* 1 RECENT");
@@ -255,10 +254,8 @@ public class IdleCommandTest {
 
     @Test
     public void idlePushesFlagUpdatesInRealTimeWithoutDuplicateOnDone() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Flag Subject", "Flag Body",
-            greenMail.getSmtp().getServerSetup());
-        greenMail.waitForIncomingEmail(1);
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "Flag Subject", "Flag Body", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient idleClient = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient otherClient = ImapTestClient.connect(greenMail.getImap())) {
@@ -283,7 +280,7 @@ public class IdleCommandTest {
 
     @Test
     public void idleHandlesClientDisconnectCleanly() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         // Disconnect immediately while idling
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
@@ -305,9 +302,7 @@ public class IdleCommandTest {
         }
 
         // Delivering mail afterwards must not stall or fail on stale listeners
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "After EOF", "Body",
-            greenMail.getSmtp().getServerSetup());
-        greenMail.waitForIncomingEmail(1);
+        deliverTextMessage(user, "After EOF", "Body", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(client.readGreeting()).startsWith("* OK");
@@ -340,7 +335,7 @@ public class IdleCommandTest {
 
     @Test
     public void concurrentDoneAndDeliveriesProduceValidFraming() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             assertThat(client.readGreeting()).startsWith("* OK");
@@ -362,8 +357,8 @@ public class IdleCommandTest {
                         Thread.currentThread().interrupt();
                         return;
                     }
-                    GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost",
-                        "Msg " + msgNum, "Body " + msgNum, greenMail.getSmtp().getServerSetup());
+                    deliverTextMessage(user, "Msg " + msgNum, "Body " + msgNum,
+                        greenMail.getImap().getServerSetup());
                 });
 
                 start.countDown();
@@ -524,7 +519,7 @@ public class IdleCommandTest {
 
     @Test
     public void idleEmitsContinuationBeforeFlushingPreExistingQueuedUpdates() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         try (ImapTestClient idleClient = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient otherClient = ImapTestClient.connect(greenMail.getImap())) {
@@ -533,11 +528,8 @@ public class IdleCommandTest {
             assertThat(idleClient.lastLine("a2", "SELECT INBOX")).startsWith("a2 OK");
 
             // Deliver two messages BEFORE IDLE is sent
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Queued 1", "Body 1",
-                greenMail.getSmtp().getServerSetup());
-            GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Queued 2", "Body 2",
-                greenMail.getSmtp().getServerSetup());
-            assertThat(greenMail.waitForIncomingEmail(2)).isTrue();
+            deliverTextMessage(user, "Queued 1", "Body 1", greenMail.getImap().getServerSetup());
+            deliverTextMessage(user, "Queued 2", "Body 2", greenMail.getImap().getServerSetup());
 
             // RFC 2177 §3: '+ idling' must be emitted first, then queued EXISTS/RECENT during IDLE
             idleClient.sendLine("a3 IDLE");
@@ -658,12 +650,11 @@ public class IdleCommandTest {
     @Test
     public void idleToleratesSocketTimeoutsWithoutAutologout() throws Exception {
         ServerSetup imapSetup = ServerSetupTest.IMAP.dynamicPort();
-        ServerSetup smtpSetup = ServerSetupTest.SMTP.dynamicPort();
-        GreenMail shortTimeoutServer = new GreenMail(new ServerSetup[]{smtpSetup, imapSetup});
+        GreenMail shortTimeoutServer = new GreenMail(new ServerSetup[]{imapSetup});
         shortTimeoutServer.getImap().setClientSocketTimeout(150);
         shortTimeoutServer.start();
         try {
-            shortTimeoutServer.setUser("foo@localhost", "pwd");
+            GreenMailUser user = shortTimeoutServer.setUser("foo@localhost", "pwd");
             try (ImapTestClient client = ImapTestClient.connect(shortTimeoutServer.getImap())) {
                 assertThat(client.readGreeting()).startsWith("* OK");
                 assertThat(client.lastLine("a1", "LOGIN foo@localhost pwd")).startsWith("a1 OK");
@@ -678,8 +669,7 @@ public class IdleCommandTest {
                 client.setSoTimeout(5000);
 
                 // Connection is still alive and pushes new deliveries
-                GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "After Timeout", "Body",
-                    shortTimeoutServer.getSmtp().getServerSetup());
+                deliverTextMessage(user, "After Timeout", "Body", shortTimeoutServer.getImap().getServerSetup());
                 assertThat(client.readLine()).isEqualTo("* 1 EXISTS");
                 assertThat(client.readLine()).isEqualTo("* 1 RECENT");
 
@@ -766,7 +756,7 @@ public class IdleCommandTest {
 
     @Test
     public void jakartaMailImapFolderIdleReceivesPreQueuedAndLiveMessages() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
 
         // Pre-queue a message right after opening INBOX and before calling IMAPFolder.idle(true)
         try (Store store = greenMail.getImap().createStore()) {
@@ -782,9 +772,7 @@ public class IdleCommandTest {
                     }
                 });
 
-                GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "PreQueued", "Body",
-                    greenMail.getSmtp().getServerSetup());
-                assertThat(greenMail.waitForIncomingEmail(1)).isTrue();
+                deliverTextMessage(user, "PreQueued", "Body", greenMail.getImap().getServerSetup());
 
                 // Because '+ idling' is sent before flushing queued updates, idle(true) wakes immediately
                 imapFolder.idle(true);
@@ -831,11 +819,10 @@ public class IdleCommandTest {
     }
 
     private IdleExpungeResult idleWhileOtherSessionExpunges(boolean newMessageWhileIdling) throws IOException {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
         for (int i = 0; i < 3; i++) {
-            sendTestMessage();
+            deliverTextMessage(user, "Test subject", "Test message", greenMail.getImap().getServerSetup());
         }
-        assertThat(greenMail.waitForIncomingEmail(3)).isTrue();
 
         try (ImapTestClient idleClient = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
@@ -846,7 +833,7 @@ public class IdleCommandTest {
             assertThat(idleClient.readLine()).startsWith("+");
 
             if (newMessageWhileIdling) {
-                sendTestMessage();
+                deliverTextMessage(user, "Test subject", "Test message", greenMail.getImap().getServerSetup());
             }
 
             // Another session deletes the first message while the first session is idling
@@ -868,11 +855,6 @@ public class IdleCommandTest {
         }
     }
 
-    private void sendTestMessage() {
-        GreenMailUtil.sendTextEmail("foo@localhost", "bar@localhost", "Test subject", "Test message",
-            greenMail.getSmtp().getServerSetup());
-    }
-
     private static final class IdleExpungeResult {
         private final List<String> idleResponses;
         private final List<String> otherSelectResponses;
@@ -884,23 +866,20 @@ public class IdleCommandTest {
     }
 
     private static MailFolder trackingListenerFolder(MailFolder delegate,
-                                                     java.util.function.Consumer<FolderListener> onAdd,
-                                                     java.util.function.Consumer<FolderListener> onRemove) {
-        return (MailFolder) java.lang.reflect.Proxy.newProxyInstance(
-            MailFolder.class.getClassLoader(),
-            new Class<?>[]{MailFolder.class},
-            (proxy, method, args) -> {
-                try {
-                    Object result = method.invoke(delegate, args);
-                    if ("addListener".equals(method.getName()) && args != null && args.length == 1) {
-                        onAdd.accept((FolderListener) args[0]);
-                    } else if ("removeListener".equals(method.getName()) && args != null && args.length == 1) {
-                        onRemove.accept((FolderListener) args[0]);
-                    }
-                    return result;
-                } catch (java.lang.reflect.InvocationTargetException e) {
-                    throw e.getCause();
-                }
-            });
+                                                     Consumer<FolderListener> onAdd,
+                                                     Consumer<FolderListener> onRemove) {
+        return new DelegatingMailFolder(delegate) {
+            @Override
+            public void addListener(FolderListener listener) {
+                super.addListener(listener);
+                onAdd.accept(listener);
+            }
+
+            @Override
+            public void removeListener(FolderListener listener) {
+                super.removeListener(listener);
+                onRemove.accept(listener);
+            }
+        };
     }
 }

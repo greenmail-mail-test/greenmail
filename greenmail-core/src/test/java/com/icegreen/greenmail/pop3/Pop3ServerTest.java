@@ -5,7 +5,6 @@
 package com.icegreen.greenmail.pop3;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
-import com.icegreen.greenmail.test.Pop3TestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.user.UserException;
 import com.icegreen.greenmail.util.GreenMailUtil;
@@ -20,7 +19,6 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -56,20 +54,6 @@ public class Pop3ServerTest {
     }
 
     @Test
-    public void testPop3sCapabilitiesOmitStlsAndRejectStlsCommand() throws Exception {
-        try (Pop3TestClient client = Pop3TestClient.connectSsl(greenMail.getPop3s())) {
-            assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-
-            List<String> caps = client.capa();
-            assertThat(caps).doesNotContain("STLS");
-            assertThat(caps).contains("UIDL", "TOP", "USER");
-
-            assertThat(client.command("STLS")).isEqualTo("-ERR TLS already active");
-            assertThat(client.quit()).startsWith("+OK");
-        }
-    }
-
-    @Test
     public void testRetrieve() throws Exception {
         assertThat(greenMail.getPop3()).isNotNull();
         final String subject = GreenMailUtil.random();
@@ -93,7 +77,7 @@ public class Pop3ServerTest {
     }
 
     @Test
-    public void testPop3sReceive() throws Throwable {
+    public void testPop3sReceive() throws Exception {
         assertThat(greenMail.getPop3s()).isNotNull();
         final String subject = GreenMailUtil.random();
         final String body = GreenMailUtil.random();
@@ -141,7 +125,7 @@ public class Pop3ServerTest {
         String to = "test@localhost";
         GreenMailUtil.sendAttachmentEmail(to, "from@localhost", subject, body, new byte[]{0, 1, 2},
             "image/gif", "testimage_filename", "testimage_description",
-            ServerSetupTest.SMTP);
+            greenMail.getSmtp().getServerSetup());
         assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
 
         try (Retriever retriever = new Retriever(greenMail.getPop3())) {
@@ -168,25 +152,22 @@ public class Pop3ServerTest {
     }
 
     @Test
-    public void testXauth2() throws Throwable {
+    public void testXauth2() throws Exception {
         Properties props = new Properties();
         props.put("mail.pop3.auth.mechanisms", "XOAUTH2");
         Session session = greenMail.getPop3().createSession(props);
-        final POP3Store store = (POP3Store) session.getStore();
         final GreenMailUser user = greenMail.setUser("someuser@example.com",
             "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg");
 
-        // Check that invalid token fails
-        assertThatThrownBy(() ->
-            store.connect(user.getLogin(), user.getPassword() + "invalid"))
-                .isInstanceOf(AuthenticationFailedException.class);
+        try (final POP3Store store = (POP3Store) session.getStore()) {
+            // Check that invalid token fails
+            assertThatThrownBy(() ->
+                store.connect(user.getLogin(), user.getPassword() + "invalid"))
+                    .isInstanceOf(AuthenticationFailedException.class);
 
-        // Check that valid token works
-        store.connect(user.getLogin(), user.getPassword());
-        try {
+            // Check that valid token works
+            store.connect(user.getLogin(), user.getPassword());
             assertThat(store.getFolder("INBOX")).isNotNull();
-        } finally {
-            store.close();
         }
     }
 }

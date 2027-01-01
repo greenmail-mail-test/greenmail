@@ -6,6 +6,8 @@ import com.icegreen.greenmail.imap.ImapSessionFolder;
 import com.icegreen.greenmail.imap.ImapSessionImpl;
 import com.icegreen.greenmail.imap.ImapSessionState;
 import com.icegreen.greenmail.junit.GreenMailRule;
+import com.icegreen.greenmail.store.FolderException;
+import com.icegreen.greenmail.store.FolderListener;
 import com.icegreen.greenmail.store.InMemoryStore;
 import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.test.ImapTestClient;
@@ -20,11 +22,11 @@ import org.eclipse.angus.mail.imap.IMAPStore;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.Date;
 import java.util.List;
 
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.assertValidStates;
+import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.deliverTextMessage;
 import static com.icegreen.greenmail.imap.commands.ImapCommandTestSupport.executeCommand;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -36,7 +38,7 @@ public class SelectAndExamineCommandTest {
     private static final String CRLF = "\r\n";
 
     @Rule
-    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.SMTP_IMAP);
+    public final GreenMailRule greenMail = new GreenMailRule(ServerSetupTest.IMAP);
 
     @Test
     public void selectAndExamineEmitRequiredUntaggedResponsesAndRespectRecentAndPermanentFlags() throws Exception {
@@ -75,10 +77,8 @@ public class SelectAndExamineCommandTest {
         }
 
         // 2) Deliver two messages: both are \Recent and unseen
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg2", "body2",
-            greenMail.getSmtp().getServerSetup());
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
+        deliverTextMessage(user, "msg2", "body2", greenMail.getImap().getServerSetup());
 
         // EXAMINE from two separate sessions must NOT clear \Recent (RFC 3501 §6.3.2)
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -158,12 +158,10 @@ public class SelectAndExamineCommandTest {
 
     @Test
     public void selectAndExamineDeselectPreviousMailboxWithoutExpungingEvenOnFailure() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
         greenMail.setUser("other@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg2", "body2",
-            greenMail.getSmtp().getServerSetup());
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
+        deliverTextMessage(user, "msg2", "body2", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             client.readGreeting();
@@ -226,9 +224,8 @@ public class SelectAndExamineCommandTest {
 
     @Test
     public void selectAndExamineDoNotLeakPendingUpdatesFromPreviouslySelectedMailbox() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client1 = ImapTestClient.connect(greenMail.getImap());
              ImapTestClient client2 = ImapTestClient.connect(greenMail.getImap())) {
@@ -309,9 +306,8 @@ public class SelectAndExamineCommandTest {
 
     @Test
     public void malformedSyntaxAndInvalidStatesReturnBadWithoutDeselecting() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "msg1", "body1",
-            greenMail.getSmtp().getServerSetup());
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "msg1", "body1", greenMail.getImap().getServerSetup());
 
         try (ImapTestClient client = ImapTestClient.connect(greenMail.getImap())) {
             client.readGreeting();
@@ -436,22 +432,23 @@ public class SelectAndExamineCommandTest {
 
         // Append two unseen messages, marking message 1 \Deleted so another session can expunge it
         long uid1 = inbox.appendMessage(GreenMailUtil.createTextEmail("foo@localhost", "from@localhost",
-            "m1", "b1", greenMail.getSmtp().getServerSetup()), new Flags(Flags.Flag.DELETED), new Date());
+            "m1", "b1", greenMail.getImap().getServerSetup()), new Flags(Flags.Flag.DELETED), new Date());
         inbox.appendMessage(GreenMailUtil.createTextEmail("foo@localhost", "from@localhost",
-            "m2", "b2", greenMail.getSmtp().getServerSetup()), new Flags(), new Date());
+            "m2", "b2", greenMail.getImap().getServerSetup()), new Flags(), new Date());
         assertThat(uid1).isEqualTo(1L);
 
-        // Wrap MailFolder via dynamic proxy so expunge runs immediately after addListener
-        MailFolder racingInbox = (MailFolder) Proxy.newProxyInstance(
-            MailFolder.class.getClassLoader(),
-            new Class<?>[]{MailFolder.class},
-            (proxy, method, args) -> {
-                Object result = method.invoke(inbox, args);
-                if ("addListener".equals(method.getName())) {
-                    inbox.expunge();
+        // Wrap MailFolder so expunge runs immediately after addListener
+        MailFolder racingInbox = new DelegatingMailFolder(inbox) {
+            @Override
+            public void addListener(FolderListener listener) {
+                super.addListener(listener);
+                try {
+                    delegate.expunge();
+                } catch (FolderException e) {
+                    throw new IllegalStateException(e);
                 }
-                return result;
-            });
+            }
+        };
         ImapHostManager racingHost = new ImapHostManagerImpl(new InMemoryStore()) {
             @Override
             public MailFolder getFolder(GreenMailUser u, String mailboxName, boolean mustExist) {
@@ -474,9 +471,8 @@ public class SelectAndExamineCommandTest {
 
     @Test
     public void jakartaMailOpenReadWriteAndReadOnlyExposeConsistentFolderState() throws Exception {
-        greenMail.setUser("foo@localhost", "pwd");
-        GreenMailUtil.sendTextEmail("foo@localhost", "from@localhost", "subject", "body",
-            greenMail.getSmtp().getServerSetup());
+        GreenMailUser user = greenMail.setUser("foo@localhost", "pwd");
+        deliverTextMessage(user, "subject", "body", greenMail.getImap().getServerSetup());
 
         try (IMAPStore store = greenMail.getImap().createStore()) {
             store.connect("foo@localhost", "pwd");

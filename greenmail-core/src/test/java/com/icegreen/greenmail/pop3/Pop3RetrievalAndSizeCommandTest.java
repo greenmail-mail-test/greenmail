@@ -1,7 +1,6 @@
 package com.icegreen.greenmail.pop3;
 
 import com.icegreen.greenmail.junit.GreenMailRule;
-import com.icegreen.greenmail.store.MailFolder;
 import com.icegreen.greenmail.test.Pop3TestClient;
 import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.GreenMailUtil;
@@ -13,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import static com.icegreen.greenmail.pop3.Pop3TestSupport.deliverMessages;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class Pop3RetrievalAndSizeCommandTest {
@@ -50,9 +50,8 @@ public class Pop3RetrievalAndSizeCommandTest {
         // write the body octets verbatim). RetrCommand only stuffed a leading "." that
         // was preceded by CRLF, so a "." line ended with a bare LF reached the client
         // unstuffed and terminated the multi-line RETR response at "first".
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(
-            "Subject: s\r\nFrom: from@localhost\r\n\r\nfirst\n.\n.dot\nlast\n"));
+        deliverMessages(greenMail, user,
+            "Subject: s\r\nFrom: from@localhost\r\n\r\nfirst\n.\n.dot\nlast\n");
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
@@ -69,13 +68,10 @@ public class Pop3RetrievalAndSizeCommandTest {
     public void retrNormalizesBareLfAndBareCrToCrlfOnTheWire() throws Exception {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(
-            "Subject: lf\r\nFrom: from@localhost\r\n\r\nfirst\n.\n.dot\nlast\n"));
-        inbox.store(GreenMailUtil.newMimeMessage(
-            "Subject: cr\r\nFrom: from@localhost\r\n\r\nfirst\r.\r.dot\rlast\r"));
-        inbox.store(GreenMailUtil.newMimeMessage(
-            "Subject: no-eol\r\nFrom: from@localhost\r\n\r\nfirst\n."));
+        deliverMessages(greenMail, user,
+            "Subject: lf\r\nFrom: from@localhost\r\n\r\nfirst\n.\n.dot\nlast\n",
+            "Subject: cr\r\nFrom: from@localhost\r\n\r\nfirst\r.\r.dot\rlast\r",
+            "Subject: no-eol\r\nFrom: from@localhost\r\n\r\nfirst\n.");
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readCrlfLine()).startsWith("+OK POP3 GreenMail Server v");
@@ -112,20 +108,15 @@ public class Pop3RetrievalAndSizeCommandTest {
     public void statListAndRetrMatchExactNormalizedUnstuffedOctetSizes() throws Exception {
         String to = "sizecheck@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-
         // 1) Bare LF + dot-stuffed lines (4 bare LFs -> +4 octets; 2 stuffed dots NOT counted)
-        inbox.store(GreenMailUtil.newMimeMessage(
-            "Subject: lf\r\nFrom: from@localhost\r\n\r\nfirst\n.\n.dot\nlast\n"));
         // 2) Bare CR + trailing bare CR + dot-stuffed lines (4 bare CRs -> +4 octets)
-        inbox.store(GreenMailUtil.newMimeMessage(
-            "Subject: cr\r\nFrom: from@localhost\r\n\r\nfirst\r.\r.dot\rlast\r"));
         // 3) Missing trailing EOL + bare LF + leading dot (+1 for bare LF, +2 for appended CRLF)
-        inbox.store(GreenMailUtil.newMimeMessage(
-            "Subject: no-eol\r\nFrom: from@localhost\r\n\r\nfirst\n."));
         // 4) Consecutive bare CR before CRLF + 8-bit octets + missing trailing EOL
-        inbox.store(GreenMailUtil.newMimeMessage(
-            "Subject: mixed\r\nFrom: from@localhost\r\n\r\nh\u00e9llo\r\r\nworld"));
+        deliverMessages(greenMail, user,
+            "Subject: lf\r\nFrom: from@localhost\r\n\r\nfirst\n.\n.dot\nlast\n",
+            "Subject: cr\r\nFrom: from@localhost\r\n\r\nfirst\r.\r.dot\rlast\r",
+            "Subject: no-eol\r\nFrom: from@localhost\r\n\r\nfirst\n.",
+            "Subject: mixed\r\nFrom: from@localhost\r\n\r\nh\u00e9llo\r\r\nworld");
         // 5) Real SMTP-delivered message (SmtpConnection.readData strips trailing CRLF before '.')
         GreenMailUtil.sendTextEmail(to, "from@localhost", "smtp",
             "line1\r\n.\r\n.dot\r\nlast", greenMail.getSmtp().getServerSetup());
@@ -198,8 +189,7 @@ public class Pop3RetrievalAndSizeCommandTest {
         // a malformed range (e.g. "1:2:3") raises IllegalStateException. UidlCommand only caught
         // FolderException, so the unchecked exception escaped and Pop3Handler tore the connection down,
         // unlike its sibling commands (RETR/DELE/LIST/TOP) which answer -ERR and keep the connection.
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n"));
+        deliverMessages(greenMail, user, "Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n");
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
@@ -219,9 +209,7 @@ public class Pop3RetrievalAndSizeCommandTest {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String raw = "Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw));
-        inbox.store(GreenMailUtil.newMimeMessage(raw));
+        deliverMessages(greenMail, user, raw, raw);
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
@@ -241,8 +229,7 @@ public class Pop3RetrievalAndSizeCommandTest {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String raw = "Subject: s\r\nFrom: from@localhost\r\n\r\nbody\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(raw));
+        deliverMessages(greenMail, user, raw);
 
         String[] invalidNumbers = {
             "0", "01", "-1", "+1", "1:1", "1:*", "*:*", "abc", "99999999999999999999", "\u0661"
@@ -250,8 +237,7 @@ public class Pop3RetrievalAndSizeCommandTest {
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3(), StandardCharsets.UTF_8)) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             for (String invalid : invalidNumbers) {
                 assertThat(client.command("LIST " + invalid))
@@ -294,14 +280,11 @@ public class Pop3RetrievalAndSizeCommandTest {
         GreenMailUser user = greenMail.setUser(to, "pwd");
         String withTrailing = "Subject: trailing\r\nFrom: from@localhost\r\n\r\nline1   \r\n   \r\n\r\n";
         String emptyBody = "Subject: empty\r\nFrom: from@localhost\r\n\r\n";
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage(withTrailing));
-        inbox.store(GreenMailUtil.newMimeMessage(emptyBody));
+        deliverMessages(greenMail, user, withTrailing, emptyBody);
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3())) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             // LIST sizes match exact raw byte counts.
             assertThat(client.command("LIST 1")).isEqualTo("+OK 1 " + withTrailing.length());
@@ -343,8 +326,7 @@ public class Pop3RetrievalAndSizeCommandTest {
     public void topRejectsNegativeAndInvalidLineCounts() throws Exception {
         String to = "test@localhost";
         GreenMailUser user = greenMail.setUser(to, "pwd");
-        MailFolder inbox = greenMail.getManagers().getImapHostManager().getFolder(user, "INBOX");
-        inbox.store(GreenMailUtil.newMimeMessage("Subject: s\r\nFrom: from@localhost\r\n\r\nline1\r\nline2\r\n"));
+        deliverMessages(greenMail, user, "Subject: s\r\nFrom: from@localhost\r\n\r\nline1\r\nline2\r\n");
 
         String[] invalidLineCounts = {
             "-1", "-0", "+0", "+1", "00", "01", "abc", "", "99999999999999999999", "\u0661"
@@ -352,8 +334,7 @@ public class Pop3RetrievalAndSizeCommandTest {
 
         try (Pop3TestClient client = Pop3TestClient.connect(greenMail.getPop3(), StandardCharsets.UTF_8)) {
             assertThat(client.readGreeting()).startsWith("+OK POP3 GreenMail Server v");
-            assertThat(client.command("USER " + to)).isEqualTo("+OK");
-            assertThat(client.command("PASS pwd")).isEqualTo("+OK");
+            client.login(to, "pwd");
 
             // RFC 1939 §7: TOP line count must be a non-negative integer.
             for (String invalid : invalidLineCounts) {
